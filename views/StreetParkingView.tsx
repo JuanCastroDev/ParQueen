@@ -2447,7 +2447,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 onSelect={handleSideConfirmation}
                                 onCancel={handleSideConfirmationCancel}
                                 loading={curbSelectionLoading}
-                                allowDiagonalCurbDrawing={streetIntelClientFeatures}
+                                allowDiagonalCurbDrawing
                             />
                             </>
                         ) : savedSpot.curbResolutionStatus === 'ambiguous' && savedSpot.curbSelector ? (

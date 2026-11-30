@@ -368,9 +368,13 @@ export const StreetIntelligenceCard = ({
   if (!result) return null;
 
   const effectiveSideLabel = sideLabel(effectiveSide);
+  const diagonalSide = effectiveSide === 'Northeast' || effectiveSide === 'Southeast'
+    || effectiveSide === 'Southwest' || effectiveSide === 'Northwest';
   const sideHeader = drivingSide === 'left' || drivingSide === 'right'
     ? `${streetName} · ${t(drivingSide === 'right' ? 'street_intel.parked_right' : 'street_intel.parked_left')}`
-    : streetName;
+    : diagonalSide
+      ? `${streetName} · ${effectiveSide}`
+      : streetName;
   const sideMeters = meterWindows.filter(window => !window.side || window.side === effectiveSide);
   const sideRestrictions = restrictionWindows.filter(window => !window.side || window.side === effectiveSide);
   const sideTimeLimits = timeLimitedWindows.filter(window => !window.side || window.side === effectiveSide);
