@@ -91,6 +91,7 @@ export interface SavedSpot {
   publicRules?: import('./canonicalCurbClient').CanonicalPublicRule[] | null;
   publicSchedules?: import('./canonicalCurbClient').CanonicalPublicSchedules | null;
   regulationStatus?: 'verified' | 'partial' | 'unknown' | 'verified_empty' | null;
+  meterAvailability?: 'shown' | 'unavailable' | 'none' | null;
 }
 
 interface MinStorage {

@@ -5215,6 +5215,8 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
     } catch { /* telemetry is fail-soft */ }
     return { protocolVersion: 2, status: 'unsupported', reason: costGuard.reason || 'source_unavailable' };
   }
+  const sideConfirmationHmacKey = require('./curbIntelligence/sideConfirmationToken')
+    .readConfiguredSideConfirmationHmacKey(process.env);
   const orchestratorDependencies = {
     initializationStartedAt,
     signal: requestDeadline.signal,
@@ -5236,8 +5238,8 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
     telemetry: createCurbTelemetry(),
     requestNonceFactory: randomUUID,
     callerUid: verifiedUid,
-    sideConfirmationHmacKey: require('./curbIntelligence/sideConfirmationToken')
-      .readConfiguredSideConfirmationHmacKey(process.env),
+    sideConfirmationHmacKey,
+    sideConfirmationEnabled: Boolean(sideConfirmationHmacKey),
     sideConfirmationHmacKeyName: curbSideConfirmationHmacKey.name,
     readCanonicalCache: streetIntelligenceCache.readCanonicalCache,
     // STREET_INTEL_A1_RESPONSE_ONLY defaults off. Off preserves main

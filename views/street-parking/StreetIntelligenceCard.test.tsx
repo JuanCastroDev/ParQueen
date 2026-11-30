@@ -595,6 +595,20 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
         expect(text).not.toContain('Parking information unavailable');
     });
 
+    it('says meter information is unavailable when the meter lookup did not return a rate', async () => {
+        segmentExists = false;
+        streetRuleRows = [];
+        const { renderer } = await renderCard({
+            parkingSide: 'West',
+            sideConfidence: 'high',
+            resolvedPublicRules: [MELVILLE_RULE],
+            meterAvailability: 'unavailable',
+        });
+        const text = renderedText(renderer);
+        expect(text).toContain('Safe Until');
+        expect(text).toContain('Meter information unavailable');
+    });
+
     it('degrades to unknown instead of inventing a schedule when neither payload nor Firestore has rules', async () => {
         segmentExists = false;
         streetRuleRows = [];

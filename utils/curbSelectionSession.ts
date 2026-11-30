@@ -23,7 +23,7 @@ export function savedSpotFieldsFromCanonicalResponse(
   | 'streetIntelStatus' | 'streetIntelReason' | 'streetIntelCheckedAt'
   | 'curbProtocolVersion' | 'curbResolutionStatus' | 'curbSelector' | 'curbSideConfirmation'
   | 'sideConfidence' | 'confirmedParkingSide' | 'drivingSide'
-  | 'publicRules' | 'publicSchedules' | 'regulationStatus'
+  | 'publicRules' | 'publicSchedules' | 'regulationStatus' | 'meterAvailability'
 > {
   if (response.status === 'high_confidence') {
     return {
@@ -44,6 +44,7 @@ export function savedSpotFieldsFromCanonicalResponse(
       publicRules: response.publicRules ? [...response.publicRules] : null,
       publicSchedules: response.publicSchedules ? { ...response.publicSchedules } : null,
       regulationStatus: response.regulationStatus ?? null,
+      meterAvailability: response.ruleSummary.meterAvailability ?? null,
     };
   }
   if (response.status === 'ambiguous') {
@@ -65,6 +66,7 @@ export function savedSpotFieldsFromCanonicalResponse(
       publicRules: null,
       publicSchedules: null,
       regulationStatus: null,
+      meterAvailability: null,
     };
   }
   if (response.status === 'side_confirmation_required') {
@@ -86,6 +88,7 @@ export function savedSpotFieldsFromCanonicalResponse(
       publicRules: null,
       publicSchedules: null,
       regulationStatus: null,
+      meterAvailability: null,
     };
   }
   return {
@@ -106,6 +109,7 @@ export function savedSpotFieldsFromCanonicalResponse(
     publicRules: null,
     publicSchedules: null,
     regulationStatus: null,
+    meterAvailability: null,
   };
 }
 

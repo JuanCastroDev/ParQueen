@@ -1073,6 +1073,7 @@ const en: Record<string, string> = {
     'street_intel.parking_information_unavailable': 'Parking information unavailable',
     'street_intel.parking_information_unavailable_body': "We couldn't confirm the street-cleaning schedule or applicable restrictions here. Always check posted signs.",
     'street_intel.cleaning_schedule_unavailable': 'Street-cleaning schedule unavailable. Always check posted signs.',
+    'street_intel.meter_information_unavailable': 'Meter information unavailable.',
     'street_intel.caution_side_unresolved': "We found the schedule, but couldn't confidently match your side of the street.",
     'street_intel.caution_block_not_decisive': "We couldn't pin this to a single block face, so the schedule may belong to a neighbouring block.",
     'street_intel.caution_conflicting_schedules': 'This block has conflicting street-cleaning records.',

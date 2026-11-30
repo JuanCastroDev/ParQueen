@@ -75,7 +75,7 @@ class Geosupport26CAdapter:
             return NativeResult(return_code, reason_code, None, ("", "", ""))
 
         normalized_names = tuple(
-            self._decode(wa1, target).rstrip() for target in NORMALIZED_STREET_SLICES
+            self._decode(wa1, target).strip() for target in NORMALIZED_STREET_SLICES
         )
         block_face_id = self._decode(wa2, BFI_SLICE).strip()
         return NativeResult(

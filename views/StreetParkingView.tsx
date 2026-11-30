@@ -2450,6 +2450,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 drivingSide={savedSpot.drivingSide ?? null}
                                 resolvedPublicRules={savedSpot.publicRules ?? null}
                                 resolvedRegulationStatus={savedSpot.regulationStatus ?? null}
+                                meterAvailability={savedSpot.meterAvailability ?? null}
                                 onConfirmSide={handleConfirmSide}
                                 onResult={r => {
                                     setCleaningAvailable(r.cleaningAvailable);

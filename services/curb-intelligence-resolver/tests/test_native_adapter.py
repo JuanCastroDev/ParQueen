@@ -88,6 +88,21 @@ def test_grc_00_reads_identity_and_normalized_names_as_strings():
         "BEEKMAN STREET",
         "ANN STREET",
     )
+
+
+def test_left_padded_normalized_names_are_trimmed():
+    def respond(wa1, wa2):
+        write(wa1, GRC_SLICE, b"00")
+        for target, value in zip(
+            NORMALIZED_STREET_SLICES,
+            (b"BATTERY PLACE", b"   2 PLACE", b"   3 PLACE"),
+        ):
+            write(wa1, target, value)
+        write(wa2, BFI_SLICE, b"1222600642")
+
+    result = Geosupport26CAdapter(library=FakeLibrary(respond)).lookup(REQUEST)
+
+    assert result.normalized_street_names == ("BATTERY PLACE", "2 PLACE", "3 PLACE")
     assert isinstance(result.block_face_id, str)
 
 
