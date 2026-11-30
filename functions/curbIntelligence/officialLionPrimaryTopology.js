@@ -29,6 +29,12 @@ const SUFFIXES = Object.freeze({
   TERRACE: 'TER',
   EXPRESSWAY: 'EXPY',
 });
+const DIRECTIONS = Object.freeze({
+  EAST: 'E',
+  WEST: 'W',
+  NORTH: 'N',
+  SOUTH: 'S',
+});
 
 const closed = reason => Object.freeze({ ok: false, reason });
 
@@ -48,6 +54,7 @@ function compactName(value) {
   if (parts.length === 0) return '';
   const last = parts[parts.length - 1];
   if (SUFFIXES[last]) parts[parts.length - 1] = SUFFIXES[last];
+  if (parts.length >= 2 && DIRECTIONS[parts[0]]) parts[0] = DIRECTIONS[parts[0]];
   return parts.join(' ');
 }
 
@@ -75,9 +82,14 @@ function sharesNode(segment, nodeId) {
   return digitKey(segment.nodeIdFrom) === nodeId || digitKey(segment.nodeIdTo) === nodeId;
 }
 
+function transitLine(segment) {
+  return !digitKey(segment.physicalId) && compactName(segment.street).endsWith(' LINE');
+}
+
 function crossStreet(nodeId, subject, segments, nodeNames) {
   const incident = segments.filter(segment => sharesNode(segment, nodeId)
-    && digitKey(segment.streetCode) !== digitKey(subject.streetCode));
+    && digitKey(segment.streetCode) !== digitKey(subject.streetCode)
+    && !transitLine(segment));
   const codes = [...new Set(incident.map(segment => digitKey(segment.streetCode)).filter(Boolean))];
   if (codes.length !== 1) {
     return closed(codes.length === 0 ? 'lion_cross_street_missing' : 'lion_node_ambiguous');
@@ -89,11 +101,81 @@ function crossStreet(nodeId, subject, segments, nodeNames) {
     .filter(entry => digitKey(entry.nodeId) === nodeId)
     .map(entry => compactName(entry.name))
     .filter(Boolean);
-  const foreign = [...new Set(labels.filter(label => label !== onStreet))];
+  const foreign = [...new Set(labels.filter(label => label !== onStreet && !label.endsWith(' LINE')))];
   if (foreign.length !== 1 || foreign[0] !== names[0]) return closed('lion_node_name_conflict');
   const street = incident.find(segment => compactName(segment.street) === names[0])?.street;
   if (typeof street !== 'string' || !street.trim()) return closed('lion_cross_street_missing');
   return Object.freeze({ ok: true, street: street.trim() });
+}
+
+function uniqueSegments(subjects) {
+  const seen = new Set();
+  const unique = [];
+  subjects.forEach(segment => {
+    const id = digitKey(segment.segmentId);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    unique.push(segment);
+  });
+  return unique;
+}
+
+function nodePoint(segment, nodeId) {
+  const line = segment.geometry?.coordinates?.[0];
+  if (!Array.isArray(line) || line.length < 2) return null;
+  const key = digitKey(nodeId);
+  if (digitKey(segment.nodeIdFrom) === key) return line[0];
+  if (digitKey(segment.nodeIdTo) === key) return line[line.length - 1];
+  return null;
+}
+
+function stitchCenterline(subjects) {
+  if (subjects.length < 2) return null;
+  const streetCode = digitKey(subjects[0].streetCode);
+  const left = faceId(subjects[0].leftBlockFaceId);
+  const right = faceId(subjects[0].rightBlockFaceId);
+  if (!streetCode || !left || !right || !subjects.every(segment => (
+    digitKey(segment.streetCode) === streetCode
+    && faceId(segment.leftBlockFaceId) === left
+    && faceId(segment.rightBlockFaceId) === right
+  ))) return null;
+  const degree = new Map();
+  const byNode = new Map();
+  for (const segment of subjects) {
+    const from = digitKey(segment.nodeIdFrom);
+    const to = digitKey(segment.nodeIdTo);
+    if (!from || !to || from === to) return null;
+    degree.set(from, (degree.get(from) || 0) + 1);
+    degree.set(to, (degree.get(to) || 0) + 1);
+    [from, to].forEach(node => {
+      const list = byNode.get(node) || [];
+      list.push(segment);
+      byNode.set(node, list);
+    });
+  }
+  const outer = [...degree.entries()].filter(([, count]) => count === 1).map(([key]) => key);
+  if (outer.length !== 2 || [...degree.values()].some(count => count > 2)) return null;
+  const startKey = outer.find(key => (byNode.get(key) || []).some(segment => digitKey(segment.nodeIdFrom) === key));
+  const endKey = outer.find(key => key !== startKey);
+  if (!startKey || !endKey) return null;
+  const seen = new Set();
+  let node = startKey;
+  while (seen.size < subjects.length) {
+    const next = (byNode.get(node) || []).find(segment => !seen.has(digitKey(segment.segmentId)));
+    if (!next || digitKey(next.nodeIdFrom) !== node) return null;
+    seen.add(digitKey(next.segmentId));
+    node = digitKey(next.nodeIdTo);
+  }
+  if (node !== endKey) return null;
+  const startPoint = nodePoint((byNode.get(startKey) || [])[0], startKey);
+  const endPoint = nodePoint((byNode.get(endKey) || [])[0], endKey);
+  if (!startPoint || !endPoint) return null;
+  return {
+    ...subjects[0],
+    nodeIdFrom: startKey,
+    nodeIdTo: endKey,
+    geometry: { type: 'MultiLineString', coordinates: [[startPoint, endPoint]] },
+  };
 }
 
 function geometryAgrees(csclGeometry, lionGeometry) {
@@ -125,9 +207,16 @@ function evaluateOfficialLionRelationship(record, packet) {
   if (!physicalId || !streetCode || !left || !right || left === right) {
     return closed(!left || !right ? 'lion_bfi_missing' : 'lion_bfi_conflict');
   }
-  const subjects = packet.segments.filter(segment => digitKey(segment.physicalId) === physicalId);
-  const segmentIds = [...new Set(subjects.map(segment => digitKey(segment.segmentId)).filter(Boolean))];
-  if (segmentIds.length !== 1 || subjects.length === 0) return closed('lion_physical_id_ambiguous');
+  let subjects = uniqueSegments(packet.segments.filter(segment => digitKey(segment.physicalId) === physicalId));
+  if (subjects.length === 0) return closed('lion_physical_id_ambiguous');
+  if (subjects.length > 1) {
+    const stitched = stitchCenterline(subjects);
+    if (stitched) subjects = [stitched];
+    else {
+      subjects = subjects.filter(segment => geometryAgrees(record.geometry, segment.geometry).ok);
+      if (subjects.length !== 1) return closed('lion_physical_id_ambiguous');
+    }
+  }
   const subject = subjects[0];
   if (digitKey(subject.streetCode) !== streetCode) return closed('lion_street_code_mismatch');
   if (faceId(subject.leftBlockFaceId) !== left || faceId(subject.rightBlockFaceId) !== right) {

@@ -103,7 +103,7 @@ const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpo
     | 'streetIntelStatus' | 'streetIntelReason' | 'streetIntelCheckedAt'
     | 'curbProtocolVersion' | 'curbResolutionStatus' | 'curbSelector' | 'curbSideConfirmation'
     | 'sideConfidence' | 'confirmedParkingSide' | 'drivingSide'
-    | 'publicRules' | 'publicSchedules' | 'regulationStatus'
+    | 'publicRules' | 'publicSchedules' | 'regulationStatus' | 'meterAvailability'
 > => {
     const checkedAt = new Date().toISOString();
     if (response.status === 'high_confidence') {
@@ -125,6 +125,7 @@ const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpo
             publicRules: response.publicRules ? [...response.publicRules] : null,
             publicSchedules: response.publicSchedules ? { ...response.publicSchedules } : null,
             regulationStatus: response.regulationStatus ?? null,
+            meterAvailability: response.ruleSummary.meterAvailability ?? null,
         };
     }
     if (response.status === 'ambiguous') {
@@ -146,6 +147,7 @@ const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpo
             publicRules: null,
             publicSchedules: null,
             regulationStatus: null,
+            meterAvailability: null,
         };
     }
     if (response.status === 'side_confirmation_required') {
@@ -167,6 +169,7 @@ const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpo
             publicRules: null,
             publicSchedules: null,
             regulationStatus: null,
+            meterAvailability: null,
         };
     }
     return {
@@ -186,6 +189,7 @@ const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpo
         drivingSide: null,
         publicRules: null,
         publicSchedules: null,
+        meterAvailability: null,
     };
 };
 
@@ -2471,6 +2475,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 drivingSide={savedSpot.drivingSide ?? null}
                                 resolvedPublicRules={savedSpot.publicRules ?? null}
                                 resolvedRegulationStatus={savedSpot.regulationStatus ?? null}
+                                meterAvailability={savedSpot.meterAvailability ?? null}
                                 onConfirmSide={handleConfirmSide}
                                 onResult={r => {
                                     setCleaningAvailable(r.cleaningAvailable);

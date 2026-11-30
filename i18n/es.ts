@@ -952,6 +952,7 @@ const es: Record<string, string> = {
     'street_intel.parking_information_unavailable': 'Información de estacionamiento no disponible',
     'street_intel.parking_information_unavailable_body': 'No pudimos confirmar el horario de limpieza de la calle ni las restricciones aplicables aquí. Revisa siempre los letreros.',
     'street_intel.cleaning_schedule_unavailable': 'El horario de limpieza de la calle no está disponible. Revisa siempre los letreros.',
+    'street_intel.meter_information_unavailable': 'La información del parquímetro no está disponible.',
     'street_intel.choose_curb': 'Elige el bordillo resaltado donde estacionaste.',
     'street_intel.could_not_verify': 'ParQueen no pudo verificar el bordillo ni las reglas de estacionamiento aquí.',
     'street_intel.caution_side_unresolved': 'Encontramos el horario, pero no pudimos confirmar tu lado de la calle.',

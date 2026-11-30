@@ -25,6 +25,7 @@ interface Props {
   drivingSide?: 'left' | 'right' | null;
   resolvedPublicRules?: ReadonlyArray<Record<string, unknown>> | null;
   resolvedRegulationStatus?: 'verified' | 'partial' | 'unknown' | 'verified_empty' | null;
+  meterAvailability?: 'shown' | 'unavailable' | 'none' | null;
   onConfirmSide: (side: string) => void;
   onResult?: (result: StreetIntelligenceCardResult) => void;
 }
@@ -63,7 +64,8 @@ const SIDE_KEY_MAP: Record<string, string> = {
 
 export const StreetIntelligenceCard = ({
   segmentId, parkingSide, streetName,
-  sideConfidence, confirmedParkingSide, drivingSide, resolvedPublicRules, resolvedRegulationStatus, onConfirmSide,
+  sideConfidence, confirmedParkingSide, drivingSide, resolvedPublicRules, resolvedRegulationStatus,
+  meterAvailability, onConfirmSide,
   onResult,
 }: Props) => {
   useLang();
@@ -409,6 +411,10 @@ export const StreetIntelligenceCard = ({
         </span>
       )}
     </div>
+  ) : (meterAvailability === 'unavailable' || meterAvailability === 'none') ? (
+    <p className="pq-mycar-intel-reason" style={{ marginTop: 10, marginBottom: 0 }}>
+      {t('street_intel.meter_information_unavailable')}
+    </p>
   ) : null;
   const cleaningDetails = sideCleaning.length ? (
     <div className="pq-mycar-intel-reason" style={{ marginTop: 10, marginBottom: 0 }}>

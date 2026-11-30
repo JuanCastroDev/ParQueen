@@ -218,4 +218,86 @@ describe('product meter lookup fail-soft and parallelism', () => {
     });
     expect(candidateStore.queryCandidates).not.toHaveBeenCalled();
   });
+
+  it('uses the one Function 3C compass letter for a diagonal curb', async () => {
+    const identity = {
+      schemaVersion: 2,
+      jurisdiction: 'NYC',
+      officialBlockFaceId: '1222600642',
+      csclSide: 'LEFT',
+      roadway: {
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: [[[-74.0169, 40.7032], [-74.0154, 40.7051]]],
+        },
+        streetWidthFeet: 70,
+      },
+      names: {
+        borough: 'Manhattan',
+        onStreet: 'BATTERY PLACE',
+        fromStreet: '2 PLACE',
+        toStreet: '3 PLACE',
+        aliases: [],
+      },
+      side: { cardinal: 'Northwest' },
+    };
+    let queried = false;
+    const result = await runCanonicalMeterLookup({ identity }, {
+      blockfaceResolver: {
+        async resolve(tuple) {
+          return tuple.compassDirection === 'W'
+            ? { ok: true, officialBlockFaceId: '1222600642' }
+            : { ok: false, failureClass: 'NOT_AUTHORITATIVE' };
+        },
+      },
+      parkNycStore: {
+        async query() {
+          queried = true;
+          return { candidateSnapshot: snapshot([]) };
+        },
+      },
+    });
+    expect(queried).toBe(true);
+    expect(result.reason).not.toBe('invalid_identity');
+  });
+
+  it('shows the meter on the selected diagonal curb when the compass letter matches that block face', async () => {
+    const identity = {
+      schemaVersion: 2,
+      jurisdiction: 'NYC',
+      officialBlockFaceId: '1234567890',
+      csclSide: 'LEFT',
+      roadway: {
+        geometry: {
+          type: 'MultiLineString',
+          coordinates: [[[-74.00515, 40.70943], [-74.00494, 40.70962]]],
+        },
+        streetWidthFeet: 40,
+      },
+      names: {
+        borough: 'Manhattan',
+        onStreet: 'GOLD STREET',
+        fromStreet: 'BEEKMAN STREET',
+        toStreet: 'ANN STREET',
+        aliases: [],
+      },
+      side: { cardinal: 'Northwest' },
+    };
+    const result = await runCanonicalMeterLookup({ identity }, {
+      blockfaceResolver: {
+        async resolve(tuple) {
+          return tuple.compassDirection === 'W'
+            ? { ok: true, officialBlockFaceId: '1234567890' }
+            : { ok: false, failureClass: 'NOT_AUTHORITATIVE' };
+        },
+      },
+      parkNycStore: {
+        async query() { return { candidateSnapshot: snapshot([meter()]) }; },
+      },
+    });
+    expect(result).toMatchObject({
+      state: 'supported',
+      product: { category: 'meter', source: 'park_nyc', side: 'Northwest' },
+    });
+  });
 });

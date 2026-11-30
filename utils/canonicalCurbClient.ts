@@ -80,7 +80,11 @@ export type CanonicalCurbResponse =
     segmentId: string;
     streetName: string;
     sideLabel: CurbCardinal;
-    ruleSummary: Readonly<{ cleaningAvailable: boolean; rulesResolved?: boolean }>;
+    ruleSummary: Readonly<{
+      cleaningAvailable: boolean;
+      rulesResolved?: boolean;
+      meterAvailability?: 'shown' | 'unavailable' | 'none';
+    }>;
     responseVersion?: 1;
     cacheHit?: boolean;
     identityConfidence?: 'high';
@@ -227,8 +231,12 @@ export function parseCanonicalCurbResponse(value: unknown): CanonicalCurbRespons
       || typeof value.streetName !== 'string' || !value.streetName.trim()
       || typeof value.sideLabel !== 'string' || !SIDES.has(value.sideLabel)
       || !record(value.ruleSummary)
-      || !allowedKeys(value.ruleSummary, ['cleaningAvailable'], ['rulesResolved'])
+      || !allowedKeys(value.ruleSummary, ['cleaningAvailable'], ['rulesResolved', 'meterAvailability'])
       || typeof value.ruleSummary.cleaningAvailable !== 'boolean') invalid();
+    if (Object.hasOwn(value.ruleSummary, 'meterAvailability')
+      && value.ruleSummary.meterAvailability !== 'shown'
+      && value.ruleSummary.meterAvailability !== 'unavailable'
+      && value.ruleSummary.meterAvailability !== 'none') invalid();
     if (Object.hasOwn(value, 'responseVersion') && value.responseVersion !== 1) invalid();
     if (Object.hasOwn(value, 'cacheHit') && typeof value.cacheHit !== 'boolean') invalid();
     if (Object.hasOwn(value, 'publicRules') && !parsePublicRules(value.publicRules)) invalid();
