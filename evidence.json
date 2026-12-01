@@ -1,0 +1,40 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "509f26e33b376b0806f6f9960be4d7d1757e2cb1",
+    "tree": "b77ddb1b1726462f0a6258f505061651954cf5f1",
+    "base": "02d5e808fe688ec3b83e079d859c09f8d7186c4b",
+    "criticalPaths": [
+      ".github/workflows/pr-gate.yml"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "96a932f9c33482ac0a7ca43bb05f7e317e0c8e83e80bf40ce8a2f1395b10cd37"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "46dc7e15a5cd2c30d141cb12aac8703264eda4c0318f8b7f432b4f2340280cd9"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-01T16:02:59.507Z",
+    "attestationId": "9d468ee7-26ed-4aef-a2e7-8367ca3938e5",
+    "expiresAt": "2026-12-15T16:02:59.507Z"
+  },
+  "signature": "LNZdXDbGH4uCM6SB8hoeoTZMQE2b1cRYScFeWG7YZSud37d3FNK6du/0VXQ960OTgIWT88OI4eNYkFsMAq5hBQ=="
+}
