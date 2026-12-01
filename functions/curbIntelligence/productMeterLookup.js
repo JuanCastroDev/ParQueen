@@ -7,6 +7,7 @@ const { resolveOfficialCurbRuntime } = require('./runtimeCurbResolution');
 const { searchPolicy } = require('./curbResolver');
 const { associateParkNycRules } = require('./parkNycAssociation');
 const { osmNameToDOT } = require('../nycOpenDataNormalizer');
+const { normalizeBlockFaceId } = require('./curbIdentity');
 const {
   letterForCardinal,
   toPublicMeterProduct,
@@ -16,6 +17,8 @@ const {
 } = require('./productMeterModel');
 
 const SOURCE_DEADLINE_MS = 2500;
+const DISPLAY_CARDINALS = new Set(['Northeast', 'Southeast', 'Southwest', 'Northwest']);
+const COMPASS_LETTERS = ['N', 'S', 'E', 'W'];
 const MAX_PARK_CANDIDATES = 50;
 const MAX_CSCL_CANDIDATES = 100;
 
@@ -220,14 +223,45 @@ function canonicalCurbPoint(identity) {
   };
 }
 
+async function provenSideLetter(identity, resolver, signal) {
+  const direct = letterForCardinal(identity?.side?.cardinal);
+  if (direct) return direct;
+  if (!DISPLAY_CARDINALS.has(identity?.side?.cardinal)
+    || typeof resolver?.resolve !== 'function') return null;
+  const face = normalizeBlockFaceId(identity.officialBlockFaceId);
+  const borough = typeof identity.names?.borough === 'string'
+    ? identity.names.borough.toUpperCase() : '';
+  if (!face || !borough) return null;
+  const matched = [];
+  for (const compassDirection of COMPASS_LETTERS) {
+    if (signal?.aborted) return null;
+    let result;
+    try {
+      result = await resolver.resolve({
+        borough,
+        onStreet: identity.names.onStreet,
+        crossStreetOne: identity.names.fromStreet,
+        crossStreetTwo: identity.names.toStreet,
+        compassDirection,
+        signal,
+      });
+    } catch {
+      return null;
+    }
+    if (normalizeBlockFaceId(result?.officialBlockFaceId) === face) matched.push(compassDirection);
+  }
+  return matched.length === 1 ? matched[0] : null;
+}
+
 async function runCanonicalMeterLookup(input = {}, options = {}) {
   const identity = input.identity;
   const center = canonicalCurbPoint(identity);
   const side = identity?.side?.cardinal;
-  const sideLetter = letterForCardinal(side);
   const names = identity?.names;
-  if (!center || !sideLetter || !names?.borough || !names?.onStreet
+  if (!center || !names?.borough || !names?.onStreet
     || !names?.fromStreet || !names?.toStreet) return unavailable('invalid_identity');
+  const sideLetter = await provenSideLetter(identity, options.blockfaceResolver, input.signal);
+  if (!sideLetter) return unavailable('invalid_identity');
   const store = options.parkNycStore || createParkNycCandidateStore({
     fetchFn: options.fetchFn,
     getSocrataToken: options.getSocrataToken,
@@ -269,9 +303,15 @@ async function runCanonicalMeterLookup(input = {}, options = {}) {
     },
     candidateSnapshot: response.candidateSnapshot,
   });
-  const product = toPublicMeterProduct(association, side);
+  const product = toPublicMeterProduct(association, sideLetter);
   if (product.state === 'supported' && product.product) {
-    product.product = { ...product.product, category: 'meter' };
+    const displaySide = DISPLAY_CARDINALS.has(side) ? side : product.product.side;
+    product.product = {
+      ...product.product,
+      category: 'meter',
+      side: displaySide,
+      windows: product.product.windows.map(window => ({ ...window, side: displaySide })),
+    };
   }
   return product;
 }

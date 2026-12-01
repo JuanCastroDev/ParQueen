@@ -10,6 +10,7 @@ const CURB_RESOLUTION_POLICY = Object.freeze({
   endpointUncertaintyMultiplier: 1,
   planimetricDeadlineMs: 900,
   sourceDeadlineMs: 2500,
+  meterSourceDeadlineMs: 12000,
   maximumCsclCandidates: 100,
   maximumPlanimetricCandidates: 40,
 });

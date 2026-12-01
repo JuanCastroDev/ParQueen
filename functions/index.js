@@ -20,9 +20,8 @@ const sendgridApiKey = defineSecret("SENDGRID_API_KEY");
 const emailRateLimitPepper = defineSecret("EMAIL_RATE_LIMIT_PEPPER");
 const socrataAppToken = defineSecret("SOCRATA_APP_TOKEN");
 // Distinct from SendGrid, Socrata, Firebase, and the provenance signing key.
-// Not attached to a callable and not provisioned by this change. Activation
-// must set this secret and add it to createSegmentFromSweepNYC before
-// CURB_SIDE_CONFIRMATION can succeed. Until then the flow fails closed.
+// Attached to createSegmentFromSweepNYC. Production Secret Manager is not
+// provisioned here. A local QA run supplies a disposable key only.
 const curbSideConfirmationHmacKey = defineSecret("CURB_SIDE_CONFIRMATION_HMAC_KEY");
 const { osmNameToDOT, streetNameToLikePattern, dotSideToCardinal, BOROUGH_CODE_TO_NAME, nycOdSegmentDocId, selectBlockFace, findBlockContext, parseNYCOpenDataSign } = require('./nycOpenDataNormalizer');
 const { redactForLog, sanitizeError } = require('./redactForLog');
@@ -5213,7 +5212,12 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
   const {
     createRequestDeadline,
   } = require('./curbIntelligence/requestDeadline');
-  const requestDeadline = createRequestDeadline({ startedAt: initializationStartedAt });
+  const requestDeadline = createRequestDeadline({
+    startedAt: initializationStartedAt,
+    // Local Function 3C starts a Geosupport container. The production budget
+    // stays 8000; this longer budget exists only for a local demo session.
+    ...(localBinding.mode === 'local' ? { budgetMs: 45000 } : {}),
+  });
   const { enforceUpstreamCostGuard } = require('./curbIntelligence/upstreamCostGuard');
   const costGuard = enforceUpstreamCostGuard({
     uid: verifiedUid,
@@ -5229,6 +5233,8 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
     } catch { /* telemetry is fail-soft */ }
     return { protocolVersion: 2, status: 'unsupported', reason: costGuard.reason || 'source_unavailable' };
   }
+  const sideConfirmationHmacKey = require('./curbIntelligence/sideConfirmationToken')
+    .readConfiguredSideConfirmationHmacKey(process.env);
   const orchestratorDependencies = {
     initializationStartedAt,
     signal: requestDeadline.signal,
@@ -5250,8 +5256,8 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
     telemetry: createCurbTelemetry(),
     requestNonceFactory: randomUUID,
     callerUid: verifiedUid,
-    sideConfirmationHmacKey: require('./curbIntelligence/sideConfirmationToken')
-      .readConfiguredSideConfirmationHmacKey(process.env),
+    sideConfirmationHmacKey,
+    sideConfirmationEnabled: Boolean(sideConfirmationHmacKey),
     sideConfirmationHmacKeyName: curbSideConfirmationHmacKey.name,
     readCanonicalCache: streetIntelligenceCache.readCanonicalCache,
     // STREET_INTEL_A1_RESPONSE_ONLY defaults off. Off preserves main
@@ -5451,7 +5457,7 @@ exports.checkHydrantDistance = onCall(
 exports.createSegmentFromSweepNYC = onCall(
   {
     region: 'us-central1',
-    secrets: [socrataAppToken],
+    secrets: [socrataAppToken, curbSideConfirmationHmacKey],
     enforceAppCheck: true,
     serviceAccount: 'parqueen-curb-caller@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
   },

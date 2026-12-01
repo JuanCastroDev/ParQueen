@@ -120,7 +120,7 @@ describe('Street Intelligence 2A.32 release gates', () => {
       .toBeLessThan(ORCHESTRATOR_SRC.indexOf('await loadSelectedRules(identity, dependencies)'));
     expect(RULE_SOURCES_SRC).toContain('const sourceInput = { identity, signal: options.signal, deadlineAt: options.deadlineAt };');
     expect(RULE_SOURCES_SRC).not.toContain('sweepNyc');
-    expect(RULE_SOURCES_SRC.match(/boundedLookup\([^,]+, sourceInput, options\)/g)).toHaveLength(3);
+    expect(RULE_SOURCES_SRC.match(/boundedLookup\([^,]+, sourceInput, options(?:, CURB_RESOLUTION_POLICY\.meterSourceDeadlineMs)?\)/g)).toHaveLength(3);
     expect(RULE_SOURCES_SRC).not.toMatch(/boundedLookup\([^,]+,\s*\{[^}]*lat/i);
   });
 

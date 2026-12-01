@@ -40,6 +40,8 @@ function selectRuleSet(sourceResults = {}) {
   const timeLimits = blocked.has('timeLimit') ? []
     : uniqueRules(dotRules.filter(rule => rule?.category === 'timeLimit'));
   const meter = park.state === 'supported' && park.product ? park.product : null;
+  const meterAvailability = meter ? 'shown'
+    : (park.state === 'omitted' && park.event === 'meter_no_match' ? 'none' : 'unavailable');
   const adminRules = admin.state === 'complete' && Array.isArray(admin.rules)
     ? uniqueRules(admin.rules) : [];
   const rules = [
@@ -49,7 +51,7 @@ function selectRuleSet(sourceResults = {}) {
     ...(meter ? [meter] : []),
     ...adminRules,
   ];
-  return { cleaning, restrictions, timeLimits, meter, admin: adminRules, conflicts, rules };
+  return { cleaning, restrictions, timeLimits, meter, meterAvailability, admin: adminRules, conflicts, rules };
 }
 
 module.exports = { selectRuleSet };

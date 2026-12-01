@@ -89,4 +89,19 @@ describe('selectRuleSet', () => {
     expect(selected.rules.filter(rule => rule.category === 'cleaning')).toHaveLength(1);
     expect(selected.conflicts).toEqual([]);
   });
+
+  it('marks a timed-out meter as unavailable and a completed miss as none', () => {
+    const timedOut = selectRuleSet({
+      dot: { state: 'complete', rules: [cleaning('dot')] },
+      parkNyc: { state: 'unavailable', reason: 'execution_timeout', product: null },
+    });
+    const none = selectRuleSet({
+      dot: { state: 'complete', rules: [cleaning('dot')] },
+      parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing', product: null },
+    });
+    expect(timedOut.meter).toBeNull();
+    expect(timedOut.meterAvailability).toBe('unavailable');
+    expect(timedOut.rules.some(rule => rule.category === 'meter')).toBe(false);
+    expect(none.meterAvailability).toBe('none');
+  });
 });
