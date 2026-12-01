@@ -117,13 +117,15 @@ jobs:
       - name: Evidence directory
         run: echo "EVIDENCE=${RUNNER_TEMP}/verify-${SUBJECT}" >> "$GITHUB_ENV"
 
+      # Full history, as in PR Gate: the S7 mixed-version suite materializes the deployed production
+      # functions/ tree (fb660e63, reachable only through history) from git.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ matrix.subject == 'release' && inputs.release_sha || inputs.baseline_sha }}
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Confirm detached HEAD, tree and clean tracked state
+      - name: Confirm detached HEAD, tree, clean tracked state and full history
         run: |
           set -euo pipefail
           mkdir -p "$EVIDENCE"
@@ -131,6 +133,7 @@ jobs:
           [ "$head" = "$SUBJECT_SHA" ] || { echo "HEAD $head is not $SUBJECT_SHA" >&2; exit 1; }
           [ "$tree" = "$SUBJECT_TREE" ] || { echo "tree $tree is not $SUBJECT_TREE" >&2; exit 1; }
           [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "tracked files are not clean" >&2; exit 1; }
+          [ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "checkout is shallow" >&2; exit 1; }
           echo "$head" > "$EVIDENCE/head.txt"; echo "$tree" > "$EVIDENCE/tree.txt"
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -192,9 +195,12 @@ jobs:
               .then(webp => sharp(webp).metadata())
               .then(m => { if (m.format !== 'webp' || m.exif !== undefined) throw new Error('sharp smoke failed'); console.log('sharp smoke PASS'); });
           "
+      # Same pin as PR Gate (#397): 15.31.0 ships cloud-firestore-emulator v1.22.0, which reports a
+      # transaction it closed after a lock timeout as retryable ABORTED, as production does. v1.21.0
+      # (15.24.0) answered INVALID_ARGUMENT, which surfaced the S7 T2R-G3-6 race loser as `internal`.
       - id: firebase_cli
         continue-on-error: true
-        run: npm install -g firebase-tools@15.24.0
+        run: npm install -g firebase-tools@15.31.0
       - id: functions_index_load
         continue-on-error: true
         run: timeout --signal=KILL 120 node .github/scripts/probe-functions-index-load.js
@@ -301,8 +307,11 @@ jobs:
           path: ${{ runner.temp }}/gitleaks-out
           if-no-files-found: ignore
 
+  # The release AND the approved baseline are analyzed in this run with the identical pinned action
+  # (and therefore CodeQL bundle), query suite, build mode and category, without upload. The
+  # comparison job below classifies every finding; see scripts/ci/release-exact-sha.mjs.
   codeql:
-    name: CodeQL ${{ matrix.language }} (no upload)
+    name: CodeQL ${{ matrix.language }} ${{ matrix.subject }} (no upload)
     needs: authorize
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -314,43 +323,93 @@ jobs:
       fail-fast: false
       matrix:
         language: [javascript-typescript, actions]
+        subject: [release, baseline]
+    env:
+      SUBJECT_SHA: ${{ matrix.subject == 'release' && inputs.release_sha || inputs.baseline_sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ inputs.release_sha }}
+          ref: ${{ matrix.subject == 'release' && inputs.release_sha || inputs.baseline_sha }}
           persist-credentials: false
-      - name: Confirm release commit
-        run: test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - name: Confirm subject commit
+        run: test "$(git rev-parse HEAD)" = "$SUBJECT_SHA"
       # Same pinned CodeQL and query suite as codeql.yml; results are not uploaded.
       - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
+      # post-processed-sarif-path saves the fingerprinted SARIF the action would upload.
       - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           category: "/language:${{ matrix.language }}"
           upload: never
-          output: ${{ runner.temp }}/sarif
+          output: ${{ runner.temp }}/sarif-cli
+          post-processed-sarif-path: ${{ runner.temp }}/sarif
+      - name: Bind SARIF to the analyzed commit
+        run: test "$(git rev-parse HEAD)" = "$SUBJECT_SHA" && echo "$SUBJECT_SHA" > "$RUNNER_TEMP/sarif/subject.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-sarif-${{ matrix.language }}-${{ matrix.subject }}
+          path: ${{ runner.temp }}/sarif
+          if-no-files-found: error
+
+  codeql-compare:
+    name: CodeQL ${{ matrix.language }} release vs baseline
+    needs: [authorize, codeql]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      # Trusted main with full history (the baseline is on main); the release commit is fetched as
+      # data so data-flow source lines can be read from both commits. Nothing from either is run.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
-          path: _trusted_main
+          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Fetch release commit as data
+        run: |
+          git fetch --no-tags --no-write-fetch-head origin "+refs/heads/${RELEASE_BRANCH}:refs/release-exact-sha/candidate"
+          test "$(git rev-parse refs/release-exact-sha/candidate)" = "$RELEASE_SHA"
+          test "$(git cat-file -t "$BASELINE_SHA")" = commit
+      # Missing artifacts are tolerated here so the comparison itself fails closed and records why.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
         with:
           name: authorize
           path: ${{ runner.temp }}/authorize
-      - name: Fail on results in changed files
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: codeql-sarif-${{ matrix.language }}-release
+          path: ${{ runner.temp }}/sarif-release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          name: codeql-sarif-${{ matrix.language }}-baseline
+          path: ${{ runner.temp }}/sarif-baseline
+      - name: Compare release findings with the baseline
         env:
-          SARIF_DIR: ${{ runner.temp }}/sarif
+          LANGUAGE: ${{ matrix.language }}
+          RELEASE_SARIF_DIR: ${{ runner.temp }}/sarif-release
+          BASELINE_SARIF_DIR: ${{ runner.temp }}/sarif-baseline
+          AUTHORIZE_JSON: ${{ runner.temp }}/authorize/authorize.json
           CHANGED_FILES: ${{ runner.temp }}/authorize/changed-files.txt
+          OUT_DIR: ${{ runner.temp }}/codeql-out
         run: |
           set +e
-          mkdir -p "$RUNNER_TEMP/codeql-out"
-          node _trusted_main/scripts/ci/release-exact-sha.mjs codeql | tee "$RUNNER_TEMP/codeql-out/codeql.txt"
+          mkdir -p "$OUT_DIR"
+          node scripts/ci/release-exact-sha.mjs codeql-compare | tee "$OUT_DIR/codeql.txt"
           code=${PIPESTATUS[0]}
-          echo "$code" > "$RUNNER_TEMP/codeql-out/exit.txt"
+          echo "$code" > "$OUT_DIR/exit.txt"
           exit "$code"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -361,7 +420,7 @@ jobs:
 
   evidence:
     name: evidence and disposition
-    needs: [authorize, verify, gitleaks, codeql]
+    needs: [authorize, verify, gitleaks, codeql, codeql-compare]
     if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10

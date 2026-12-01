@@ -7,7 +7,8 @@
 //   node scripts/ci/release-exact-sha.mjs authorize   (env RELEASE_SHA, RELEASE_BRANCH, BASELINE_SHA, OUT_DIR)
 //   node scripts/ci/release-exact-sha.mjs provenance  (env RELEASE_SHA, BASELINE_SHA, OUT_DIR)
 //   node scripts/ci/release-exact-sha.mjs recheck     (env RELEASE_SHA, RELEASE_BRANCH)
-//   node scripts/ci/release-exact-sha.mjs codeql      (env SARIF_DIR, CHANGED_FILES)
+//   node scripts/ci/release-exact-sha.mjs codeql-compare (env LANGUAGE, BASELINE_SARIF_DIR, RELEASE_SARIF_DIR,
+//                                                      AUTHORIZE_JSON, CHANGED_FILES, OUT_DIR, RELEASE_SHA, BASELINE_SHA)
 //   node scripts/ci/release-exact-sha.mjs report      (env EVIDENCE_DIR, OUT_DIR, BRANCH_UNCHANGED, run identity)
 //
 // A green result applies only to the exact release commit, tree, baseline and workflow revision
@@ -390,30 +391,349 @@ function walk(dir) {
   });
 }
 
-// CodeQL here runs on the exact commit with upload disabled, so "alerts in changed code" means
-// results whose primary location is a file the release changes. Any such result fails.
-export function codeqlFindings(sarifDocs, changed) {
-  const set = new Set(changed.map(normalize));
-  const all = [];
-  for (const doc of sarifDocs) {
-    for (const run of doc.runs || []) {
-      for (const result of run.results || []) {
-        const uri = normalize(result.locations?.[0]?.physicalLocation?.artifactLocation?.uri || '');
-        all.push({ rule: result.ruleId, level: result.level || 'warning', file: uri, line: result.locations?.[0]?.physicalLocation?.region?.startLine });
+// ---------------------------------------------------------------------------------------------
+// CodeQL: baseline-aware comparison.
+//
+// The release and the approved production baseline are analyzed in the same workflow run with the
+// same pinned CodeQL action, query suite, build mode and category, without upload. The action's
+// post-processed SARIF (`post-processed-sarif-path`, the same fingerprinted SARIF it would upload)
+// of both sides is compared here. Nothing is suppressed: every result on either side is
+// classified and reported.
+//
+//   new        release result with no baseline counterpart                         -> FAIL
+//   worsened   same security finding, but more severe, or new message lines or
+//              new data-flow sources                                                -> FAIL
+//   changed    security finding whose fingerprint changed (matched only by context) -> FAIL
+//   ambiguous  cannot be paired 1:1, or its source context cannot be read           -> FAIL
+//   unchanged  same rule, path and fingerprint (non-security: or a unique same
+//              rule/path/message pair after a line edit)                            -> ok
+//   resolved   baseline result absent from the release                              -> ok (reported)
+//
+// An unchanged security finding of high or critical severity (security-severity >= 7.0) that sits
+// in, or flows through, a file the release changes is not silently inherited: it needs an approved,
+// unexpired risk acceptance bound to this exact finding and release identity
+// (release-codeql-risk-acceptances.json, provenance-critical, so adding one needs founder-signed
+// evidence). Without one the comparison is BLOCKED (exit 2), never PASS.
+// Missing, invalid or inconsistent SARIF on either side fails closed.
+// ---------------------------------------------------------------------------------------------
+
+export const RISK_ACCEPTANCES_FILE = path.join(MODULE_DIR, 'release-codeql-risk-acceptances.json');
+export const HIGH_SECURITY_SEVERITY = 7.0;
+export const MAX_ACCEPTANCE_DAYS = 30;
+const LEVEL_RANK = { none: 0, note: 1, warning: 2, error: 3 };
+
+// Local tests may point at a fixture record. Inside GitHub Actions only the reviewed file counts.
+export function riskAcceptancesPath(env = process.env) {
+  if (env.GITHUB_ACTIONS === 'true') return RISK_ACCEPTANCES_FILE;
+  return env.PARQUEEN_RELEASE_RISK_ACCEPTANCES ? path.resolve(env.PARQUEEN_RELEASE_RISK_ACCEPTANCES) : RISK_ACCEPTANCES_FILE;
+}
+
+const physical = loc => {
+  const p = loc?.physicalLocation;
+  const uri = p?.artifactLocation?.uri;
+  const line = p?.region?.startLine;
+  if (typeof uri !== 'string' || !uri || /^[a-z][a-z0-9+.-]*:|^\//i.test(uri) || uri.split('/').includes('..')) return null;
+  if (!Number.isInteger(line) || line < 1) return null;
+  return { file: normalize(uri), line };
+};
+
+// One SARIF result as a comparable finding, or an error. Rule metadata comes from the run itself.
+export function sarifFinding(result, rules, label) {
+  const rule = result?.ruleId || result?.rule?.id;
+  if (typeof rule !== 'string' || !rule) return { error: `${label}: result without a rule id` };
+  const meta = rules.get(rule);
+  if (!meta) return { error: `${label}: no rule metadata for ${rule}` };
+  const at = physical(result.locations?.[0]);
+  if (!at) return { error: `${label}: ${rule} has no usable repository-relative primary location` };
+  const fp = result.partialFingerprints?.primaryLocationLineHash;
+  if (typeof fp !== 'string' || !/^[0-9a-f]{8,}:[0-9]+$/.test(fp)) return { error: `${label}: ${rule} at ${at.file}:${at.line} has no primaryLocationLineHash fingerprint` };
+  const tags = Array.isArray(meta.properties?.tags) ? meta.properties.tags : [];
+  const rawSeverity = meta.properties?.['security-severity'];
+  const severity = rawSeverity == null ? null : Number(rawSeverity);
+  if (rawSeverity != null && !Number.isFinite(severity)) return { error: `${label}: ${rule} has an invalid security-severity` };
+  const level = result.level || meta.defaultConfiguration?.level || 'warning';
+  if (!(level in LEVEL_RANK)) return { error: `${label}: ${rule} has an invalid level ${level}` };
+  const flows = [];
+  const flowFiles = new Set([at.file]);
+  for (const flow of result.codeFlows || []) {
+    for (const thread of flow?.threadFlows || []) {
+      const steps = (thread?.locations || []).map(s => physical(s?.location));
+      if (!steps.length || steps.some(s => !s)) return { error: `${label}: ${rule} at ${at.file}:${at.line} has an unreadable data-flow path` };
+      for (const s of steps) flowFiles.add(s.file);
+      flows.push(steps[0]);
+    }
+  }
+  const text = String(result.message?.text ?? '');
+  return {
+    finding: {
+      rule, file: at.file, line: at.line, fp, level,
+      security: tags.includes('security') || rawSeverity != null,
+      severity,
+      message: text,
+      messageLines: [...new Set(text.split(/\r?\n/).map(l => l.trim()).filter(Boolean))].sort(),
+      sources: flows,
+      flowFiles: [...flowFiles].sort(),
+    },
+  };
+}
+
+// One subject's SARIF documents for one language. Every inconsistency is an error (fail closed).
+export function readSarifSubject(docs, label) {
+  const errors = [];
+  const findings = [];
+  const ruleIds = new Set();
+  const versions = new Set();
+  const categories = new Set();
+  if (!Array.isArray(docs) || docs.length === 0) return { errors: [`${label}: no SARIF output`], findings, ruleIds: [] };
+  if (docs.length !== 1) errors.push(`${label}: expected exactly one SARIF file, found ${docs.length}`);
+  let runs = 0;
+  for (const doc of docs) {
+    if (doc?.error) { errors.push(`${label}: ${doc.error}`); continue; }
+    if (doc?.version !== '2.1.0' || !Array.isArray(doc.runs)) { errors.push(`${label}: not a SARIF 2.1.0 document`); continue; }
+    for (const run of doc.runs) {
+      runs += 1;
+      const driver = run?.tool?.driver;
+      if (driver?.name !== 'CodeQL') errors.push(`${label}: analysis tool is ${JSON.stringify(driver?.name)}, not CodeQL`);
+      if (!driver?.semanticVersion) errors.push(`${label}: CodeQL version is missing`);
+      versions.add(driver?.semanticVersion);
+      categories.add(run?.automationDetails?.id ?? null);
+      if ((run?.invocations || []).some(i => i?.executionSuccessful === false)) errors.push(`${label}: CodeQL reported an unsuccessful execution`);
+      const rules = new Map();
+      for (const component of [driver, ...(run?.tool?.extensions || [])]) {
+        for (const r of component?.rules || []) if (r?.id) { rules.set(r.id, r); ruleIds.add(r.id); }
+      }
+      if (!Array.isArray(run?.results)) { errors.push(`${label}: run has no results array`); continue; }
+      for (const result of run.results) {
+        const r = sarifFinding(result, rules, label);
+        if (r.error) errors.push(r.error); else findings.push(r.finding);
       }
     }
   }
-  return { total: all.length, inChanged: all.filter(r => set.has(r.file)) };
+  if (runs === 0) errors.push(`${label}: SARIF contains no runs`);
+  if (versions.size > 1) errors.push(`${label}: mixed CodeQL versions`);
+  if (categories.size > 1) errors.push(`${label}: mixed analysis categories`);
+  if (ruleIds.size === 0) errors.push(`${label}: no CodeQL rules were recorded, so no queries are known to have run`);
+  return { errors, findings, ruleIds: [...ruleIds].sort(), version: [...versions][0] ?? null, category: [...categories][0] ?? null };
 }
 
-export function codeqlGate(env = process.env) {
-  const docs = walk(env.SARIF_DIR || '.').filter(f => f.endsWith('.sarif')).map(f => JSON.parse(readFileSync(f, 'utf8')));
-  if (docs.length === 0) fail('no CodeQL SARIF output was produced');
-  const changed = readFileSync(env.CHANGED_FILES, 'utf8').split(/\r?\n/).filter(Boolean);
-  const { total, inChanged } = codeqlFindings(docs, changed);
-  console.log(`CODEQL results total=${total} in-changed-files=${inChanged.length}`);
-  for (const r of inChanged) console.log(`CODEQL ${r.level} ${r.rule} ${r.file}:${r.line}`);
-  process.exit(inChanged.length ? 1 : 0);
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const ACCEPTANCE_FIELDS = ['id', 'language', 'ruleId', 'path', 'primaryLocationLineHash', 'releaseSha', 'releaseTree', 'baselineSha',
+  'securitySeverity', 'approvedBy', 'approvedAt', 'expiresAt', 'reason', 'review', 'remediation'];
+
+// Structural validation of the acceptance record. A malformed entry fails closed; it never matches.
+export function acceptanceErrors(record) {
+  const errors = [];
+  const list = record?.acceptances;
+  if (!Array.isArray(list)) return ['risk acceptance record has no acceptances array'];
+  const ids = new Set();
+  for (const [i, a] of list.entries()) {
+    const at = `acceptance ${a?.id ?? i}`;
+    for (const k of ACCEPTANCE_FIELDS) if (a?.[k] == null || a[k] === '') errors.push(`${at}: ${k} is required`);
+    if (a?.id != null) { if (ids.has(a.id)) errors.push(`${at}: duplicate id`); ids.add(a.id); }
+    for (const k of ['releaseSha', 'releaseTree', 'baselineSha']) if (a?.[k] != null && !FULL_SHA.test(a[k])) errors.push(`${at}: ${k} must be a full SHA`);
+    if (a?.primaryLocationLineHash != null && !/^[0-9a-f]{8,}:[0-9]+$/.test(a.primaryLocationLineHash)) errors.push(`${at}: invalid fingerprint`);
+    if (a?.securitySeverity != null && !Number.isFinite(Number(a.securitySeverity))) errors.push(`${at}: invalid securitySeverity`);
+    const approved = ISO.test(a?.approvedAt || '') ? Date.parse(a.approvedAt) : NaN;
+    const expires = ISO.test(a?.expiresAt || '') ? Date.parse(a.expiresAt) : NaN;
+    if (!Number.isFinite(approved) || !Number.isFinite(expires)) errors.push(`${at}: approvedAt and expiresAt must be UTC ISO timestamps`);
+    else if (expires <= approved) errors.push(`${at}: expires before it is approved`);
+    else if (expires - approved > MAX_ACCEPTANCE_DAYS * 86400000) errors.push(`${at}: lifetime exceeds ${MAX_ACCEPTANCE_DAYS} days`);
+  }
+  return errors;
+}
+
+// The acceptance that covers this exact finding for this exact release, if any, and why others do not.
+export function matchAcceptance(finding, acceptances, identity, now) {
+  const notes = [];
+  for (const a of acceptances || []) {
+    if (a.ruleId !== finding.rule || a.path !== finding.file || a.primaryLocationLineHash !== finding.fp) continue;
+    if (a.language !== identity.language) { notes.push(`${a.id}: other language`); continue; }
+    if (a.releaseSha !== identity.releaseSha || a.releaseTree !== identity.releaseTree || a.baselineSha !== identity.baselineSha) {
+      notes.push(`${a.id}: bound to another release or baseline`); continue;
+    }
+    if (Number(a.securitySeverity) !== finding.severity) { notes.push(`${a.id}: severity differs from the finding`); continue; }
+    if (now < Date.parse(a.approvedAt)) { notes.push(`${a.id}: not yet valid`); continue; }
+    if (now >= Date.parse(a.expiresAt)) { notes.push(`${a.id}: expired ${a.expiresAt}`); continue; }
+    return { acceptance: a, notes };
+  }
+  return { acceptance: null, notes };
+}
+
+const brief = f => ({ rule: f.rule, file: f.file, line: f.line, fingerprint: f.fp, level: f.level, security: f.security, severity: f.severity, message: f.message.split(/\r?\n/)[0] });
+
+export function compareCodeql({ baseline, release, changed = [], acceptances = { acceptances: [] }, identity = {}, now = Date.now(), readLine } = {}) {
+  const errors = [...(baseline?.errors || []), ...(release?.errors || [])];
+  errors.push(...acceptanceErrors(acceptances));
+  for (const k of ['releaseSha', 'releaseTree', 'baselineSha']) if (!FULL_SHA.test(identity[k] || '')) errors.push(`comparison identity ${k} is missing`);
+  if (!identity.language) errors.push('comparison identity language is missing');
+  if (baseline && release && !baseline.errors?.length && !release.errors?.length) {
+    if (baseline.version !== release.version) errors.push(`CodeQL versions differ (baseline ${baseline.version}, release ${release.version})`);
+    if (baseline.category !== release.category) errors.push('analysis categories differ');
+    if (stableJson(baseline.ruleIds) !== stableJson(release.ruleIds)) errors.push('baseline and release were not analyzed with the same query set');
+  }
+  const empty = { new: [], worsened: [], changed: [], ambiguous: [], unchanged: [], resolved: [], accepted: [], needsAcceptance: [] };
+  if (errors.length) return { result: 'FAIL', errors, ...empty, counts: {} };
+
+  const changedSet = new Set(changed.map(normalize));
+  const out = structuredClone(empty);
+  const key = f => `${f.rule}\u0000${f.file}\u0000${f.fp}`;
+  const group = (list, k) => list.reduce((m, f) => m.set(k(f), [...(m.get(k(f)) || []), f]), new Map());
+  const bByKey = group(baseline.findings, key);
+  const rByKey = group(release.findings, key);
+  const pairs = [];
+  const restB = [];
+  const restR = [];
+  for (const [k, rs] of rByKey) {
+    const bs = bByKey.get(k) || [];
+    if (rs.length === 1 && bs.length === 1) pairs.push({ b: bs[0], r: rs[0], by: 'fingerprint' });
+    else if (bs.length === 0) restR.push(...rs);
+    else {
+      // CodeQL gives several results on one line the same fingerprint (e.g. two unused variables).
+      // Pair those by identical message, in line order; identical copies pair by count. A copy only
+      // the release has is new and one only the baseline has is resolved. If both sides keep
+      // leftovers, which one changed cannot be told apart: ambiguous.
+      const byMsg = list => group([...list].sort((x, y) => x.line - y.line), f => f.messageLines.join('\n'));
+      const bm = byMsg(bs);
+      const leftR = [];
+      const leftB = [];
+      for (const [m, rl] of byMsg(rs)) {
+        const bl = bm.get(m) || [];
+        const n = Math.min(rl.length, bl.length);
+        for (let i = 0; i < n; i += 1) pairs.push({ b: bl[i], r: rl[i], by: 'fingerprint', peers: bs });
+        leftR.push(...rl.slice(n));
+        leftB.push(...bl.slice(n));
+      }
+      for (const [m, bl] of bm) if (!rs.some(r => r.messageLines.join('\n') === m)) leftB.push(...bl);
+      if (leftR.length && leftB.length) {
+        for (const r of leftR) out.ambiguous.push({ ...brief(r), why: `fingerprint shared by ${rs.length} release and ${bs.length} baseline results whose messages differ` });
+      } else {
+        for (const r of leftR) out.new.push({ ...brief(r), why: 'additional result with an existing fingerprint' });
+        for (const b of leftB) out.resolved.push(brief(b));
+      }
+    }
+  }
+  for (const [k, bs] of bByKey) if (!rByKey.has(k)) restB.push(...bs);
+
+  // Second pass, for findings whose line text changed: same rule, path and message, 1:1 only.
+  const ctx = f => `${f.rule}\u0000${f.file}\u0000${f.messageLines.join('\n')}`;
+  const bByCtx = group(restB, ctx);
+  const rByCtx = group(restR, ctx);
+  const usedB = new Set();
+  for (const [k, rs] of rByCtx) {
+    const bs = bByCtx.get(k) || [];
+    if (bs.length === 0) { for (const r of rs) out.new.push({ ...brief(r), why: 'no baseline counterpart' }); continue; }
+    for (const b of bs) usedB.add(b);
+    if (rs.length !== 1 || bs.length !== 1) {
+      for (const r of rs) out.ambiguous.push({ ...brief(r), why: `${rs.length} release and ${bs.length} baseline candidates share rule, path and message` });
+      continue;
+    }
+    const [r] = rs; const [b] = bs;
+    if (r.security || b.security) out.changed.push({ ...brief(r), baselineLine: b.line, baselineFingerprint: b.fp, why: 'security finding changed fingerprint; it cannot be shown to be the same finding' });
+    else pairs.push({ b, r, by: 'context' });
+  }
+  for (const b of restB) if (!usedB.has(b)) out.resolved.push(brief(b));
+
+  // Worsening, for security findings paired by fingerprint.
+  const sourceContexts = (side, f) => f.sources.map(s => {
+    const text = typeof readLine === 'function' ? readLine(side, s.file, s.line) : null;
+    return text == null ? null : `${s.file}\u0000${String(text).trim()}`;
+  });
+  for (const { b, r, by, peers } of pairs) {
+    const entry = { ...brief(r), baselineLine: b.line, matchedBy: by };
+    if (r.security || b.security) {
+      const why = [];
+      if (LEVEL_RANK[r.level] > LEVEL_RANK[b.level]) why.push(`level ${b.level} -> ${r.level}`);
+      if ((r.severity ?? 0) > (b.severity ?? 0)) why.push(`security-severity ${b.severity} -> ${r.severity}`);
+      const newLines = r.messageLines.filter(l => !b.messageLines.includes(l));
+      if (newLines.length) why.push(`new message line(s): ${newLines.join(' | ')}`);
+      const rs = sourceContexts('release', r);
+      // Results sharing one fingerprint are compared against the sources of all of them.
+      const bs = (peers || [b]).flatMap(p => sourceContexts('baseline', p));
+      if (rs.includes(null) || bs.includes(null)) {
+        out.ambiguous.push({ ...entry, why: 'data-flow source context could not be read' });
+        continue;
+      }
+      const fresh = [...new Set(rs)].filter(s => !bs.includes(s));
+      if (fresh.length) why.push(`new data-flow source(s): ${fresh.map(s => s.replace('\u0000', ': ')).join(' | ')}`);
+      if (why.length) { out.worsened.push({ ...entry, why: why.join('; ') }); continue; }
+    }
+    out.unchanged.push(entry);
+    const high = r.security && (r.severity == null || r.severity >= HIGH_SECURITY_SEVERITY);
+    if (high && r.flowFiles.some(f => changedSet.has(f))) {
+      const { acceptance, notes } = matchAcceptance(r, acceptances.acceptances, identity, now);
+      if (acceptance) out.accepted.push({ ...entry, acceptance: acceptance.id, expiresAt: acceptance.expiresAt, approvedBy: acceptance.approvedBy });
+      else out.needsAcceptance.push({ ...entry, flowFiles: r.flowFiles.filter(f => changedSet.has(f)), notes });
+    }
+  }
+
+  const counts = Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.length]));
+  counts.baselineTotal = baseline.findings.length;
+  counts.releaseTotal = release.findings.length;
+  const failing = out.new.length + out.worsened.length + out.changed.length + out.ambiguous.length;
+  const result = failing ? 'FAIL' : out.needsAcceptance.length ? 'BLOCKED' : 'PASS';
+  return { result, errors: [], ...out, counts };
+}
+
+function readSarifDir(dir) {
+  if (!dir || !existsSync(dir)) return [];
+  return walk(dir).filter(f => f.endsWith('.sarif') && !f.endsWith('.quality.sarif')).map(f => {
+    try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return { error: `${path.basename(f)} is not valid JSON` }; }
+  });
+}
+
+// node scripts/ci/release-exact-sha.mjs codeql-compare
+//   env LANGUAGE, BASELINE_SARIF_DIR, RELEASE_SARIF_DIR, AUTHORIZE_JSON, CHANGED_FILES, OUT_DIR, RELEASE_SHA, BASELINE_SHA
+// Exit 0 PASS, 2 BLOCKED (approved risk acceptance required), 1 FAIL.
+export function codeqlCompare(env = process.env) {
+  const out = env.OUT_DIR || '.';
+  mkdirSync(out, { recursive: true });
+  const finish = (report) => {
+    writeFileSync(path.join(out, 'comparison.json'), JSON.stringify(report, null, 1));
+    const c = report.counts || {};
+    console.log(`CODEQL_COMPARE ${env.LANGUAGE}: ${report.result} new=${c.new ?? '-'} worsened=${c.worsened ?? '-'} changed=${c.changed ?? '-'} ambiguous=${c.ambiguous ?? '-'} unchanged=${c.unchanged ?? '-'} resolved=${c.resolved ?? '-'} accepted=${c.accepted ?? '-'} needs-acceptance=${c.needsAcceptance ?? '-'} (baseline ${c.baselineTotal ?? '-'}, release ${c.releaseTotal ?? '-'})`);
+    for (const e of report.errors || []) console.log(`CODEQL_ERROR ${e}`);
+    for (const k of ['new', 'worsened', 'changed', 'ambiguous', 'needsAcceptance', 'accepted']) {
+      for (const f of report[k] || []) console.log(`CODEQL ${k.toUpperCase()} ${f.rule} ${f.file}:${f.line}${f.why ? ` (${f.why})` : ''}${f.acceptance ? ` [${f.acceptance} until ${f.expiresAt}]` : ''}`);
+    }
+    process.exit(report.result === 'PASS' ? 0 : report.result === 'BLOCKED' ? 2 : 1);
+  };
+  const auth = readJson(env.AUTHORIZE_JSON || '');
+  const identity = {
+    language: String(env.LANGUAGE || ''),
+    releaseSha: auth?.ok ? auth.releaseSha : null,
+    releaseTree: auth?.ok ? auth.releaseTree : null,
+    baselineSha: auth?.ok ? auth.baselineSha : null,
+  };
+  const preErrors = [];
+  if (!auth?.ok) preErrors.push('authorization evidence is missing or not ok');
+  if (auth?.ok && (auth.releaseSha !== env.RELEASE_SHA || auth.baselineSha !== env.BASELINE_SHA)) preErrors.push('authorization identity does not match the dispatched identity');
+  for (const [side, dir, sha] of [['baseline', env.BASELINE_SARIF_DIR, identity.baselineSha], ['release', env.RELEASE_SARIF_DIR, identity.releaseSha]]) {
+    const subject = readText(path.join(dir || '', 'subject.txt'))?.trim();
+    if (!sha || subject !== sha) preErrors.push(`${side} SARIF is not bound to ${sha ?? 'the authorized commit'} (subject.txt ${subject ?? 'missing'})`);
+  }
+  let acceptances = null;
+  try { acceptances = JSON.parse(readFileSync(riskAcceptancesPath(env), 'utf8')); } catch { preErrors.push('risk acceptance record is missing or invalid JSON'); }
+  const changed = (readText(env.CHANGED_FILES || '') ?? '').split(/\r?\n/).filter(Boolean);
+  if (!changed.length) preErrors.push('changed-file list is missing');
+  if (preErrors.length) return finish({ result: 'FAIL', errors: preErrors, counts: {} });
+
+  const cache = new Map();
+  const readLine = (side, file, line) => {
+    const sha = side === 'release' ? identity.releaseSha : identity.baselineSha;
+    const k = `${sha}:${file}`;
+    if (!cache.has(k)) {
+      const r = git(['cat-file', 'blob', k]);
+      cache.set(k, r.status === 0 ? r.stdout.split(/\r?\n/) : null);
+    }
+    const lines = cache.get(k);
+    return lines && line >= 1 && line <= lines.length ? lines[line - 1] : null;
+  };
+  const report = compareCodeql({
+    baseline: readSarifSubject(readSarifDir(env.BASELINE_SARIF_DIR), 'baseline'),
+    release: readSarifSubject(readSarifDir(env.RELEASE_SARIF_DIR), 'release'),
+    changed, acceptances, identity, readLine, now: Date.now(),
+  });
+  finish({ language: identity.language, identity, comparedAt: new Date().toISOString(), ...report });
 }
 
 // The exact set of verify-job outcomes the workflow records, in order.
@@ -546,11 +866,14 @@ export function disposition({ auth, provenance: prov, branchUnchanged, release, 
     if (!FULL_SHA.test(tree || '') || subject.tree !== tree) fails.push(`${label} tree identity does not match`);
   }
   if (gitleaks?.code !== 0) fails.push(`secret scan ${gitleaks?.error ?? `exit ${gitleaks?.code}`}`);
+  // CodeQL baseline comparison: 0 PASS, 2 BLOCKED (an unchanged high-severity security finding in
+  // changed code has no approved, unexpired risk acceptance), anything else FAIL.
   for (const lang of CODEQL_LANGUAGES) {
     const r = codeql?.[lang];
-    if (r?.code !== 0) fails.push(`CodeQL ${lang} ${r?.error ?? `exit ${r?.code}`}`);
+    if (r?.code === 2) blocked.push(`CodeQL ${lang}: unchanged high-severity security finding(s) in changed code need an approved risk acceptance`);
+    else if (r?.code !== 0) fails.push(`CodeQL ${lang} ${r?.error ?? `exit ${r?.code}`}`);
   }
-  if (fails.length) return { result: 'FAIL', reasons: fails };
+  if (fails.length) return { result: 'FAIL', reasons: [...fails, ...blocked.map(b => `blocked: ${b}`)] };
 
   for (const check of EXPECTED_CHECKS) {
     if (release.outcomes[check] === 0) continue;
@@ -586,6 +909,7 @@ export function collectEvidence(ev, env = process.env) {
     baseline: existsSync(path.join(ev, 'verify-baseline')) ? subjectEvidence(path.join(ev, 'verify-baseline')) : null,
     gitleaks: exitCode(path.join(ev, 'gitleaks', 'exit.txt')),
     codeql: Object.fromEntries(CODEQL_LANGUAGES.map(l => [l, exitCode(path.join(ev, `codeql-${l}`, 'exit.txt'))])),
+    codeqlComparison: Object.fromEntries(CODEQL_LANGUAGES.map(l => [l, readJson(path.join(ev, `codeql-${l}`, 'comparison.json'))])),
     branchUnchanged: env.BRANCH_UNCHANGED === 'true',
   };
 }
@@ -609,6 +933,7 @@ export function report(env = process.env) {
     changedFiles: { count: auth?.changedFiles, sha256: auth?.changedFilesSha256, violations: auth?.violations },
     provenance: collected.provenance,
     checks: { release: release?.outcomes, baseline: baseline?.outcomes, gitleaks, codeql },
+    codeqlComparison: collected.codeqlComparison,
     failedTests: { release: release?.failedTests, baseline: baseline?.failedTests },
     ciBuildManifestSha256: manifestSha,
     note: 'Valid only for the exact release SHA, tree, baseline and workflow revision above. The CI build uses CI configuration; a deployable artifact must be rebuilt from this tree with the approved production configuration and bound separately.',
@@ -631,7 +956,21 @@ export function report(env = process.env) {
     '| Check | Release | Baseline |', '| --- | --- | --- |',
     ...EXPECTED_CHECKS.map(k => `| ${k} | ${release?.outcomes?.[k] ?? 'missing'} | ${baseline?.outcomes?.[k] ?? 'missing'} |`),
     `| secret scan (gitleaks, baseline..release) | ${gitleaks.code ?? gitleaks.error} | n/a |`,
-    ...CODEQL_LANGUAGES.map(l => `| CodeQL ${l} (changed files) | ${codeql[l].code ?? codeql[l].error} | n/a |`),
+    ...CODEQL_LANGUAGES.map(l => `| CodeQL ${l} (release vs baseline) | ${codeql[l].code ?? codeql[l].error} | compared |`),
+    '',
+    '| CodeQL comparison | result | new | worsened | changed | ambiguous | unchanged | resolved | accepted | needs acceptance | baseline / release results |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    ...CODEQL_LANGUAGES.map(l => {
+      const c = collected.codeqlComparison?.[l];
+      const n = c?.counts || {};
+      return `| ${l} | ${c?.result ?? 'missing'} | ${n.new ?? '-'} | ${n.worsened ?? '-'} | ${n.changed ?? '-'} | ${n.ambiguous ?? '-'} | ${n.unchanged ?? '-'} | ${n.resolved ?? '-'} | ${n.accepted ?? '-'} | ${n.needsAcceptance ?? '-'} | ${n.baselineTotal ?? '-'} / ${n.releaseTotal ?? '-'} |`;
+    }),
+    ...CODEQL_LANGUAGES.flatMap(l => {
+      const c = collected.codeqlComparison?.[l];
+      return ['new', 'worsened', 'changed', 'ambiguous', 'needsAcceptance', 'accepted'].flatMap(k => (c?.[k] || [])
+        .map(f => `- CodeQL ${l} ${k}: \`${f.rule}\` ${f.file}:${f.line}${f.why ? ` (${f.why})` : ''}${f.acceptance ? ` (accepted by ${f.acceptance} until ${f.expiresAt})` : ''}`))
+        .concat((c?.errors || []).map(e => `- CodeQL ${l} error: ${e}`));
+    }),
     '',
     ...(decision.reasons.length ? ['Reasons:', ...decision.reasons.map(r => `- ${r}`)] : ['No failures.']),
   ];
@@ -644,7 +983,7 @@ export function report(env = process.env) {
 const isMain = process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
 if (isMain) {
   const command = process.argv[2];
-  const commands = { authorize, provenance, recheck, codeql: codeqlGate, report };
+  const commands = { authorize, provenance, recheck, 'codeql-compare': codeqlCompare, report };
   if (!commands[command]) fail(`unknown command ${command}`);
   await commands[command]();
 }

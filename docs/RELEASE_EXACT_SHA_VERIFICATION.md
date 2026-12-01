@@ -32,26 +32,46 @@ A run dispatched **from `main`** with `release_sha`, `release_branch` and `basel
      current guard's `decisionForPath` must classify every changed path `clear`. A newer, stricter policy therefore
      still applies to an old baseline. Any other verifier version on either side fails closed until the record is
      re-reviewed. There is no founder-evidence route here: exact-SHA releases may not touch critical paths.
-6. Checks out the release (and, separately, the baseline) detached, confirms commit, tree and clean tracked state,
-   and runs every PR Gate suite in PR Gate's order: npm ci, general PR unit suite, `tsc`, production build, PostHog
+6. Checks out the release (and, separately, the baseline) detached with full history (as PR Gate does; the S7
+   mixed-version suite reads the deployed production `functions/` tree from git), confirms commit, tree, clean tracked
+   state and a non-shallow clone, and runs every PR Gate suite in PR Gate's order: npm ci, general PR unit suite, `tsc`, production build, PostHog
    release assertion, Playwright smoke/accessibility, Functions install (npm 10), Sharp checks, Functions index load,
    Functions integration and isolated fence tests, Firestore rules, analytics-consent emulator, Storage rules.
+   Firebase CLI is pinned to the same version as PR Gate (15.31.0, Firestore emulator v1.22.0).
 7. Scans `baseline..release` with pinned gitleaks 8.30.1 (checksum-verified) and `main`'s `.gitleaks.toml`.
-8. Runs CodeQL (same pinned action and `security-and-quality` suite as `codeql.yml`) on the release with upload
-   disabled, and fails on any result located in a file the release changes.
+8. Runs CodeQL (same pinned action and `security-and-quality` suite as `codeql.yml`, upload disabled) on the release
+   **and** the baseline in the same run, and compares the action's post-processed, fingerprinted SARIF of both
+   (`release-exact-sha.mjs codeql-compare`). Every result on either side is classified and reported:
+   - **new** (no baseline counterpart, security or not), **worsened** (same security finding with a higher level or
+     security-severity, new message lines or new data-flow sources, compared by source-line text in each commit),
+     **changed** (a security finding whose fingerprint changed) and **ambiguous** (cannot be paired 1:1, or a
+     data-flow source cannot be read) all **fail**;
+   - **unchanged** (same rule, path and `primaryLocationLineHash`; several results sharing one fingerprint pair by
+     message; a non-security finding also pairs by a unique same rule, path and message after its line text
+     changed) and **resolved** are reported;
+   - an **unchanged high or critical** (security-severity >= 7.0) security finding located in, or flowing through, a
+     file the release changes is **BLOCKED** unless `scripts/ci/release-codeql-risk-acceptances.json` holds an
+     unexpired acceptance bound to that exact finding (language, rule, path, fingerprint, severity) and release
+     identity (release SHA and tree, baseline SHA), valid for at most 30 days. An acceptance never covers a new,
+     worsened, changed or ambiguous finding.
+   Missing, invalid or inconsistent SARIF (different CodeQL versions, query sets or categories, an unsuccessful
+   execution, a result without a fingerprint, rule metadata or repository-relative location, SARIF not bound to the
+   authorized commit) fails closed. Nothing is suppressed globally and no file or rule category is allowlisted.
 9. Re-checks at the end that the branch still points at `release_sha`.
 
 Disposition is fail-closed. **PASS** requires all of: authorization and provenance records with `ok: true`; complete
 evidence for **both** release and baseline (commit and tree matching the authorized identities, an outcomes file
 with exactly the 17 expected checks, each `0` or `1`, no duplicates or unknown names); a real unit-test report
-(`numTotalTests > 0`, no failures) when unit tests pass; every release check `0`; gitleaks and both CodeQL languages
-exit `0`; and a successful branch-head re-check. Anything missing, malformed or unknown is **FAIL**. A failure the
+(`numTotalTests > 0`, no failures) when unit tests pass; every release check `0`; gitleaks `0`; both CodeQL
+comparisons `0` (a comparison that needs a risk acceptance is `2`, which makes the disposition **BLOCKED**); and a successful branch-head re-check. Anything missing, malformed or unknown is **FAIL**. A failure the
 baseline shares under the same CI is **BLOCKED** (founder disposition required), never PASS. A missing baseline
 can never produce PASS.
 
 Evidence: artifact `exact-sha-evidence-<release_sha>` (`evidence.json`, `evidence.md`, 90-day retention) with the
 workflow ref and SHA, run id, release and baseline commits and trees, changed-file hash, per-check outcomes for
-release and baseline, failing tests, and the CI build manifest hash.
+release and baseline, failing tests, the CI build manifest hash, and per language the CodeQL comparison counts and
+every new, worsened, changed, ambiguous, accepted and unaccepted finding (the full comparison is in the
+`codeql-<language>` artifact as `comparison.json`; both SARIF files are kept as `codeql-sarif-<language>-<subject>`).
 
 ## What it does not prove
 
@@ -73,8 +93,11 @@ tree, baseline and workflow SHA.
 
 ## Governance
 
-- The workflow, `scripts/ci/release-exact-sha.mjs`, its test and `release-production-baselines.json` are
-  provenance-critical (the workflow is listed in the guard's `POLICY_FILES`; the rest are under `scripts/ci/`).
+- The workflow, `scripts/ci/release-exact-sha.mjs`, its test, `release-production-baselines.json` and
+  `release-codeql-risk-acceptances.json` are provenance-critical (the workflow is listed in the guard's `POLICY_FILES`; the rest are under `scripts/ci/`).
   Adding or changing any of them needs founder-signed FOUNDER-EXECUTED evidence for the exact PR head.
 - When `main`'s verifier changes (as PR #383 did), `verifier.currentPolicy` no longer matches and every exact-SHA run
   fails closed until a reviewed change updates the record. That update is itself provenance-critical.
+- A CodeQL risk acceptance is a founder decision: adding one changes a provenance-critical file, so it needs
+  founder-signed evidence for the PR that adds it, and it must name the security review it rests on, the approver,
+  an expiry of at most 30 days and the remediation plan.

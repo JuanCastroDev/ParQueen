@@ -1,0 +1,22 @@
+{
+ "description": "Founder-approved, expiring risk acceptances for exact-SHA release verification. An entry lets an UNCHANGED high or critical CodeQL security finding (present with the same rule, path and fingerprint in the approved production baseline) in code a narrow release changes count toward PASS. It never applies to a new, worsened, changed or ambiguous finding. Each entry is bound to one finding (language, ruleId, path, primaryLocationLineHash, securitySeverity) and one release identity (releaseSha, releaseTree, baselineSha), and is valid for at most 30 days between approvedAt and expiresAt. This file is under scripts/ci/, so adding or changing an entry is provenance-critical and needs founder-signed FOUNDER-EXECUTED evidence for the exact PR head.",
+ "acceptances": [
+  {
+   "id": "RA-20261201-codeql-3-saved-spot",
+   "language": "javascript-typescript",
+   "ruleId": "js/clear-text-storage-of-sensitive-data",
+   "path": "views/StreetParkingView.tsx",
+   "primaryLocationLineHash": "7e0ac62a993b1b1e:1",
+   "releaseSha": "4617e1bcb3fd21b96a265fd83eaef7000fe0228c",
+   "releaseTree": "8c8e083d18e9efe1e9cccf66b029ee01296ea667",
+   "baselineSha": "a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab",
+   "securitySeverity": 7.5,
+   "approvedBy": "founder",
+   "approvedAt": "2026-12-01T20:34:43Z",
+   "expiresAt": "2026-12-15T20:34:43Z",
+   "reason": "Pre-existing production finding. The flagged write, its handler, its data-flow sources, the stored shape, retention and clearing are byte-identical to the live baseline; the release adds no location-bearing storage.",
+   "review": "docs/security/CODEQL_ALERT_3_SAVED_SPOT_REVIEW.md",
+   "remediation": "Separate change: reduce and protect the saved spot at rest (see review), tracked outside this release."
+  }
+ ]
+}
