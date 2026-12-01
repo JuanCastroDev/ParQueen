@@ -81,15 +81,6 @@ function createParkNycCandidateStore(options = {}) {
       if (!validQuery(query)) return incomplete('invalid_query');
       if (query.signal?.aborted) return incomplete('request_aborted');
 
-      let beforePayload;
-      try {
-        beforePayload = await requestJson(METADATA_URL, { signal: query.signal });
-      } catch {
-        return incomplete(query.signal?.aborted ? 'request_aborted' : 'source_unavailable');
-      }
-      const before = sourceVersionFromMetadata(beforePayload);
-      if (!before) return incomplete('invalid_source_version');
-
       const parameters = new URLSearchParams({
         '$where': `within_circle(the_geom, ${query.lat}, ${query.lng}, ${query.searchRadiusMeters})`,
         '$limit': String(candidateLimit + 1),
@@ -99,9 +90,24 @@ function createParkNycCandidateStore(options = {}) {
       const token = getSocrataToken();
       if (typeof token === 'string' && token) headers['X-App-Token'] = token;
 
+      const beforePromise = requestJson(METADATA_URL, { signal: query.signal });
+      const rowsPromise = requestJson(`${DATA_URL}?${parameters}`, { headers, signal: query.signal });
+      let beforePayload;
+      try {
+        beforePayload = await beforePromise;
+      } catch {
+        await rowsPromise.catch(() => undefined);
+        return incomplete(query.signal?.aborted ? 'request_aborted' : 'source_unavailable');
+      }
+      const before = sourceVersionFromMetadata(beforePayload);
+      if (!before) {
+        await rowsPromise.catch(() => undefined);
+        return incomplete('invalid_source_version');
+      }
+
       let rows;
       try {
-        rows = await requestJson(`${DATA_URL}?${parameters}`, { headers, signal: query.signal });
+        rows = await rowsPromise;
       } catch {
         return incomplete(query.signal?.aborted ? 'request_aborted' : 'source_unavailable', before);
       }

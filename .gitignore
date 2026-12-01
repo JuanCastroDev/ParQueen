@@ -24,6 +24,8 @@ dist-ssr
 *.sw?
 .env
 functions/.env
+functions/.secret.local
+functions/.env.demo-parkqueen-functions-test
 
 # Service account keys — must never be committed
 *service-account*.json

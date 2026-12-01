@@ -430,15 +430,21 @@ function openRelationshipIndex(bytes, expected = {}) {
       const key = uintKey(physicalId);
       if (key == null) return null;
       const entry = findEntry(physical, key);
-      if (!entry || entry.count !== 1) return null;
-      const subjectOrdinal = physicalOrdinals.ordinals[entry.start];
-      const subject = readSegment(bytes, HEADER_BYTES + segmentOffsets.ordinals[subjectOrdinal]);
-      if (!subject || uintKey(subject.nodeIdFrom) == null || uintKey(subject.nodeIdTo) == null) return null;
+      if (!entry || entry.count < 1) return null;
+      const subjects = [];
+      for (let index = 0; index < entry.count; index += 1) {
+        const subjectOrdinal = physicalOrdinals.ordinals[entry.start + index];
+        const subject = readSegment(bytes, HEADER_BYTES + segmentOffsets.ordinals[subjectOrdinal]);
+        if (!subject || uintKey(subject.nodeIdFrom) == null || uintKey(subject.nodeIdTo) == null) return null;
+        subjects.push(subject);
+      }
       const chosen = new Set();
-      for (const nodeId of [subject.nodeIdFrom, subject.nodeIdTo]) {
-        const linked = ordinalsFor(nodes, nodeOrdinals.ordinals, nodeId);
-        if (!linked) return null;
-        linked.forEach(ordinal => chosen.add(ordinal));
+      for (const subject of subjects) {
+        for (const nodeId of [subject.nodeIdFrom, subject.nodeIdTo]) {
+          const linked = ordinalsFor(nodes, nodeOrdinals.ordinals, nodeId);
+          if (!linked) return null;
+          linked.forEach(ordinal => chosen.add(ordinal));
+        }
       }
       const ordered = [...chosen].sort((left, right) => left - right);
       const packetSegments = [];
@@ -448,7 +454,9 @@ function openRelationshipIndex(bytes, expected = {}) {
         packetSegments.push(segment);
       }
       const packetNames = [];
-      for (const nodeId of [subject.nodeIdFrom, subject.nodeIdTo]) {
+      const namedNodes = new Set();
+      for (const subject of subjects) namedNodes.add(subject.nodeIdFrom).add(subject.nodeIdTo);
+      for (const nodeId of namedNodes) {
         const linked = ordinalsFor(nameDirectory, nameOrdinals.ordinals, nodeId);
         if (!linked) return null;
         for (const ordinal of linked) {

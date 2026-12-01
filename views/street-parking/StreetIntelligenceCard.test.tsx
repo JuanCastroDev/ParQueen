@@ -595,6 +595,43 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
         expect(text).not.toContain('Parking information unavailable');
     });
 
+    it('says meter information is unavailable when the meter lookup did not return a rate', async () => {
+        segmentExists = false;
+        streetRuleRows = [];
+        const { renderer } = await renderCard({
+            parkingSide: 'West',
+            sideConfidence: 'high',
+            resolvedPublicRules: [MELVILLE_RULE],
+            meterAvailability: 'unavailable',
+        });
+        const text = renderedText(renderer);
+        expect(text).toContain('Safe Until');
+        expect(text).toContain('Meter information unavailable');
+    });
+
+    it('shows a verified diagonal curb with its official cleaning schedule', async () => {
+        segmentExists = false;
+        streetRuleRows = [];
+        const batteryRule = {
+            ...MELVILLE_RULE,
+            schedules: [{ side: 'Northwest', days: ['Mon', 'Thu'], startTime: '09:00', endTime: '10:30' }],
+        };
+        const { renderer } = await renderCard({
+            parkingSide: 'Northwest',
+            streetName: 'BATTERY PLACE',
+            sideConfidence: 'high',
+            resolvedPublicRules: [batteryRule],
+            meterAvailability: 'unavailable',
+        });
+        const text = renderedText(renderer);
+        expect(text).toContain('BATTERY PLACE · Northwest');
+        expect(text).toContain('Curb verified');
+        expect(text).toContain('Street cleaning');
+        expect(text).toContain('Mon & Thu · 9 AM–10:30 AM');
+        expect(text).toContain('Meter information unavailable');
+        expect(text).not.toContain('could not distinguish the two curbs');
+    });
+
     it('degrades to unknown instead of inventing a schedule when neither payload nor Firestore has rules', async () => {
         segmentExists = false;
         streetRuleRows = [];

@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 export const DEMO_PROJECT_ID = 'demo-parkqueen-functions-test';
 export const PRODUCTION_PROJECT_ID = 'parkqueen-46475363-ccf36';
 export const PRODUCTION_APP_ID = '1:768131391875:web:613c5d2a948862333196b6';
@@ -8,6 +10,18 @@ export const DEMO_EMULATORS = {
   functions: { host: '127.0.0.1', port: 5001 },
   firestore: { host: '127.0.0.1', port: 8080 },
 } as const;
+
+export interface DemoEmulatorPlatform {
+  native: boolean;
+  os: string;
+}
+
+/** Android emulator loopback is the host, not the device. Host tests stay on 127.0.0.1. */
+export function demoEmulatorClientHost(platform?: DemoEmulatorPlatform): '127.0.0.1' | '10.0.2.2' {
+  const native = platform?.native ?? Capacitor.isNativePlatform();
+  const os = platform?.os ?? Capacitor.getPlatform();
+  return native && os === 'android' ? '10.0.2.2' : '127.0.0.1';
+}
 
 export interface DemoFirebaseEnv {
   DEV?: boolean;
@@ -62,7 +76,7 @@ export function demoFirebaseAppConfig() {
   assertDemoEndpoints();
   const config = {
     apiKey: 'demo-parkqueen-functions-test',
-    authDomain: '127.0.0.1:9099',
+    authDomain: `${demoEmulatorClientHost()}:9099`,
     projectId: DEMO_PROJECT_ID,
     storageBucket: 'demo-parkqueen-functions-test.appspot.com',
     messagingSenderId: '000000000000',

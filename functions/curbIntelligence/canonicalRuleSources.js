@@ -14,7 +14,7 @@ function validIdentity(identity) {
     && Boolean(normalizeBlockFaceId(identity.officialBlockFaceId));
 }
 
-async function boundedLookup(lookup, input, options) {
+async function boundedLookup(lookup, input, options, ownMs = CURB_RESOLUTION_POLICY.sourceDeadlineMs) {
   const controller = new AbortController();
   let finishAbort;
   const aborted = new Promise(resolve => { finishAbort = resolve; });
@@ -23,7 +23,7 @@ async function boundedLookup(lookup, input, options) {
     finishAbort(unavailable('execution_timeout'));
   };
   input.signal?.addEventListener('abort', abort, { once: true });
-  const budget = childBudgetMs(CURB_RESOLUTION_POLICY.sourceDeadlineMs, {
+  const budget = childBudgetMs(ownMs, {
     deadlineAt: options.deadlineAt ?? input.deadlineAt,
     signal: input.signal,
   });
@@ -54,7 +54,7 @@ async function loadCanonicalRules(identity, options = {}) {
   const adminLookup = options.adminLookup || (async () => ({ state: 'complete', rules: [] }));
   const [dot, parkNyc, admin] = await Promise.all([
     boundedLookup(dotLookup, sourceInput, options),
-    boundedLookup(parkNycLookup, sourceInput, options),
+    boundedLookup(parkNycLookup, sourceInput, options, CURB_RESOLUTION_POLICY.meterSourceDeadlineMs),
     boundedLookup(adminLookup, sourceInput, options),
   ]);
   const sources = { dot, parkNyc, admin };
