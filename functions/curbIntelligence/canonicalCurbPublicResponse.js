@@ -161,9 +161,14 @@ function buildHighConfidenceResponse(publicCurb, selected, options = {}) {
     ruleSummary: { cleaningAvailable },
   };
   if (options.includeExtended !== true) return response;
+  const meterAvailability = selected?.meterAvailability === 'shown'
+    || selected?.meterAvailability === 'none'
+    || selected?.meterAvailability === 'unavailable'
+    ? selected.meterAvailability : 'unavailable';
   const publishRules = regulation.regulationStatus === 'verified' ? publicRules : [];
   return {
     ...response,
+    ruleSummary: { cleaningAvailable, meterAvailability },
     responseVersion: PUBLIC_RESPONSE_VERSION,
     cacheHit: options.cacheHit === true,
     identityConfidence: 'high',

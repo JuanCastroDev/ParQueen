@@ -135,11 +135,14 @@ describe('Socrata app token — scope and wiring', () => {
     // than defining another.
     const bindings = INDEX_SRC.match(/secrets: \[[^\]]*socrataAppToken[^\]]*\]/g) || [];
     expect(bindings).toHaveLength(2);
-    for (const fn of ['exports.createSegmentFromSweepNYC', 'exports.checkHydrantDistance']) {
-      const start = INDEX_SRC.indexOf(fn);
-      expect(start).toBeGreaterThan(-1);
-      expect(INDEX_SRC.slice(start, start + 420)).toContain('secrets: [socrataAppToken]');
-    }
+    const createStart = INDEX_SRC.indexOf('exports.createSegmentFromSweepNYC');
+    const hydrantStart = INDEX_SRC.indexOf('exports.checkHydrantDistance');
+    expect(createStart).toBeGreaterThan(-1);
+    expect(hydrantStart).toBeGreaterThan(-1);
+    expect(INDEX_SRC.slice(createStart, createStart + 420)).toContain(
+      'secrets: [socrataAppToken, curbSideConfirmationHmacKey]',
+    );
+    expect(INDEX_SRC.slice(hydrantStart, hydrantStart + 420)).toContain('secrets: [socrataAppToken]');
     expect(INDEX_SRC.match(/defineSecret\("SOCRATA_APP_TOKEN"\)/g)).toHaveLength(1);
   });
 

@@ -5,6 +5,7 @@ import type { FirebaseApp } from 'firebase/app';
 import {
   assertDemoEndpoints,
   DEMO_EMULATORS,
+  demoEmulatorClientHost,
   DEMO_PROJECT_ID,
   PRODUCTION_APP_ID,
   PRODUCTION_PROJECT_ID,
@@ -38,20 +39,21 @@ export function bindDemoEmulators(input: { app: FirebaseApp; auth: Auth; db: Fir
   }
 
   const { auth, functions, firestore } = DEMO_EMULATORS;
-  connectAuthEmulator(input.auth, `http://${auth.host}:${auth.port}`, { disableWarnings: true });
-  connectFirestoreEmulator(input.db, firestore.host, firestore.port);
+  const host = demoEmulatorClientHost();
+  connectAuthEmulator(input.auth, `http://${host}:${auth.port}`, { disableWarnings: true });
+  connectFirestoreEmulator(input.db, host, firestore.port);
   const functionsService = getFunctions(input.app, 'us-central1');
-  connectFunctionsEmulator(functionsService, functions.host, functions.port);
+  connectFunctionsEmulator(functionsService, host, functions.port);
 
   const authConfig = input.auth.emulatorConfig;
-  if (!authConfig || authConfig.protocol !== 'http' || authConfig.host !== auth.host || authConfig.port !== auth.port) {
+  if (!authConfig || authConfig.protocol !== 'http' || authConfig.host !== host || authConfig.port !== auth.port) {
     throw new Error('Auth is not connected to the local emulator.');
   }
-  if (firestoreHost(input.db) !== `${firestore.host}:${firestore.port}`) {
+  if (firestoreHost(input.db) !== `${host}:${firestore.port}`) {
     throw new Error('Firestore is not connected to the local emulator.');
   }
   const sameFunctions = getFunctions(input.app, 'us-central1');
-  if (sameFunctions !== functionsService || functionsOrigin(sameFunctions) !== `http://${functions.host}:${functions.port}`) {
+  if (sameFunctions !== functionsService || functionsOrigin(sameFunctions) !== `http://${host}:${functions.port}`) {
     throw new Error('Functions us-central1 is not connected to the local emulator.');
   }
   return sameFunctions;

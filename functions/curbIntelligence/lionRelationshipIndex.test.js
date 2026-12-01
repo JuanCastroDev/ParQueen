@@ -102,7 +102,7 @@ describe('LION relationship index', () => {
       ],
     });
     const duplicates = openRelationshipIndex(duplicated);
-    expect(duplicates.packetFor('0000001')).toBeNull();
+    expect(duplicates.packetFor('0000001').segments.map(item => item.segmentId).sort()).toEqual(['10', '11', '20']);
     expect(duplicates.packetFor('2').segments.map(item => item.segmentId)).toEqual(['10', '11', '20']);
   });
 

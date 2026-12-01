@@ -36,6 +36,7 @@ describe('canonical curb confidence policy', () => {
       endpointUncertaintyMultiplier: 1,
       planimetricDeadlineMs: 900,
       sourceDeadlineMs: 2500,
+      meterSourceDeadlineMs: 12000,
       maximumCsclCandidates: 100,
       maximumPlanimetricCandidates: 40,
     });

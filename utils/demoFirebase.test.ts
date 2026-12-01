@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertDemoFirebaseAllowed,
   assertStreetIntelQaBuildAllowed,
+  demoEmulatorClientHost,
   demoFirebaseAppConfig,
   DEMO_PROJECT_ID,
   PRODUCTION_APP_ID,
@@ -29,6 +30,12 @@ describe('demo Firebase isolation', () => {
       PROD: false,
       VITE_PARQUEEN_DEMO_FIREBASE: 'off',
     })).toBe(false);
+  });
+
+  it('uses the Android emulator host alias only on a native Android client', () => {
+    expect(demoEmulatorClientHost({ native: false, os: 'web' })).toBe('127.0.0.1');
+    expect(demoEmulatorClientHost({ native: true, os: 'ios' })).toBe('127.0.0.1');
+    expect(demoEmulatorClientHost({ native: true, os: 'android' })).toBe('10.0.2.2');
   });
 
   it('uses a demo project configuration with no production credentials', () => {

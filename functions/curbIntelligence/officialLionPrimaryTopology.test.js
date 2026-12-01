@@ -117,6 +117,87 @@ describe('official LION primary topology', () => {
     })).toBeNull();
   });
 
+  it('keeps the one same-physical segment whose endpoints match the CSCL centerline', () => {
+    const other = {
+      type: 'MultiLineString',
+      coordinates: [[[-73.87, 40.84], [-73.871, 40.841]]],
+    };
+    const split = packet();
+    split.segments = [
+      segment('98053', '0099999', 'MELVILLE STREET', '250420', '0052416', '0048539', '1522611401', '1522607000'),
+      ...split.segments,
+    ];
+    split.segments[0].geometry = other;
+    expect(evaluateOfficialLionRelationship(record(), split)).toMatchObject({
+      ok: true,
+      segmentId: '0085847',
+    });
+    split.segments[1].geometry = other;
+    expect(evaluateOfficialLionRelationship(record(), split).reason).toBe('lion_physical_id_ambiguous');
+  });
+
+  it('treats a spelled direction before a street word as the same cross street', () => {
+    const named = packet();
+    named.segments[1].street = 'SOUTH BRIDGE STREET';
+    named.segments[2].street = 'SOUTH BRIDGE STREET';
+    named.nodeNames[0].name = ' S BRIDGE ST';
+    expect(evaluateOfficialLionRelationship(record(), named)).toMatchObject({
+      ok: true,
+      fromStreet: 'SOUTH BRIDGE STREET',
+    });
+  });
+
+  it('treats a spelled direction and its initial as the same cross street', () => {
+    const named = packet();
+    named.segments[1].street = 'EAST 175 STREET';
+    named.segments[2].street = 'EAST 175 STREET';
+    named.nodeNames[0].name = ' E 175 ST';
+    expect(evaluateOfficialLionRelationship(record(), named)).toMatchObject({
+      ok: true,
+      fromStreet: 'EAST 175 STREET',
+    });
+  });
+
+  it('ignores a transit line that shares the intersection node', () => {
+    const named = packet();
+    named.segments.push(segment('', '7000001', 'FLUSHING LINE', '457900', '0052416', '0090001', '', ''));
+    named.nodeNames.push({ nodeId: '0052416', name: ' FLUSHING LINE' });
+    expect(evaluateOfficialLionRelationship(record(), named)).toMatchObject({
+      ok: true,
+      fromStreet: 'VAN NEST AVENUE',
+    });
+  });
+
+  it('keeps two roadway cross streets ambiguous when a transit line is also present', () => {
+    const named = packet();
+    named.segments.push(
+      segment('1', '7000001', 'FLUSHING LINE', '457900', '0052416', '0090001', '', ''),
+      segment('2', '7000002', 'WEEKS AVENUE', '273820', '0052416', '0090002', '1522600001', '1522600002'),
+    );
+    expect(evaluateOfficialLionRelationship(record(), named).reason).toBe('lion_node_ambiguous');
+  });
+
+  it('stitches split centerline pieces that share one block face', () => {
+    const start = GEOMETRY.coordinates[0][0];
+    const end = GEOMETRY.coordinates[0][1];
+    const mid = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+    const chain = packet();
+    chain.segments = [
+      segment('98053', '0085847', 'MELVILLE STREET', '250420', '0052416', '9000001', '1522611401', '1522607000'),
+      segment('98053', '0085848', 'MELVILLE STREET', '250420', '9000001', '0048539', '1522611401', '1522607000'),
+      segment('40573', '0085900', 'VAN NEST AVENUE', '271120', '0052416', '0052431', '1522611960', '1522602777'),
+      segment('56255', '0079542', 'MORRIS PARK AVENUE', '252220', '0048536', '0048539', '1522605705', '1522604784'),
+    ];
+    chain.segments[0].geometry = { type: 'MultiLineString', coordinates: [[start, mid]] };
+    chain.segments[1].geometry = { type: 'MultiLineString', coordinates: [[mid, end]] };
+    expect(evaluateOfficialLionRelationship(record(), chain)).toMatchObject({
+      ok: true,
+      fromStreet: 'VAN NEST AVENUE',
+      toStreet: 'MORRIS PARK AVENUE',
+      segmentId: '0085847',
+    });
+  });
+
   it('rejects an archive whose bytes are not the approved LION 26B package', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'lion-mismatch-'));
     const file = join(directory, 'not-lion.zip');

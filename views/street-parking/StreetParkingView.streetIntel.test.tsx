@@ -94,7 +94,11 @@ describe('StreetParkingView canonical curb save contract', () => {
     const confirmation = between('const handleSideConfirmation', 'const handleConfirmSide');
     expect(confirmation.match(/requestCanonicalCurb\(savedSpot\.lat, savedSpot\.lng, candidateToken\)/g)).toHaveLength(1);
     expect(confirmation).toContain("curbResolutionStatus !== 'side_confirmation_required'");
-    expect(source).toContain('<CurbSideCrossSection');
+    const sheetStart = source.indexOf('<CurbSideCrossSection');
+    const sheet = source.slice(sheetStart, source.indexOf('/>', sheetStart));
+    expect(sheet).toContain('confirmation={savedSpot.curbSideConfirmation}');
+    expect(sheet).toContain('allowDiagonalCurbDrawing');
+    expect(sheet).not.toContain('streetIntelClientFeatures');
   });
 
   it('does not look up or replace a curb when My Car opens', () => {

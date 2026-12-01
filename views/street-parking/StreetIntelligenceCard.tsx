@@ -25,6 +25,7 @@ interface Props {
   drivingSide?: 'left' | 'right' | null;
   resolvedPublicRules?: ReadonlyArray<Record<string, unknown>> | null;
   resolvedRegulationStatus?: 'verified' | 'partial' | 'unknown' | 'verified_empty' | null;
+  meterAvailability?: 'shown' | 'unavailable' | 'none' | null;
   onConfirmSide: (side: string) => void;
   onResult?: (result: StreetIntelligenceCardResult) => void;
 }
@@ -63,7 +64,8 @@ const SIDE_KEY_MAP: Record<string, string> = {
 
 export const StreetIntelligenceCard = ({
   segmentId, parkingSide, streetName,
-  sideConfidence, confirmedParkingSide, drivingSide, resolvedPublicRules, resolvedRegulationStatus, onConfirmSide,
+  sideConfidence, confirmedParkingSide, drivingSide, resolvedPublicRules, resolvedRegulationStatus,
+  meterAvailability, onConfirmSide,
   onResult,
 }: Props) => {
   useLang();
@@ -366,9 +368,13 @@ export const StreetIntelligenceCard = ({
   if (!result) return null;
 
   const effectiveSideLabel = sideLabel(effectiveSide);
+  const diagonalSide = effectiveSide === 'Northeast' || effectiveSide === 'Southeast'
+    || effectiveSide === 'Southwest' || effectiveSide === 'Northwest';
   const sideHeader = drivingSide === 'left' || drivingSide === 'right'
     ? `${streetName} · ${t(drivingSide === 'right' ? 'street_intel.parked_right' : 'street_intel.parked_left')}`
-    : streetName;
+    : diagonalSide
+      ? `${streetName} · ${effectiveSide}`
+      : streetName;
   const sideMeters = meterWindows.filter(window => !window.side || window.side === effectiveSide);
   const sideRestrictions = restrictionWindows.filter(window => !window.side || window.side === effectiveSide);
   const sideTimeLimits = timeLimitedWindows.filter(window => !window.side || window.side === effectiveSide);
@@ -409,6 +415,10 @@ export const StreetIntelligenceCard = ({
         </span>
       )}
     </div>
+  ) : (meterAvailability === 'unavailable' || meterAvailability === 'none') ? (
+    <p className="pq-mycar-intel-reason" style={{ marginTop: 10, marginBottom: 0 }}>
+      {t('street_intel.meter_information_unavailable')}
+    </p>
   ) : null;
   const cleaningDetails = sideCleaning.length ? (
     <div className="pq-mycar-intel-reason" style={{ marginTop: 10, marginBottom: 0 }}>
