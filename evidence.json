@@ -1,0 +1,49 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "965e176008d67e4c18749399516424a297298333",
+    "tree": "a2f3014f215330ccabdb3d10efd74239f8025375",
+    "base": "76dc0994427ebbeab323c935a9cdb9d490f898e8",
+    "criticalPaths": [
+      "functions/curbIntelligence/canonicalCurbOrchestrator.js",
+      "functions/curbIntelligence/canonicalCurbPublicResponse.js",
+      "functions/curbIntelligence/canonicalRuleSources.js",
+      "functions/curbIntelligence/curbResolutionPolicy.js",
+      "functions/curbIntelligence/lionRelationshipIndex.js",
+      "functions/curbIntelligence/officialLionPrimaryTopology.js",
+      "functions/curbIntelligence/parkNycSocrataAdapter.js",
+      "functions/curbIntelligence/productMeterLookup.js",
+      "functions/curbIntelligence/ruleConflictPolicy.js",
+      "functions/index.js"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "96a932f9c33482ac0a7ca43bb05f7e317e0c8e83e80bf40ce8a2f1395b10cd37"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "46dc7e15a5cd2c30d141cb12aac8703264eda4c0318f8b7f432b4f2340280cd9"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-01T12:57:51.804Z",
+    "attestationId": "3acb27d2-d3e4-482b-8b73-878190345821",
+    "expiresAt": "2026-12-15T12:57:51.804Z"
+  },
+  "signature": "O6u+MrzbpyyKBAPvFBymtsXmS0/+e4LzDQOMKRTPizJP02WY3AMhQS/e4MlOaiL9n8PqNZDAsZnfdhfpFSnPAw=="
+}
