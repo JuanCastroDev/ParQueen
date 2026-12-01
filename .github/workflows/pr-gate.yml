@@ -369,7 +369,13 @@ jobs:
 
       - name: Install Firebase CLI
         if: steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true'
-        run: npm install -g firebase-tools@15.24.0
+        # 15.31.0 ships cloud-firestore-emulator v1.22.0. v1.21.0 (firebase-tools
+        # 15.24.0) answers a query on a transaction it closed after a lock timeout
+        # with INVALID_ARGUMENT "Transaction is invalid or closed". The Firestore SDK
+        # does not retry that wording, so a lost T2R-G3-6 race surfaced as
+        # `internal`. v1.22.0 and production answer ABORTED / "transaction has
+        # expired", which the SDK retries.
+        run: npm install -g firebase-tools@15.31.0
 
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/cache/git/ref/tags/v4.2.4 --jq .object.sha
