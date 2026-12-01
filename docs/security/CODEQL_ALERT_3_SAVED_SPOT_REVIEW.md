@@ -56,9 +56,10 @@ waiver of new code.
 
 ## Recommended disposition
 
-A narrowly scoped, expiring, auditable risk acceptance, **only with explicit founder approval**, bound to this exact
-finding and release identity. Proposed entry for `scripts/ci/release-codeql-risk-acceptances.json` (not added; adding
-it is a provenance-critical change that needs founder-signed evidence):
+A narrowly scoped, expiring, auditable risk acceptance bound to this exact finding and release identity.
+**Founder approved on 2026-12-01 (20:34:43Z), valid until 2026-12-15T20:34:43Z.** The entry is in
+`scripts/ci/release-codeql-risk-acceptances.json`; adding it is a provenance-critical change covered by the
+founder-signed evidence for this PR head. As proposed:
 
 ```json
 {
