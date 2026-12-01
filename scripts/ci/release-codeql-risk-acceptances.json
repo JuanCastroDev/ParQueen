@@ -1,0 +1,4 @@
+{
+ "description": "Founder-approved, expiring risk acceptances for exact-SHA release verification. An entry lets an UNCHANGED high or critical CodeQL security finding (present with the same rule, path and fingerprint in the approved production baseline) in code a narrow release changes count toward PASS. It never applies to a new, worsened, changed or ambiguous finding. Each entry is bound to one finding (language, ruleId, path, primaryLocationLineHash, securitySeverity) and one release identity (releaseSha, releaseTree, baselineSha), and is valid for at most 30 days between approvedAt and expiresAt. This file is under scripts/ci/, so adding or changing an entry is provenance-critical and needs founder-signed FOUNDER-EXECUTED evidence for the exact PR head.",
+ "acceptances": []
+}
