@@ -149,6 +149,7 @@ describe('canonical source and orchestration deadlines', () => {
     const loadCanonicalRules = vi.fn(async () => ({ state: 'complete', selected: { cleaning: null, rules: [] } }));
     const tracked = track(runCanonicalCurbOrchestrator(request(), {
       fetchFn,
+      getSocrataToken: () => 'private-token',
       blockfaceResolver,
       persistCanonicalCurb,
       loadCanonicalRules,
@@ -188,6 +189,7 @@ describe('canonical source and orchestration deadlines', () => {
     const persistCanonicalCurb = vi.fn(async () => ({ success: true }));
     const result = await runCanonicalCurbOrchestrator(request(), {
       fetchFn: vi.fn(async url => ({ ok: true, json: async () => payloadFor(url) })),
+      getSocrataToken: () => 'private-token',
       blockfaceResolver,
       persistCanonicalCurb,
       loadCanonicalRules: vi.fn(async () => ({

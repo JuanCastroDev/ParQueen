@@ -118,6 +118,7 @@ beforeAll(async () => {
       ok: true,
       json: async () => (String(url).includes('/api/views/') ? metadata : [raw('private-global', 'MARAN PLACE', line)]),
     })),
+    getSocrataToken: () => 'private-token',
     requestNonce: 'server-nonce',
   });
 });

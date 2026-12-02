@@ -76,8 +76,14 @@ function scriptedFetch(populations, metadata = METADATA) {
   const envelopes = [];
   let dataCall = 0;
   const currentMetadata = () => (typeof metadata === 'function' ? metadata() : metadata);
-  const fetchFn = vi.fn(async url => {
+  const fetchFn = vi.fn(async (url, requestOptions) => {
     const text = String(url);
+    if (text.includes('/query.json')) {
+      envelopes.push(JSON.parse(requestOptions.body).query);
+      const rows = populations[Math.min(dataCall, populations.length - 1)];
+      dataCall += 1;
+      return { ok: true, json: async () => rows.map(rawRow) };
+    }
     if (text.includes('/api/views/')) {
       return { ok: true, json: async () => currentMetadata() };
     }
@@ -92,6 +98,7 @@ function scriptedFetch(populations, metadata = METADATA) {
 function options(fetchFn, extra = {}) {
   return {
     fetchFn,
+    getSocrataToken: () => 'private-token',
     planimetricStore: emptyPlan,
     requestNonce: 'boundary-nonce',
     sideConfirmationEnabled: true,
@@ -144,6 +151,7 @@ async function orchestrate(location, token, fetchFn, proof, enabled = true, extr
     ...(token ? { candidateToken: token } : {}),
   }, {
     fetchFn,
+    getSocrataToken: () => 'private-token',
     planimetricStore: emptyPlan,
     requestNonceFactory: () => 'boundary-nonce',
     sideConfirmationEnabled: enabled,

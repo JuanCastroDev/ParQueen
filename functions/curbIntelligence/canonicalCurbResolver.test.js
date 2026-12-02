@@ -75,7 +75,7 @@ const location = (overrides = {}) => ({
   ...overrides,
 });
 const options = (candidates, extra = {}) => ({
-  ...(extra.candidateStore ? {} : { fetchFn: fetchFor(candidates), getSocrataToken: () => '' }),
+  ...(extra.candidateStore ? {} : { fetchFn: fetchFor(candidates), getSocrataToken: () => 'private-token' }),
   planimetricStore: noPlanimetric(), requestNonce: 'request-nonce', ...extra,
 });
 
