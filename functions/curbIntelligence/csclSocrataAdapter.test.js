@@ -40,6 +40,10 @@ function response(body, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
+function authenticatedStore(options) {
+  return createCsclCandidateStore({ getSocrataToken: () => 'private-token', ...options });
+}
+
 function createFetch(rows = [row], metadataResponses = [metadata, metadata]) {
   const calls = [];
   let metadataIndex = 0;
@@ -54,31 +58,41 @@ function createFetch(rows = [row], metadataResponses = [metadata, metadata]) {
 }
 
 describe('CSCL Socrata candidate adapter', () => {
-  it('issues one bounded spatial data query with limit+1, stable order, token header, and caller signal', async () => {
+  it('issues one bounded SODA3 spatial query with limit+1, stable order, token header, and caller signal', async () => {
     const { fetchFn, calls } = createFetch();
     const signal = new AbortController().signal;
-    const store = createCsclCandidateStore({ fetchFn, getSocrataToken: () => 'private-token', candidateLimit: 2 });
+    const store = authenticatedStore({ fetchFn, candidateLimit: 2 });
 
     const result = await store.queryCandidates({ ...query, signal });
 
     expect(result.completeness).toEqual({ state: 'COMPLETE', reason: null });
     expect(result.candidates).toHaveLength(1);
-    expect(calls.map(call => call.url.includes('/api/views/') ? 'metadata' : 'data'))
+    expect(result.stageTiming.spatialProtocol).toBe('soda3');
+    expect(calls.map(call => call.url.includes('/query.json') ? 'data' : 'metadata'))
       .toEqual(['metadata', 'data', 'metadata']);
-    const dataCall = calls.filter(call => call.url.includes('/resource/'));
+    const dataCall = calls.filter(call => call.url.includes('/query.json'));
     expect(dataCall).toHaveLength(1);
-    const url = new URL(dataCall[0].url);
-    expect(url.searchParams.get('$where')).toBe(`intersects(the_geom,'${query.canonicalEnvelope.wkt}')`);
-    expect(url.searchParams.get('$limit')).toBe('3');
-    expect(url.searchParams.get('$order')).toBe('globalid');
-    expect(url.searchParams.has('$offset')).toBe(false);
+    expect(dataCall[0].url).toBe('https://data.cityofnewyork.us/api/v3/views/inkn-q76z/query.json');
+    expect(dataCall[0].options.method).toBe('POST');
     expect(dataCall[0].options.signal).toBe(signal);
-    expect(dataCall[0].options.headers).toEqual({ Accept: 'application/json', 'X-App-Token': 'private-token' });
+    expect(dataCall[0].options.headers).toEqual({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-App-Token': 'private-token',
+    });
+    const body = JSON.parse(dataCall[0].options.body);
+    expect(body.query).toBe(
+      `SELECT * WHERE intersects(the_geom, '${query.canonicalEnvelope.wkt}') ORDER BY globalid LIMIT 3`,
+    );
+    expect(body.page).toEqual({ pageNumber: 1, pageSize: 3 });
+    expect(body.includeSystem).toBe(false);
+    expect(body.includeSynthetic).toBe(false);
+    expect(calls.some(call => call.url.includes('/resource/'))).toBe(false);
   });
 
   it('normalizes every row only into reviewed CSCL records and source metadata', async () => {
     const { fetchFn } = createFetch();
-    const result = await createCsclCandidateStore({ fetchFn, candidateLimit: 5 })
+    const result = await authenticatedStore({ fetchFn, candidateLimit: 5 })
       .queryCandidates(query);
 
     expect(result.sourceVersion).toEqual({ resourceId: 'inkn-q76z', version: '1767225600:1767225660' });
@@ -94,7 +108,7 @@ describe('CSCL Socrata candidate adapter', () => {
 
   it('marks limit+1 results incomplete and returns no candidates', async () => {
     const { fetchFn } = createFetch([row, { ...row, globalid: 'cscl-2' }, { ...row, globalid: 'cscl-3' }]);
-    const result = await createCsclCandidateStore({ fetchFn, candidateLimit: 2 })
+    const result = await authenticatedStore({ fetchFn, candidateLimit: 2 })
       .queryCandidates(query);
 
     expect(result).toEqual(expect.objectContaining({
@@ -106,7 +120,7 @@ describe('CSCL Socrata candidate adapter', () => {
   it.each([0, 1, 2, 99, 100])('proves exactly %i rows complete under the 100-row contract', async count => {
     const rows = Array.from({ length: count }, (_, index) => ({ ...row, globalid: `cscl-${index}` }));
     const { fetchFn } = createFetch(rows);
-    const result = await createCsclCandidateStore({ fetchFn }).queryCandidates(query);
+    const result = await authenticatedStore({ fetchFn }).queryCandidates(query);
     expect(result.completeness).toEqual({ state: 'COMPLETE', reason: null });
     expect(result.candidates).toHaveLength(count);
   });
@@ -114,7 +128,7 @@ describe('CSCL Socrata candidate adapter', () => {
   it('uses the 101st row only as a truncation sentinel', async () => {
     const rows = Array.from({ length: 101 }, (_, index) => ({ ...row, globalid: `cscl-${index}` }));
     const { fetchFn } = createFetch(rows);
-    const result = await createCsclCandidateStore({ fetchFn }).queryCandidates(query);
+    const result = await authenticatedStore({ fetchFn }).queryCandidates(query);
     expect(result).toMatchObject({ candidates: [], completeness: {
       state: 'INCOMPLETE', reason: 'source_query_truncated',
     } });
@@ -132,11 +146,11 @@ describe('CSCL Socrata candidate adapter', () => {
     const malformedMetadata = createFetch([row], [{ ...metadata, rowsUpdatedAt: 'bad' }]);
     const changedMetadata = createFetch([row], [metadata, { ...metadata, viewLastModified: 1767225999 }]);
 
-    const malformed = await createCsclCandidateStore({ fetchFn: malformedRow.fetchFn }).queryCandidates(query);
-    const invalidCoordinate = await createCsclCandidateStore({ fetchFn: malformedCoordinate.fetchFn })
+    const malformed = await authenticatedStore({ fetchFn: malformedRow.fetchFn }).queryCandidates(query);
+    const invalidCoordinate = await authenticatedStore({ fetchFn: malformedCoordinate.fetchFn })
       .queryCandidates(query);
-    const invalidVersion = await createCsclCandidateStore({ fetchFn: malformedMetadata.fetchFn }).queryCandidates(query);
-    const changed = await createCsclCandidateStore({ fetchFn: changedMetadata.fetchFn }).queryCandidates(query);
+    const invalidVersion = await authenticatedStore({ fetchFn: malformedMetadata.fetchFn }).queryCandidates(query);
+    const changed = await authenticatedStore({ fetchFn: changedMetadata.fetchFn }).queryCandidates(query);
 
     expect(malformed).toEqual(expect.objectContaining({ candidates: [], completeness: { state: 'INCOMPLETE', reason: 'invalid_candidate_row' } }));
     expect(invalidCoordinate).toEqual(expect.objectContaining({ candidates: [], completeness: { state: 'INCOMPLETE', reason: 'invalid_candidate_row' } }));
@@ -166,18 +180,18 @@ describe('CSCL Socrata candidate adapter', () => {
       },
     }));
 
-    await expect(createCsclCandidateStore({ fetchFn: malformedAndChanged.fetchFn }).queryCandidates(query))
+    await expect(authenticatedStore({ fetchFn: malformedAndChanged.fetchFn }).queryCandidates(query))
       .resolves.toMatchObject({ completeness: { reason: 'source_response_malformed' } });
-    await expect(createCsclCandidateStore({ fetchFn: malformedJson.fetchFn }).queryCandidates(query))
+    await expect(authenticatedStore({ fetchFn: malformedJson.fetchFn }).queryCandidates(query))
       .resolves.toMatchObject({ completeness: { reason: 'source_response_malformed' } });
-    await expect(createCsclCandidateStore({ fetchFn: abortAfter.fetchFn })
+    await expect(authenticatedStore({ fetchFn: abortAfter.fetchFn })
       .queryCandidates({ ...query, signal: controller.signal }))
       .resolves.toMatchObject({ completeness: { reason: 'request_aborted' } });
   });
 
   it('rejects invalid or unbounded queries before network access', async () => {
     const { fetchFn } = createFetch();
-    const store = createCsclCandidateStore({ fetchFn });
+    const store = authenticatedStore({ fetchFn });
 
     const results = await Promise.all([
       store.queryCandidates({ ...query, searchRadiusMeters: 0 }),
@@ -194,7 +208,7 @@ describe('CSCL Socrata candidate adapter', () => {
   it('does not retry network failures and produces no logs containing source rows or coordinates', async () => {
     const fetchFn = vi.fn(async () => { throw new Error('network unavailable'); });
     const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const store = createCsclCandidateStore({ fetchFn, logger });
+    const store = authenticatedStore({ fetchFn, logger });
 
     const result = await store.queryCandidates(query);
 
@@ -211,7 +225,7 @@ describe('CSCL Socrata candidate adapter', () => {
     const controller = new AbortController();
     controller.abort();
 
-    const result = await createCsclCandidateStore({ fetchFn }).queryCandidates({ ...query, signal: controller.signal });
+    const result = await authenticatedStore({ fetchFn }).queryCandidates({ ...query, signal: controller.signal });
 
     expect(result.completeness.reason).toBe('request_aborted');
     expect(fetchFn).not.toHaveBeenCalled();
@@ -219,7 +233,7 @@ describe('CSCL Socrata candidate adapter', () => {
 
   it('uses one authenticated SODA3 read and does not fall back to SODA2', async () => {
     const { fetchFn, calls } = createFetch();
-    const store = createCsclCandidateStore({
+    const store = authenticatedStore({
       fetchFn,
       getSocrataToken: () => 'private-token',
       spatialProtocol: 'soda3',
@@ -253,7 +267,7 @@ describe('CSCL Socrata candidate adapter', () => {
       if (String(url).includes('/query.json')) return response({ code: 'authentication_required' }, 403);
       return response(metadata);
     });
-    const result = await createCsclCandidateStore({
+    const result = await authenticatedStore({
       fetchFn,
       getSocrataToken: () => 'private-token',
       spatialProtocol: 'soda3',
@@ -266,7 +280,7 @@ describe('CSCL Socrata candidate adapter', () => {
 
   it('fails closed without a token and without calling SODA3', async () => {
     const fetchFn = vi.fn(async () => response(metadata));
-    const result = await createCsclCandidateStore({
+    const result = await authenticatedStore({
       fetchFn,
       getSocrataToken: () => '',
       spatialProtocol: 'soda3',
@@ -284,7 +298,7 @@ describe('CSCL Socrata candidate adapter', () => {
       if (String(url).includes('/query.json')) return response({ rows: [row] });
       return response(metadata);
     });
-    const result = await createCsclCandidateStore({
+    const result = await authenticatedStore({
       fetchFn,
       getSocrataToken: () => 'private-token',
       spatialProtocol: 'soda3',
@@ -293,7 +307,22 @@ describe('CSCL Socrata candidate adapter', () => {
     expect(result.completeness.reason).toBe('source_response_malformed');
   });
 
-  it('keeps SODA2 when SODA3 is requested outside the local demo', async () => {
+  it('fails closed on a SODA3 503 and does not fall back to SODA2', async () => {
+    const fetchFn = vi.fn(async (url) => {
+      if (String(url).includes('/query.json')) return response({ message: 'upstream unavailable' }, 503);
+      return response(metadata);
+    });
+    const result = await authenticatedStore({ fetchFn }).queryCandidates(query);
+
+    expect(result.completeness).toEqual({ state: 'INCOMPLETE', reason: 'source_unavailable' });
+    expect(result.candidates).toEqual([]);
+    expect(result.stageTiming.spatialProtocol).toBe('soda3');
+    expect(result.stageTiming.spatialAttempts).toBeNull();
+    expect(fetchFn.mock.calls.filter(call => String(call[0]).includes('/resource/'))).toHaveLength(0);
+    expect(fetchFn.mock.calls.filter(call => String(call[0]).includes('/query.json'))).toHaveLength(1);
+  });
+
+  it('keeps SODA3 for a production project even when the old demo switch is set', async () => {
     const previous = {
       FUNCTIONS_EMULATOR: process.env.FUNCTIONS_EMULATOR,
       GCLOUD_PROJECT: process.env.GCLOUD_PROJECT,
@@ -301,18 +330,33 @@ describe('CSCL Socrata candidate adapter', () => {
     };
     process.env.FUNCTIONS_EMULATOR = 'true';
     process.env.GCLOUD_PROJECT = 'parkqueen-46475363-ccf36';
-    process.env.CURB_CSCL_SPATIAL = 'soda3';
+    process.env.CURB_CSCL_SPATIAL = 'soda2';
     try {
       const { fetchFn, calls } = createFetch();
-      const result = await createCsclCandidateStore({ fetchFn, getSocrataToken: () => '' }).queryCandidates(query);
+      const result = await authenticatedStore({ fetchFn }).queryCandidates(query);
       expect(result.completeness.state).toBe('COMPLETE');
-      expect(result.stageTiming.spatialProtocol).toBe('soda2');
-      expect(calls.some(call => String(call.url).includes('/query.json'))).toBe(false);
+      expect(result.stageTiming.spatialProtocol).toBe('soda3');
+      expect(calls.some(call => String(call.url).includes('/query.json'))).toBe(true);
+      expect(calls.some(call => String(call.url).includes('/resource/'))).toBe(false);
     } finally {
       for (const [key, value] of Object.entries(previous)) {
         if (value == null) delete process.env[key];
         else process.env[key] = value;
       }
     }
+  });
+
+  it('uses SODA2 only when a caller explicitly selects it', async () => {
+    const { fetchFn, calls } = createFetch();
+    const result = await authenticatedStore({ fetchFn, spatialProtocol: 'soda2' }).queryCandidates(query);
+
+    expect(result.completeness.state).toBe('COMPLETE');
+    expect(result.stageTiming.spatialProtocol).toBe('soda2');
+    const dataCall = calls.find(call => call.url.includes('/resource/'));
+    const url = new URL(dataCall.url);
+    expect(url.searchParams.get('$where')).toBe(`intersects(the_geom,'${query.canonicalEnvelope.wkt}')`);
+    expect(url.searchParams.get('$limit')).toBe('101');
+    expect(url.searchParams.get('$order')).toBe('globalid');
+    expect(calls.some(call => call.url.includes('/query.json'))).toBe(false);
   });
 });

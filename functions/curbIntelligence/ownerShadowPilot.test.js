@@ -89,7 +89,7 @@ function resolverOptions(row, extra = {}) {
         ? { id: 'inkn-q76z', rowsUpdatedAt: 1767225600, viewLastModified: 1767225660 }
         : [row]),
     })),
-    getSocrataToken: () => '',
+    getSocrataToken: () => 'private-token',
     planimetricStore: {
       queryCurbs: vi.fn(async () => ({
         candidates: [],
@@ -210,6 +210,7 @@ describe('owner-restricted shadow pilot', () => {
         ...pilot,
         telemetry,
         fetchFn: vi.fn(async () => ({ ok: false, status: 503, json: async () => [] })),
+        getSocrataToken: () => 'private-token',
       }),
     );
     const proof = await proveCanonicalCurbIdentity(resolution, { blockfaceResolver });

@@ -120,7 +120,7 @@ function resolverOptions(evidence, physicalId) {
   };
   return {
     fetchFn: async url => ({ ok: true, json: async () => (String(url).includes('/api/views/') ? METADATA : [raw]) }),
-    getSocrataToken: () => '',
+    getSocrataToken: () => 'private-token',
     planimetricStore: { queryCurbs: async () => ({ candidates: [], completeness: { state: 'COMPLETE', reason: null }, sourceVersion: { resourceId: '5xvt-8cbk', version: 'fixture-plan-v1' } }) },
     requestNonce: `nonce-${physicalId}`,
     privateSourceContextEnrichment: ENRICHMENT_MODE,

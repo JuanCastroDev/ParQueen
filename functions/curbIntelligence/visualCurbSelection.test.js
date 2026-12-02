@@ -83,6 +83,7 @@ function mutableTransport(initial) {
 async function initialSelection(transport) {
   return resolveCanonicalCurb(location, {
     fetchFn: transport.fetchFn,
+    getSocrataToken: () => 'private-token',
     planimetricStore: emptyPlan,
     requestNonce: 'server-generated-nonce',
   });
@@ -97,7 +98,7 @@ describe('applyVisualCurbSelection', () => {
     const result = await applyVisualCurbSelection({
       location,
       candidateToken: selectedPublic.token,
-    }, { fetchFn: transport.fetchFn, planimetricStore: emptyPlan });
+    }, { fetchFn: transport.fetchFn, getSocrataToken: () => 'private-token', planimetricStore: emptyPlan });
 
     expect(result).toMatchObject({
       state: 'SUPPORTED',
@@ -118,6 +119,7 @@ describe('applyVisualCurbSelection', () => {
     const loadSources = vi.fn();
     const result = await applyVisualCurbSelection({ location, candidateToken }, {
       fetchFn: mutableTransport([record(), whitePlains()]).fetchFn,
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
       persist,
       loadSources,
@@ -139,6 +141,7 @@ describe('applyVisualCurbSelection', () => {
 
     const result = await applyVisualCurbSelection({ location, candidateToken: token }, {
       fetchFn: transport.fetchFn,
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
     });
 
@@ -153,7 +156,7 @@ describe('applyVisualCurbSelection', () => {
     const result = await applyVisualCurbSelection({
       location,
       candidateToken: initial.candidates[0].token,
-    }, { fetchFn: transport.fetchFn, planimetricStore: emptyPlan });
+    }, { fetchFn: transport.fetchFn, getSocrataToken: () => 'private-token', planimetricStore: emptyPlan });
 
     expect(result).toEqual({ state: 'UNSUPPORTED', reasons: ['candidate_selection_stale'] });
   });
@@ -174,6 +177,7 @@ describe('applyVisualCurbSelection', () => {
 
     const result = await applyVisualCurbSelection({ location, candidateToken: token }, {
       fetchFn: transport.fetchFn, planimetricStore: emptyPlan,
+      getSocrataToken: () => 'private-token',
     });
 
     expect(result).toEqual({ state: 'UNSUPPORTED', reasons: ['candidate_selection_stale'] });

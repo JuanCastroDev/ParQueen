@@ -83,6 +83,7 @@ const closeLocation = Object.freeze({
 function options(rows, extra = {}) {
   return {
     fetchFn: fetchFor(rows),
+    getSocrataToken: () => 'private-token',
     planimetricStore: emptyPlan,
     requestNonce: 'server-generated-nonce',
     sideConfirmationEnabled: true,
@@ -211,6 +212,7 @@ describe('one-roadway side confirmation', () => {
       protocolVersion: 2, location: closeLocation,
     }, {
       fetchFn: fetchFor([record()]),
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
       requestNonceFactory: () => 'server-generated-nonce',
       inFlight: new Map(),
@@ -426,6 +428,7 @@ describe('one-roadway side confirmation', () => {
     const persist = vi.fn(async () => ({ success: true }));
     const telemetry = { emit: vi.fn() };
     const shared = {
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
       requestNonceFactory: () => 'server-generated-nonce',
       sideConfirmationEnabled: true,
@@ -460,6 +463,7 @@ describe('one-roadway side confirmation', () => {
     }, {
       ...shared,
       fetchFn: fetchFor([record()]),
+      getSocrataToken: () => 'private-token',
       blockfaceResolver: function3c('1000000099'),
     });
     expect(mismatch).toEqual({ protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' });
@@ -594,6 +598,7 @@ describe('side-confirmation HMAC authentication', () => {
       callerUid: 'attacker-supplied',
     }, {
       fetchFn: fetchFor([record()]),
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
       requestNonceFactory: () => 'server-generated-nonce',
       sideConfirmationEnabled: true,
@@ -626,6 +631,7 @@ describe('side-confirmation HMAC authentication', () => {
       candidateToken: `${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`,
     }, {
       fetchFn: fetchFor([record()]),
+      getSocrataToken: () => 'private-token',
       planimetricStore: emptyPlan,
       sideConfirmationEnabled: true,
       callerUid: TEST_UID,

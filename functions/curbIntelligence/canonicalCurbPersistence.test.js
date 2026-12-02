@@ -104,7 +104,7 @@ async function topology(lat = 40.70005) {
     String(url).includes('/api/views/') ? metadata : [row]
   ) }));
   return resolveCanonicalCurb({ lat, lng: -73.9999, accuracyMeters: 1, sampleCount: 3, consistencyMeters: 1 }, {
-    fetchFn, requestNonce: 'persistence-authority',
+    fetchFn, getSocrataToken: () => 'private-token', requestNonce: 'persistence-authority',
   });
 }
 
