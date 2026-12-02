@@ -7,7 +7,6 @@ const RESOURCE_ID = 'inkn-q76z';
 const DATA_URL = `https://data.cityofnewyork.us/resource/${RESOURCE_ID}.json`;
 const SODA3_URL = `https://data.cityofnewyork.us/api/v3/views/${RESOURCE_ID}/query.json`;
 const METADATA_URL = `https://data.cityofnewyork.us/api/views/${RESOURCE_ID}`;
-const DEMO_PROJECT_ID = 'demo-parkqueen-functions-test';
 const MAX_RADIUS_METERS = 500;
 const DEFAULT_CANDIDATE_LIMIT = 100;
 const NYC = Object.freeze({ minLat: 40.4, maxLat: 40.95, minLng: -74.3, maxLng: -73.65 });
@@ -49,14 +48,8 @@ function sameVersion(left, right) {
   return left?.resourceId === right?.resourceId && left?.version === right?.version;
 }
 
-function demoQaEnabled() {
-  const project = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
-  return process.env.FUNCTIONS_EMULATOR === 'true' && project === DEMO_PROJECT_ID;
-}
-
 function spatialProtocol(options) {
-  if (options.spatialProtocol === 'soda2' || options.spatialProtocol === 'soda3') return options.spatialProtocol;
-  if (process.env.CURB_CSCL_SPATIAL !== 'soda3' || !demoQaEnabled()) return 'soda2';
+  if (options.spatialProtocol === 'soda2') return 'soda2';
   return 'soda3';
 }
 

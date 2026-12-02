@@ -78,7 +78,7 @@ function options(extra = {}) {
   }));
   return {
     fetchFn,
-    getSocrataToken: () => '',
+    getSocrataToken: () => 'private-token',
     planimetricStore: {
       queryCurbs: vi.fn(async () => ({
         candidates: [],

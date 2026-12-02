@@ -82,7 +82,9 @@ beforeAll(async () => {
   authenticPrimary = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([raw('private-global', 'MARAN PLACE', {
       type: 'MultiLineString', coordinates: [[[-74.001, 40.69992], [-73.999, 40.69992]]],
-    })]), requestNonce: 'server-nonce',
+    })]),
+    getSocrataToken: () => 'private-token',
+    requestNonce: 'server-nonce',
   });
   authenticAmbiguous = await resolveCanonicalCurb({
     ...location, lat: 40.700035, lng: -73.999965, accuracyMeters: 3, consistencyMeters: 3,
@@ -90,7 +92,9 @@ beforeAll(async () => {
     fetchFn: fetchFor([
       raw('horizontal', 'MARAN PLACE', { type: 'MultiLineString', coordinates: [[[-74, 40.7], [-73.999, 40.7]]] }),
       raw('vertical', 'WHITE PLAINS ROAD', { type: 'MultiLineString', coordinates: [[[-74, 40.7], [-74, 40.701]]] }, '2000000001', '2000000002'),
-    ]), requestNonce: 'server-nonce',
+    ]),
+    getSocrataToken: () => 'private-token',
+    requestNonce: 'server-nonce',
   });
 });
 

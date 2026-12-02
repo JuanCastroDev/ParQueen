@@ -105,6 +105,7 @@ let authenticAmbiguous;
 beforeAll(async () => {
   authenticPrimary = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([raw('private-global', 'MARAN PLACE', line)]),
+    getSocrataToken: () => 'private-token',
     requestNonce: 'server-nonce',
   });
   authenticAmbiguous = await resolveCanonicalCurb({
@@ -114,6 +115,7 @@ beforeAll(async () => {
       raw('horizontal', 'MARAN PLACE', { type: 'MultiLineString', coordinates: [[[-74, 40.7], [-73.999, 40.7]]] }),
       raw('vertical', 'WHITE PLAINS ROAD', { type: 'MultiLineString', coordinates: [[[-74, 40.7], [-74, 40.701]]] }, '2000000001', '2000000002'),
     ]),
+    getSocrataToken: () => 'private-token',
     requestNonce: 'server-nonce',
   });
 });
