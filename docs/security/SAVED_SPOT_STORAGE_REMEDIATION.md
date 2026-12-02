@@ -91,8 +91,22 @@ window, and shortening it would end real sessions.
 - **The saved spot is still clear text in same-origin web storage** while a parking session is current.
   - JavaScript in the app's origin can read it, as can a malicious extension on the web.
   - This is inherent to keeping My Car recoverable across restarts in a web context.
-  - If CodeQL still reports `js/clear-text-storage-of-sensitive-data` for the single remaining write in
-    `utils/savedSpot.ts`, that report is accurate. The alert must not be dismissed as a false positive or downgraded.
+  - CodeQL 2.27.6 no longer reports alert #3 on this branch (full analysis, see below). That means the flagged
+    flow is gone: a stale render-state copy of the spot, carrying the geolocation sources, written straight to
+    storage. It does **not** mean the saved spot stopped being stored in clear text. The single remaining write in
+    `utils/savedSpot.ts` still stores the minimal form in `localStorage`.
+  - If a later CodeQL version reports that write, the report is accurate. It must not be dismissed as a false
+    positive or downgraded.
+
+## CodeQL evidence (commit 8fce074)
+
+- **PR run 46792164307.** This is a diff-informed analysis, reported only on changed lines. It found 0 results.
+- **Full branch analysis, run 46792565436** (`workflow_dispatch`, JavaScript/TypeScript analysis 2293499313). It found
+  81 results.
+  - Every open alert on `main` b194ee3 is still open on the branch, **except #3**.
+  - There are no new alerts.
+  - There is no `js/clear-text-storage-of-sensitive-data` result.
+  - On `main` itself, alert #3 stays open until this change merges.
 - **The parking timer stores its own copy of the address.** `pq_parking_timer` holds the address in `localStorage`
   (no coordinates) for the reminder notification text. It is cleared when the timer ends and on logout. It is out of
   scope here and is a candidate for the same treatment.
