@@ -1,25 +1,49 @@
 /**
  * The "My Car" saved parking spot.
  *
- * This is the single source of truth for the saved spot, shared by the map
- * (StreetParkingView) and the AI Parking Assistant. The storage key and the
- * serialized shape are unchanged from when this lived inside StreetParkingView
- * — nothing here migrates or rewrites an existing session beyond the
- * field back-fills that were already happening on read.
+ * This module is the only code that reads, writes or deletes the saved spot in
+ * device storage (CodeQL alert #3, issue #400). The storage key is unchanged so
+ * an in-place app update keeps a current parking session.
+ *
+ * What is persisted is an explicit allowlist (`toPersistedSavedSpot`). Fields
+ * the app never reads back after a restart, such as the GPS accuracy, and any
+ * unknown fields are not written. A session expires 24 hours after it was
+ * saved; expired, malformed and other-account sessions are deleted on read, at
+ * app start and when the app returns to the foreground.
+ *
+ * Every read and update names the signed-in account (`ownerUid`) and only ever
+ * returns that account's spot. Without an account nothing is returned. A spot
+ * saved before ownership was recorded is returned only when its own My Car Ping
+ * link proves the owner, or after the signed-in user confirms it is theirs
+ * (`claimUnverifiedSavedSpot`); it is never adopted silently.
+ *
+ * This is still device-local storage readable by JavaScript in the app's
+ * origin. It does not protect the spot against XSS, a malicious extension or a
+ * compromised dependency, and no encryption done in this JavaScript context
+ * could. See docs/security/CODEQL_ALERT_3_SAVED_SPOT_REVIEW.md.
  */
 
 import { parseCanonicalCurbResponse } from './canonicalCurbClient';
 
 export const SAVED_SPOT_KEY = 'pq_saved_spot';
 
-/** Sessions older than this are dropped on read, as they always have been. */
+/** Sessions older than this are deleted (on read, at start and on resume). */
 export const SAVED_SPOT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** A saved time further in the future than this is treated as corrupt, not as a session that never expires. */
+const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export type SideConfidence = 'high' | 'low' | 'unknown';
 export type StreetIntelStatus = 'found' | 'unavailable' | 'failed';
 export type CurbResolutionStatus = 'resolving' | 'high_confidence' | 'ambiguous' | 'unsupported' | 'side_confirmation_required';
 
 export interface SavedSpot {
+  /**
+   * Firebase uid of the account that saved the spot. Null only for a session
+   * saved before ownership was recorded (see `readSavedSpot`). A spot owned by
+   * another account is deleted on read.
+   */
+  ownerUid?: string | null;
   lat: number;
   lng: number;
   address: string;
@@ -41,8 +65,10 @@ export interface SavedSpot {
   curbSelector: import('./canonicalCurbClient').CanonicalCurbSelector | null;
   curbSideConfirmation?: import('./canonicalCurbClient').SideConfirmation | null;
   curbRefreshAttempted: boolean;
-  // Side confidence — drives whether to show Safe Until or ask the user to confirm
+  // In-memory only: never persisted, and always null after a restart. No
+  // consumer reads it, so storing it only kept GPS-quality data on the device.
   gpsAccuracyMeters: number | null;
+  // Side confidence — drives whether to show Safe Until or ask the user to confirm
   sideConfidence: SideConfidence;
   confirmedParkingSide: string | null;
   drivingSide?: 'left' | 'right' | null;
@@ -68,111 +94,402 @@ function storage(): MinStorage | null {
   }
 }
 
-/**
- * Reads and repairs the saved spot, or returns null.
- *
- * localStorage is untrusted input: anything the app cannot rely on (a
- * non-finite coordinate, a non-object payload) is discarded rather than handed
- * to code that will do arithmetic with it.
- */
-export function readSavedSpot(now: number = Date.now()): SavedSpot | null {
-  const store = storage();
-  if (!store) return null;
+const CURB_STATUSES: readonly CurbResolutionStatus[] = [
+  'resolving', 'high_confidence', 'ambiguous', 'unsupported', 'side_confirmation_required',
+];
+const SIDE_CONFIDENCES: readonly SideConfidence[] = ['high', 'low', 'unknown'];
+const STREET_INTEL_STATUSES: readonly StreetIntelStatus[] = ['found', 'unavailable', 'failed'];
+const REGULATION_STATUSES = ['verified', 'partial', 'unknown', 'verified_empty'] as const;
+const METER_AVAILABILITIES = ['shown', 'unavailable', 'none'] as const;
+
+/** Identifiers end up in Firestore document ids (`mycar_<uid>_<sessionId>`), so no path separators or spaces. */
+function isIdentifier(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxLength && !/[/\s]/.test(value);
+}
+
+function nullableString(value: unknown, maxLength: number): string | null {
+  return typeof value === 'string' && value.length <= maxLength ? value : null;
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
+  return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? value as T : null;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function newSessionId(): string {
   try {
-    const raw = store.getItem(SAVED_SPOT_KEY);
-    if (!raw) return null;
-    const s = JSON.parse(raw);
-    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch { /* fall through */ }
+  return Date.now().toString(36);
+}
 
-    // Coordinates are the one thing every consumer does maths on.
-    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lng)) return null;
-    if (!Number.isFinite(s.savedAt)) return null;
+export function isSavedSpotExpired(spot: Pick<SavedSpot, 'savedAt'>, now: number = Date.now()): boolean {
+  return now - spot.savedAt > SAVED_SPOT_TTL_MS;
+}
 
-    // Auto-expire after 24 hours if no timer was set.
-    if (now - s.savedAt > SAVED_SPOT_TTL_MS) {
-      store.removeItem(SAVED_SPOT_KEY);
-      return null;
-    }
+/**
+ * The persisted representation: an explicit allowlist in a fixed order.
+ * `gpsAccuracyMeters` and any field not listed here are never written.
+ */
+export function toPersistedSavedSpot(spot: SavedSpot): Record<string, unknown> {
+  return {
+    ownerUid: spot.ownerUid ?? null,
+    lat: spot.lat,
+    lng: spot.lng,
+    address: spot.address,
+    savedAt: spot.savedAt,
+    sessionId: spot.sessionId,
+    linkedPingId: spot.linkedPingId,
+    segmentId: spot.segmentId,
+    parkingSide: spot.parkingSide,
+    restrictionVersionId: spot.restrictionVersionId,
+    segmentStreetName: spot.segmentStreetName,
+    streetIntelStatus: spot.streetIntelStatus,
+    streetIntelReason: spot.streetIntelReason,
+    streetIntelCheckedAt: spot.streetIntelCheckedAt,
+    curbProtocolVersion: spot.curbProtocolVersion,
+    curbResolutionStatus: spot.curbResolutionStatus,
+    curbSelector: spot.curbSelector,
+    curbSideConfirmation: spot.curbSideConfirmation ?? null,
+    curbRefreshAttempted: spot.curbRefreshAttempted,
+    sideConfidence: spot.sideConfidence,
+    confirmedParkingSide: spot.confirmedParkingSide,
+    drivingSide: spot.drivingSide ?? null,
+    publicRules: spot.publicRules ?? null,
+    publicSchedules: spot.publicSchedules ?? null,
+    regulationStatus: spot.regulationStatus ?? null,
+    meterAvailability: spot.meterAvailability ?? null,
+  };
+}
 
-    // Back-fill sessions that predate later fields. Unchanged from the
-    // original read path, including the write-back.
-    let changed = false;
-    if (!s.sessionId) { s.sessionId = Date.now().toString(36); changed = true; }
-    if (s.linkedPingId === undefined) { s.linkedPingId = null; changed = true; }
-    if (s.gpsAccuracyMeters === undefined) { s.gpsAccuracyMeters = null; changed = true; }
-    if (!s.sideConfidence) { s.sideConfidence = s.parkingSide ? 'low' : 'unknown'; changed = true; }
-    if (s.confirmedParkingSide === undefined) { s.confirmedParkingSide = null; changed = true; }
-    if (typeof s.address !== 'string') { s.address = ''; changed = true; }
-    if (s.curbProtocolVersion !== 2 && s.curbProtocolVersion !== null) {
-      s.curbProtocolVersion = null; changed = true;
-    }
-    if (s.curbResolutionStatus !== null
-      && !['resolving', 'high_confidence', 'ambiguous', 'unsupported', 'side_confirmation_required'].includes(s.curbResolutionStatus)) {
-      s.curbResolutionStatus = null; changed = true;
-    }
-    if (s.curbSelector === undefined) { s.curbSelector = null; changed = true; }
-    if (s.curbSideConfirmation === undefined) { s.curbSideConfirmation = null; changed = true; }
-    if (s.curbResolutionStatus === 'ambiguous') {
-      try {
-        const parsed = parseCanonicalCurbResponse({
-          protocolVersion: 2,
-          status: 'ambiguous',
-          selector: s.curbSelector,
-        });
-        s.curbSelector = parsed.status === 'ambiguous' ? parsed.selector : null;
-      } catch {
-        s.curbResolutionStatus = 'unsupported';
-        s.curbSelector = null;
-        s.streetIntelStatus = 'unavailable';
-        s.streetIntelReason = 'candidate_incomplete';
-        changed = true;
-      }
-    }
-    if (s.curbResolutionStatus === 'side_confirmation_required') {
-      try {
-        const parsed = parseCanonicalCurbResponse({
-          protocolVersion: 2,
-          status: 'side_confirmation_required',
-          confirmation: s.curbSideConfirmation,
-        });
-        s.curbSideConfirmation = parsed.status === 'side_confirmation_required' ? parsed.confirmation : null;
-      } catch {
-        s.curbResolutionStatus = 'unsupported';
-        s.curbSideConfirmation = null;
-        s.confirmedParkingSide = null;
-        s.streetIntelStatus = 'unavailable';
-        s.streetIntelReason = 'candidate_incomplete';
-        changed = true;
-      }
-    }
-    if (typeof s.curbRefreshAttempted !== 'boolean') { s.curbRefreshAttempted = false; changed = true; }
-    if (s.drivingSide !== undefined && s.drivingSide !== 'left' && s.drivingSide !== 'right' && s.drivingSide !== null) {
-      s.drivingSide = null; changed = true;
-    }
-    if (changed) store.setItem(SAVED_SPOT_KEY, JSON.stringify(s));
+type ParseResult =
+  | { kind: 'valid'; spot: SavedSpot }
+  | { kind: 'invalid' }
+  | { kind: 'expired' };
 
-    return s as SavedSpot;
+/**
+ * Validates a stored payload and normalizes it to the current shape. Storage is
+ * untrusted input: coordinates, time and owner must be valid or the entry is
+ * rejected; optional metadata is repaired to a safe default. The back-fills
+ * keep sessions saved by earlier versions usable after an in-place update.
+ */
+function parseSavedSpot(raw: string, now: number): ParseResult {
+  let s: any;
+  try { s = JSON.parse(raw); } catch { return { kind: 'invalid' }; }
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return { kind: 'invalid' };
+
+  if (!Number.isFinite(s.lat) || !Number.isFinite(s.lng)) return { kind: 'invalid' };
+  if (Math.abs(s.lat) > 90 || Math.abs(s.lng) > 180) return { kind: 'invalid' };
+  if (!Number.isFinite(s.savedAt) || s.savedAt > now + MAX_CLOCK_SKEW_MS) return { kind: 'invalid' };
+  if (s.ownerUid !== undefined && s.ownerUid !== null && !isIdentifier(s.ownerUid, 128)) return { kind: 'invalid' };
+  if (isSavedSpotExpired(s, now)) return { kind: 'expired' };
+
+  let curbResolutionStatus: CurbResolutionStatus | null =
+    s.curbResolutionStatus === null || s.curbResolutionStatus === undefined ? null : oneOf(s.curbResolutionStatus, CURB_STATUSES);
+  let curbSelector = isPlainObject(s.curbSelector) ? s.curbSelector : null;
+  let curbSideConfirmation = isPlainObject(s.curbSideConfirmation) ? s.curbSideConfirmation : null;
+  let confirmedParkingSide = nullableString(s.confirmedParkingSide, 64);
+  let streetIntelStatus = oneOf(s.streetIntelStatus, STREET_INTEL_STATUSES);
+  let streetIntelReason = nullableString(s.streetIntelReason, 128);
+
+  if (curbResolutionStatus === 'ambiguous') {
+    try {
+      const parsed = parseCanonicalCurbResponse({ protocolVersion: 2, status: 'ambiguous', selector: curbSelector });
+      curbSelector = parsed.status === 'ambiguous' ? parsed.selector as any : null;
+    } catch {
+      curbResolutionStatus = 'unsupported';
+      curbSelector = null;
+      streetIntelStatus = 'unavailable';
+      streetIntelReason = 'candidate_incomplete';
+    }
+  }
+  if (curbResolutionStatus === 'side_confirmation_required') {
+    try {
+      const parsed = parseCanonicalCurbResponse({
+        protocolVersion: 2, status: 'side_confirmation_required', confirmation: curbSideConfirmation,
+      });
+      curbSideConfirmation = parsed.status === 'side_confirmation_required' ? parsed.confirmation as any : null;
+    } catch {
+      curbResolutionStatus = 'unsupported';
+      curbSideConfirmation = null;
+      confirmedParkingSide = null;
+      streetIntelStatus = 'unavailable';
+      streetIntelReason = 'candidate_incomplete';
+    }
+  }
+
+  const parkingSide = nullableString(s.parkingSide, 64);
+  const spot: SavedSpot = {
+    ownerUid: s.ownerUid ?? null,
+    lat: s.lat,
+    lng: s.lng,
+    address: typeof s.address === 'string' ? s.address.slice(0, 512) : '',
+    savedAt: s.savedAt,
+    sessionId: isIdentifier(s.sessionId, 128) ? s.sessionId : newSessionId(),
+    linkedPingId: isIdentifier(s.linkedPingId, 512) ? s.linkedPingId : null,
+    segmentId: nullableString(s.segmentId, 256),
+    parkingSide,
+    restrictionVersionId: nullableString(s.restrictionVersionId, 256),
+    segmentStreetName: nullableString(s.segmentStreetName, 256),
+    streetIntelStatus,
+    streetIntelReason,
+    streetIntelCheckedAt: nullableString(s.streetIntelCheckedAt, 64),
+    curbProtocolVersion: s.curbProtocolVersion === 2 ? 2 : null,
+    curbResolutionStatus,
+    curbSelector: curbSelector as SavedSpot['curbSelector'],
+    curbSideConfirmation: curbSideConfirmation as SavedSpot['curbSideConfirmation'],
+    curbRefreshAttempted: typeof s.curbRefreshAttempted === 'boolean' ? s.curbRefreshAttempted : false,
+    gpsAccuracyMeters: null,
+    sideConfidence: oneOf(s.sideConfidence, SIDE_CONFIDENCES) ?? (parkingSide ? 'low' : 'unknown'),
+    confirmedParkingSide,
+    drivingSide: s.drivingSide === 'left' || s.drivingSide === 'right' ? s.drivingSide : null,
+    publicRules: Array.isArray(s.publicRules) ? s.publicRules : null,
+    publicSchedules: isPlainObject(s.publicSchedules) ? s.publicSchedules as SavedSpot['publicSchedules'] : null,
+    regulationStatus: oneOf(s.regulationStatus, REGULATION_STATUSES),
+    meterAvailability: oneOf(s.meterAvailability, METER_AVAILABILITIES),
+  };
+  return { kind: 'valid', spot };
+}
+
+function persist(store: MinStorage, spot: SavedSpot): boolean {
+  try {
+    store.setItem(SAVED_SPOT_KEY, JSON.stringify(toPersistedSavedSpot(spot)));
+    return true;
   } catch {
-    return null;
+    // Storage full or blocked — the in-memory session still works.
+    return false;
   }
 }
 
-export function writeSavedSpot(spot: SavedSpot): void {
+function remove(store: MinStorage): void {
+  try { store.removeItem(SAVED_SPOT_KEY); } catch { /* nothing to do */ }
+}
+
+/** The deterministic id of the Ping shared from a My Car session. */
+export function myCarPingId(ownerUid: string, sessionId: string): string {
+  return `mycar_${ownerUid}_${sessionId}`;
+}
+
+/**
+ * The account a stored spot belongs to: its recorded `ownerUid`, or, for a spot
+ * saved before ownership was recorded, the uid embedded in its own My Car Ping
+ * link (`mycar_<uid>_<sessionId>`, created only by the signed-in owner). Null
+ * when neither establishes the owner.
+ */
+function provenOwner(spot: SavedSpot): string | null {
+  if (spot.ownerUid) return spot.ownerUid;
+  const link = spot.linkedPingId;
+  const prefix = 'mycar_';
+  const suffix = `_${spot.sessionId}`;
+  if (!link || !link.startsWith(prefix) || !link.endsWith(suffix)) return null;
+  const uid = link.slice(prefix.length, link.length - suffix.length);
+  return isIdentifier(uid, 128) ? uid : null;
+}
+
+type StoredRead =
+  | { kind: 'unavailable' }
+  | { kind: 'none' }
+  | { kind: 'valid'; store: MinStorage; raw: string; spot: SavedSpot };
+
+/** Reads and validates the stored entry, deleting it when it is malformed or expired. */
+function readStored(now: number): StoredRead {
   const store = storage();
-  if (!store) return;
-  try {
-    store.setItem(SAVED_SPOT_KEY, JSON.stringify(spot));
-  } catch {
-    // Storage full or blocked — the in-memory session still works.
+  if (!store) return { kind: 'unavailable' };
+  let raw: string | null;
+  try { raw = store.getItem(SAVED_SPOT_KEY); } catch { return { kind: 'unavailable' }; }
+  if (raw === null) return { kind: 'none' };
+  const parsed = parseSavedSpot(raw, now);
+  if (parsed.kind !== 'valid') {
+    remove(store);
+    return { kind: 'none' };
   }
+  return { kind: 'valid', store, raw, spot: parsed.spot };
+}
+
+type OwnedRead =
+  | { kind: 'unavailable' }
+  | { kind: 'none' }
+  | { kind: 'owned'; store: MinStorage; spot: SavedSpot };
+
+function readOwned(now: number, ownerUid: string | null): OwnedRead {
+  if (!isIdentifier(ownerUid, 128)) return { kind: 'none' };
+  const stored = readStored(now);
+  if (stored.kind !== 'valid') return stored;
+  const { store, raw } = stored;
+  let spot = stored.spot;
+  const owner = provenOwner(spot);
+  // Ownership cannot be established: leave it for an explicit claim.
+  if (owner === null) return { kind: 'none' };
+  if (owner !== ownerUid) {
+    remove(store);
+    return { kind: 'none' };
+  }
+  if (spot.ownerUid !== ownerUid) {
+    // Proven by its own Ping link. Record the owner; if that cannot be written,
+    // fail closed rather than keep an unowned copy in use.
+    spot = { ...spot, ownerUid };
+    if (!persist(store, spot)) return { kind: 'none' };
+  } else if (JSON.stringify(toPersistedSavedSpot(spot)) !== raw) {
+    // Rewrite in the minimal form (older version, or a back-filled sessionId
+    // that must stay stable). Best effort: ownership is already recorded.
+    persist(store, spot);
+  }
+  return { kind: 'owned', store, spot };
+}
+
+/**
+ * Reads the signed-in account's saved spot, or returns null.
+ *
+ * - No account (`ownerUid` null, e.g. auth not resolved): returns null and
+ *   leaves storage untouched.
+ * - Expired or malformed entries are deleted.
+ * - A spot owned by another account is deleted.
+ * - A spot saved before ownership was recorded is returned only when its My
+ *   Car Ping link proves it belongs to this account and that owner can be
+ *   recorded. Otherwise it stays in storage, unreturned, for
+ *   `claimUnverifiedSavedSpot` or `discardUnverifiedSavedSpot`.
+ */
+export function readSavedSpot(now: number, ownerUid: string | null): SavedSpot | null {
+  const read = readOwned(now, ownerUid);
+  return read.kind === 'owned' ? read.spot : null;
+}
+
+/**
+ * Writes the minimal persisted form of a spot. Returns false when storage is
+ * blocked or full, or when the spot has no owner: an unowned spot is never written.
+ */
+export function writeSavedSpot(spot: SavedSpot): boolean {
+  if (!isIdentifier(spot.ownerUid, 128)) return false;
+  const store = storage();
+  if (!store) return false;
+  return persist(store, spot);
 }
 
 export function clearSavedSpot(): void {
   const store = storage();
-  if (!store) return;
-  try {
-    store.removeItem(SAVED_SPOT_KEY);
-  } catch {
-    // nothing to do
-  }
+  if (store) remove(store);
 }
+
+export type SavedSpotUpdateResult =
+  /** The stored session was updated (or the update changed nothing). `spot` is what is stored. */
+  | { status: 'updated'; spot: SavedSpot }
+  /** Storage cannot be read. Only an in-memory session can be updated. */
+  | { status: 'unavailable' }
+  /** No current session for this account and session id: ended, expired, replaced, corrupt or another account's. */
+  | { status: 'gone' }
+  /** The session exists but the write failed. `spot` is the unchanged stored value. */
+  | { status: 'write_failed'; spot: SavedSpot };
+
+/**
+ * Read-modify-write of the account's stored spot for one session. A late
+ * callback can neither resurrect an ended session, touch another account's or
+ * session's spot, nor overwrite newer fields with a stale copy. The result says
+ * exactly what is now stored, so callers can mirror it.
+ */
+export function updateSavedSpot(
+  ownerUid: string | null,
+  sessionId: string,
+  update: (current: SavedSpot) => SavedSpot,
+  now: number = Date.now(),
+): SavedSpotUpdateResult {
+  const read = readOwned(now, ownerUid);
+  if (read.kind === 'unavailable') return { status: 'unavailable' };
+  if (read.kind === 'none' || read.spot.sessionId !== sessionId) return { status: 'gone' };
+  const current = read.spot;
+  const next = update(current);
+  if (next === current) return { status: 'updated', spot: current };
+  // An update may not change which account or session the spot belongs to.
+  const guarded: SavedSpot = { ...next, ownerUid: current.ownerUid, sessionId: current.sessionId };
+  return persist(read.store, guarded)
+    ? { status: 'updated', spot: guarded }
+    : { status: 'write_failed', spot: current };
+}
+
+/**
+ * True when storage holds a current spot whose owner cannot be established: it
+ * was saved before ownership was recorded and has no My Car Ping link. Such a
+ * spot is never shown until the signed-in user claims it.
+ */
+export function hasUnverifiedSavedSpot(now: number = Date.now()): boolean {
+  const stored = readStored(now);
+  return stored.kind === 'valid' && provenOwner(stored.spot) === null;
+}
+
+/**
+ * The signed-in user confirmed that the unverified spot is theirs: record them
+ * as the owner and return it. Returns null, showing nothing, when there is no
+ * unverified spot any more or the owner cannot be written.
+ */
+export function claimUnverifiedSavedSpot(ownerUid: string | null, now: number = Date.now()): SavedSpot | null {
+  if (!isIdentifier(ownerUid, 128)) return null;
+  const stored = readStored(now);
+  if (stored.kind !== 'valid' || provenOwner(stored.spot) !== null) return null;
+  const spot: SavedSpot = { ...stored.spot, ownerUid };
+  return persist(stored.store, spot) ? spot : null;
+}
+
+/** The signed-in user said the unverified spot is not theirs: delete it. An owned spot is never deleted here. */
+export function discardUnverifiedSavedSpot(now: number = Date.now()): void {
+  const stored = readStored(now);
+  if (stored.kind === 'valid' && provenOwner(stored.spot) === null) remove(stored.store);
+}
+
+/** Links a Ping to the session. Unchanged when it is already linked to that Ping. */
+export function withLinkedPing(spot: SavedSpot, pingId: string): SavedSpot {
+  return spot.linkedPingId === pingId ? spot : { ...spot, linkedPingId: pingId };
+}
+
+/**
+ * Removes the link to one Ping (failed create, cancelled or stale Ping). A link
+ * to a different Ping is left alone, so reverting one attempt cannot unlink a
+ * Ping that a later attempt published.
+ */
+export function withoutLinkedPing(spot: SavedSpot, pingId: string): SavedSpot {
+  return spot.linkedPingId === pingId ? { ...spot, linkedPingId: null } : spot;
+}
+
+export type SavedSpotPurgeOutcome ='none' | 'kept' | 'deleted' | 'unavailable';
+
+/** Deletes an expired, malformed or invalid saved spot. Runs at app start and on resume. */
+export function purgeStaleSavedSpot(now: number = Date.now()): SavedSpotPurgeOutcome {
+  const store = storage();
+  if (!store) return 'unavailable';
+  let raw: string | null;
+  try { raw = store.getItem(SAVED_SPOT_KEY); } catch { return 'unavailable'; }
+  if (raw === null) return 'none';
+  if (parseSavedSpot(raw, now).kind === 'valid') return 'kept';
+  remove(store);
+  return 'deleted';
+}
+
+/**
+ * Runs `purgeStaleSavedSpot` now and whenever the app returns to the
+ * foreground (browser visibility/pageshow, Capacitor `resume` on native), and
+ * reports each check to `onCheck` so a mounted view can drop an expired
+ * in-memory session. Returns the unsubscribe function.
+ */
+export function subscribeSavedSpotExpiry(
+  onCheck?: (now: number) => void,
+  addNativeResumeListener?: (listener: () => void) => () => void,
+): () => void {
+  const check = () => {
+    const now = Date.now();
+    purgeStaleSavedSpot(now);
+    onCheck?.(now);
+  };
+  check();
+  if (typeof document === 'undefined' || typeof window === 'undefined') return () => {};
+  const onVisibility = () => { if (document.visibilityState === 'visible') check(); };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pageshow', check);
+  const removeNative = addNativeResumeListener?.(check);
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pageshow', check);
+    removeNative?.();
+  };
+}
+

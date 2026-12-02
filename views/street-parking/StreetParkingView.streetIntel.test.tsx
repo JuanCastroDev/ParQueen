@@ -16,10 +16,9 @@ describe('StreetParkingView canonical curb save contract', () => {
   it('persists the saved/resolving state before the bounded burst and callable finish', () => {
     const save = between('const saveMySpot = async () =>', '// Used after handoff');
     expect(save).toContain("curbResolutionStatus: 'resolving'");
-    expect(save).toContain('writeSavedSpot(resolvingSpot)');
-    expect(save).toContain('setSavedSpot(resolvingSpot)');
+    expect(save).toContain('savedSpotSession.create(resolvingSpot)');
     expect(save).toContain('requestCanonicalCurb(lat, lng)');
-    expect(save.indexOf('setSavedSpot(resolvingSpot)')).toBeLessThan(save.indexOf('requestCanonicalCurb(lat, lng)'));
+    expect(save.indexOf('savedSpotSession.create(resolvingSpot)')).toBeLessThan(save.indexOf('requestCanonicalCurb(lat, lng)'));
     expect(source).toContain("savedSpot.curbResolutionStatus === 'resolving'");
     expect(source).toContain('streetIntelClientFeatures');
     expect(source).toContain("street_intel.getting_location");
@@ -108,13 +107,12 @@ describe('StreetParkingView canonical curb save contract', () => {
     expect(migration).not.toContain('writeSavedSpot');
     expect(migration).not.toContain('runMatchNearestSegment');
     const save = between('const saveMySpot = async () =>', '// Used after handoff');
-    expect(save).toContain('const existingSavedSpot = readSavedSpot()');
-    expect(save).toContain('if (existingSavedSpot)');
-    expect(save).toContain('commitSpotIfCurrent(epoch, resolvingSpot.sessionId, spot)');
+    expect(save).toContain('if (savedSpotSession.restore()) return;');
+    expect(save).toContain('commitSpotIfCurrent(epoch, resolvingSpot.sessionId, patch)');
     const commit = between('const commitSpotIfCurrent', 'const saveMySpot');
-    expect(commit).toContain("stored?.curbResolutionStatus === 'high_confidence' && spot.curbResolutionStatus !== 'high_confidence'");
+    expect(commit).toContain("current.curbResolutionStatus === 'high_confidence' && patch.curbResolutionStatus !== 'high_confidence'");
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
-    expect(retry).toContain('commitSpotIfCurrent(epoch, sessionId, updated)');
+    expect(retry).toContain('commitSpotIfCurrent(epoch, sessionId, {');
   });
 
   it('stores no invented side or segment for unsupported V2 results', () => {
