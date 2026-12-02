@@ -320,6 +320,11 @@ const en: Record<string, string> = {
     'my_car.cancel_shared_error': "Couldn't cancel shared spot. Please try again.",
     'my_car.remove_error': "Couldn't remove saved car. Please try again.",
     'my_car.update_error': "Couldn't update shared spot. Please try again.",
+    // My Car — spot saved before an update, owner unknown
+    'my_car.unverified_title': 'Is this parked car yours?',
+    'my_car.unverified_body': "A parked car was saved on this device before an app update, and we can't tell which account saved it. Its location stays hidden until you confirm it's yours.",
+    'my_car.unverified_mine': "Yes, it's mine",
+    'my_car.unverified_not_mine': 'Not mine, remove it',
 
     // Claim / handoff flow
     'claim_flow.look_out_for': 'Look out for',

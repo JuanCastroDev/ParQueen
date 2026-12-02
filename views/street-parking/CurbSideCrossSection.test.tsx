@@ -17,6 +17,7 @@ const confirmation: SideConfirmation = {
   ],
 };
 const spot = (): SavedSpot => ({
+  ownerUid: 'test-owner',
   lat: 40.7,
   lng: -74,
   address: 'Maran Place',
@@ -117,8 +118,8 @@ describe('CurbSideCrossSection', () => {
     };
     vi.stubGlobal('localStorage', storage);
     writeSavedSpot(spot());
-    expect(readSavedSpot()?.curbResolutionStatus).toBe('side_confirmation_required');
-    expect(readSavedSpot()?.confirmedParkingSide).toBeNull();
+    expect(readSavedSpot(Date.now(), 'test-owner')?.curbResolutionStatus).toBe('side_confirmation_required');
+    expect(readSavedSpot(Date.now(), 'test-owner')?.confirmedParkingSide).toBeNull();
     storage.setItem(SAVED_SPOT_KEY, JSON.stringify({
       ...spot(),
       curbSideConfirmation: {
@@ -128,7 +129,7 @@ describe('CurbSideCrossSection', () => {
         officialBlockFaceId: '1000000001',
       },
     }));
-    const rejected = readSavedSpot();
+    const rejected = readSavedSpot(Date.now(), 'test-owner');
     expect(rejected?.curbResolutionStatus).toBe('unsupported');
     expect(rejected?.curbSideConfirmation).toBeNull();
     expect(rejected?.confirmedParkingSide).toBeNull();
