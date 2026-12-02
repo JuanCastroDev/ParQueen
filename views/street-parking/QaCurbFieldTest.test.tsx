@@ -34,6 +34,7 @@ const confirmation: SideConfirmation = {
   ],
 };
 const saved: SavedSpot = {
+  ownerUid: 'test-owner',
   lat: 40.71,
   lng: -73.98,
   address: 'Saved curb',
@@ -115,7 +116,7 @@ describe('QA curb field test panel', () => {
     expect(text).not.toContain('40.7128');
     expect(text).not.toContain('-74.006');
     expect(localStorage.getItem(SAVED_SPOT_KEY)).toBe(before);
-    expect(readSavedSpot()).toMatchObject({
+    expect(readSavedSpot(Date.now(), 'test-owner')).toMatchObject({
       segmentId: saved.segmentId,
       parkingSide: 'Northeast',
       curbResolutionStatus: 'high_confidence',
@@ -167,7 +168,7 @@ describe('QA curb field test panel', () => {
     expect(textOf(renderer!)).toContain('Fail-closed: timeout');
     expect(stalled).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(SAVED_SPOT_KEY)).toBe(before);
-    expect(readSavedSpot()?.curbResolutionStatus).toBe('high_confidence');
+    expect(readSavedSpot(Date.now(), 'test-owner')?.curbResolutionStatus).toBe('high_confidence');
   });
 
   it('renders nothing outside the QA build', () => {

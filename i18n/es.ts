@@ -320,6 +320,11 @@ const es: Record<string, string> = {
     'my_car.cancel_shared_error': 'No se pudo cancelar el ping. Intenta de nuevo.',
     'my_car.remove_error': 'No se pudo quitar tu carro guardado. Intenta de nuevo.',
     'my_car.update_error': 'No se pudo actualizar el ping. Intenta de nuevo.',
+    // My Car — spot saved before an update, owner unknown
+    'my_car.unverified_title': '¿Este carro estacionado es tuyo?',
+    'my_car.unverified_body': 'Se guardó un carro estacionado en este dispositivo antes de una actualización de la app y no podemos saber qué cuenta lo guardó. Su ubicación permanece oculta hasta que confirmes que es tuyo.',
+    'my_car.unverified_mine': 'Sí, es mío',
+    'my_car.unverified_not_mine': 'No es mío, quitarlo',
 
     // Claim / handoff flow
     'claim_flow.look_out_for': 'Busca',

@@ -44,6 +44,7 @@ const offered: CanonicalCurbResponse = {
   confirmation,
 };
 const northeast: SavedSpot = {
+  ownerUid: 'test-owner',
   lat: 40.71,
   lng: -73.98,
   address: 'Saved curb',
@@ -129,7 +130,7 @@ describe('QA curb field test', () => {
     expect(cancelled.confirmation).toBeNull();
     expect(timedOut.failClosedReason).toBe('timeout');
     expect(localStorage.getItem(SAVED_SPOT_KEY)).toBe(before);
-    expect(readSavedSpot()).toMatchObject({
+    expect(readSavedSpot(Date.now(), 'test-owner')).toMatchObject({
       segmentId: northeast.segmentId,
       parkingSide: 'Northeast',
       curbResolutionStatus: 'high_confidence',

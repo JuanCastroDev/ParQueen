@@ -109,6 +109,7 @@ import { ForegroundNotificationToast } from './components/ForegroundNotification
 import { AccessibleModal } from './components/AccessibleModal';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
+import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
 
 // Clears all account-scoped browser state after account deletion.
 // Preserves device-scoped preferences (theme, language) so they survive account transitions.
@@ -235,6 +236,9 @@ export default function App() {
       );
     },
   });
+  // CodeQL alert #3 (#400): delete an expired or invalid saved parking spot at start and on every
+  // return to the foreground, even when the map is not mounted.
+  useEffect(() => watchSavedSpotExpiry(), []);
   // QA diagnostics (VITE_OBV2_DIAG=1 builds only): view changes and app lifecycle, no user data
   useEffect(() => { diag('view', { view: currentView, onboardingReturn }); }, [currentView, onboardingReturn]);
   useEffect(() => {
