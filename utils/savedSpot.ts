@@ -11,6 +11,12 @@
  * saved; expired, malformed and other-account sessions are deleted on read, at
  * app start and when the app returns to the foreground.
  *
+ * Every read and update names the signed-in account (`ownerUid`) and only ever
+ * returns that account's spot. Without an account nothing is returned. A spot
+ * saved before ownership was recorded is returned only when its own My Car Ping
+ * link proves the owner, or after the signed-in user confirms it is theirs
+ * (`claimUnverifiedSavedSpot`); it is never adopted silently.
+ *
  * This is still device-local storage readable by JavaScript in the app's
  * origin. It does not protect the spot against XSS, a malicious extension or a
  * compromised dependency, and no encryption done in this JavaScript context
@@ -33,9 +39,9 @@ export type CurbResolutionStatus = 'resolving' | 'high_confidence' | 'ambiguous'
 
 export interface SavedSpot {
   /**
-   * Firebase uid of the account that saved the spot. Null for a session saved
-   * before ownership was recorded; such a session is adopted by the first
-   * signed-in reader. A spot owned by another account is deleted on read.
+   * Firebase uid of the account that saved the spot. Null only for a session
+   * saved before ownership was recorded (see `readSavedSpot`). A spot owned by
+   * another account is deleted on read.
    */
   ownerUid?: string | null;
   lat: number;
@@ -262,41 +268,101 @@ function remove(store: MinStorage): void {
   try { store.removeItem(SAVED_SPOT_KEY); } catch { /* nothing to do */ }
 }
 
+/** The deterministic id of the Ping shared from a My Car session. */
+export function myCarPingId(ownerUid: string, sessionId: string): string {
+  return `mycar_${ownerUid}_${sessionId}`;
+}
+
 /**
- * Reads the saved spot, or returns null.
- *
- * Expired, malformed and invalid entries are deleted. When `ownerUid` is given,
- * a spot saved by another account is deleted, and a spot saved before
- * ownership was recorded is adopted by this account. When the stored text is
- * not already the minimal persisted form (an older version wrote it, or a
- * back-filled sessionId must stay stable across reads), the minimal form is
- * written back.
+ * The account a stored spot belongs to: its recorded `ownerUid`, or, for a spot
+ * saved before ownership was recorded, the uid embedded in its own My Car Ping
+ * link (`mycar_<uid>_<sessionId>`, created only by the signed-in owner). Null
+ * when neither establishes the owner.
  */
-export function readSavedSpot(now: number = Date.now(), ownerUid?: string | null): SavedSpot | null {
+function provenOwner(spot: SavedSpot): string | null {
+  if (spot.ownerUid) return spot.ownerUid;
+  const link = spot.linkedPingId;
+  const prefix = 'mycar_';
+  const suffix = `_${spot.sessionId}`;
+  if (!link || !link.startsWith(prefix) || !link.endsWith(suffix)) return null;
+  const uid = link.slice(prefix.length, link.length - suffix.length);
+  return isIdentifier(uid, 128) ? uid : null;
+}
+
+type StoredRead =
+  | { kind: 'unavailable' }
+  | { kind: 'none' }
+  | { kind: 'valid'; store: MinStorage; raw: string; spot: SavedSpot };
+
+/** Reads and validates the stored entry, deleting it when it is malformed or expired. */
+function readStored(now: number): StoredRead {
   const store = storage();
-  if (!store) return null;
+  if (!store) return { kind: 'unavailable' };
   let raw: string | null;
-  try { raw = store.getItem(SAVED_SPOT_KEY); } catch { return null; }
-  if (raw === null) return null;
+  try { raw = store.getItem(SAVED_SPOT_KEY); } catch { return { kind: 'unavailable' }; }
+  if (raw === null) return { kind: 'none' };
   const parsed = parseSavedSpot(raw, now);
   if (parsed.kind !== 'valid') {
     remove(store);
-    return null;
+    return { kind: 'none' };
   }
-  let spot = parsed.spot;
-  if (ownerUid) {
-    if (spot.ownerUid && spot.ownerUid !== ownerUid) {
-      remove(store);
-      return null;
-    }
-    if (!spot.ownerUid) spot = { ...spot, ownerUid };
-  }
-  if (JSON.stringify(toPersistedSavedSpot(spot)) !== raw) persist(store, spot);
-  return spot;
+  return { kind: 'valid', store, raw, spot: parsed.spot };
 }
 
-/** Writes the minimal persisted form. Returns false when storage is blocked or full. */
+type OwnedRead =
+  | { kind: 'unavailable' }
+  | { kind: 'none' }
+  | { kind: 'owned'; store: MinStorage; spot: SavedSpot };
+
+function readOwned(now: number, ownerUid: string | null): OwnedRead {
+  if (!isIdentifier(ownerUid, 128)) return { kind: 'none' };
+  const stored = readStored(now);
+  if (stored.kind !== 'valid') return stored;
+  const { store, raw } = stored;
+  let spot = stored.spot;
+  const owner = provenOwner(spot);
+  // Ownership cannot be established: leave it for an explicit claim.
+  if (owner === null) return { kind: 'none' };
+  if (owner !== ownerUid) {
+    remove(store);
+    return { kind: 'none' };
+  }
+  if (spot.ownerUid !== ownerUid) {
+    // Proven by its own Ping link. Record the owner; if that cannot be written,
+    // fail closed rather than keep an unowned copy in use.
+    spot = { ...spot, ownerUid };
+    if (!persist(store, spot)) return { kind: 'none' };
+  } else if (JSON.stringify(toPersistedSavedSpot(spot)) !== raw) {
+    // Rewrite in the minimal form (older version, or a back-filled sessionId
+    // that must stay stable). Best effort: ownership is already recorded.
+    persist(store, spot);
+  }
+  return { kind: 'owned', store, spot };
+}
+
+/**
+ * Reads the signed-in account's saved spot, or returns null.
+ *
+ * - No account (`ownerUid` null, e.g. auth not resolved): returns null and
+ *   leaves storage untouched.
+ * - Expired or malformed entries are deleted.
+ * - A spot owned by another account is deleted.
+ * - A spot saved before ownership was recorded is returned only when its My
+ *   Car Ping link proves it belongs to this account and that owner can be
+ *   recorded. Otherwise it stays in storage, unreturned, for
+ *   `claimUnverifiedSavedSpot` or `discardUnverifiedSavedSpot`.
+ */
+export function readSavedSpot(now: number, ownerUid: string | null): SavedSpot | null {
+  const read = readOwned(now, ownerUid);
+  return read.kind === 'owned' ? read.spot : null;
+}
+
+/**
+ * Writes the minimal persisted form of a spot. Returns false when storage is
+ * blocked or full, or when the spot has no owner: an unowned spot is never written.
+ */
 export function writeSavedSpot(spot: SavedSpot): boolean {
+  if (!isIdentifier(spot.ownerUid, 128)) return false;
   const store = storage();
   if (!store) return false;
   return persist(store, spot);
@@ -307,22 +373,68 @@ export function clearSavedSpot(): void {
   if (store) remove(store);
 }
 
+export type SavedSpotUpdateResult =
+  /** The stored session was updated (or the update changed nothing). `spot` is what is stored. */
+  | { status: 'updated'; spot: SavedSpot }
+  /** Storage cannot be read. Only an in-memory session can be updated. */
+  | { status: 'unavailable' }
+  /** No current session for this account and session id: ended, expired, replaced, corrupt or another account's. */
+  | { status: 'gone' }
+  /** The session exists but the write failed. `spot` is the unchanged stored value. */
+  | { status: 'write_failed'; spot: SavedSpot };
+
 /**
- * Read-modify-write of the stored spot for one session. Does nothing and
- * returns null when no valid spot is stored or it belongs to another session,
- * so a late callback can neither resurrect an ended session nor overwrite a
- * newer one with a stale copy.
+ * Read-modify-write of the account's stored spot for one session. A late
+ * callback can neither resurrect an ended session, touch another account's or
+ * session's spot, nor overwrite newer fields with a stale copy. The result says
+ * exactly what is now stored, so callers can mirror it.
  */
 export function updateSavedSpot(
+  ownerUid: string | null,
   sessionId: string,
   update: (current: SavedSpot) => SavedSpot,
   now: number = Date.now(),
-): SavedSpot | null {
-  const current = readSavedSpot(now);
-  if (!current || current.sessionId !== sessionId) return null;
+): SavedSpotUpdateResult {
+  const read = readOwned(now, ownerUid);
+  if (read.kind === 'unavailable') return { status: 'unavailable' };
+  if (read.kind === 'none' || read.spot.sessionId !== sessionId) return { status: 'gone' };
+  const current = read.spot;
   const next = update(current);
-  if (next === current) return current;
-  return writeSavedSpot(next) ? next : null;
+  if (next === current) return { status: 'updated', spot: current };
+  // An update may not change which account or session the spot belongs to.
+  const guarded: SavedSpot = { ...next, ownerUid: current.ownerUid, sessionId: current.sessionId };
+  return persist(read.store, guarded)
+    ? { status: 'updated', spot: guarded }
+    : { status: 'write_failed', spot: current };
+}
+
+/**
+ * True when storage holds a current spot whose owner cannot be established: it
+ * was saved before ownership was recorded and has no My Car Ping link. Such a
+ * spot is never shown until the signed-in user claims it.
+ */
+export function hasUnverifiedSavedSpot(now: number = Date.now()): boolean {
+  const stored = readStored(now);
+  return stored.kind === 'valid' && provenOwner(stored.spot) === null;
+}
+
+/**
+ * The signed-in user confirmed that the unverified spot is theirs: record them
+ * as the owner and return it. Returns null, showing nothing, when there is no
+ * unverified spot any more or the owner cannot be written.
+ */
+export function claimUnverifiedSavedSpot(ownerUid: string | null, now: number = Date.now()): SavedSpot | null {
+  if (!isIdentifier(ownerUid, 128)) return null;
+  const stored = readStored(now);
+  if (stored.kind !== 'valid' || provenOwner(stored.spot) !== null) return null;
+  const spot: SavedSpot = { ...stored.spot, ownerUid };
+  return persist(stored.store, spot) ? spot : null;
+}
+
+/** The signed-in user said the unverified spot is not theirs: delete it. An owned spot is never deleted here. */
+export function discardUnverifiedSavedSpot(now: number = Date.now()): void {
+  const stored = readStored(now);
+  if (stored.kind === 'valid' && provenOwner(stored.spot) === null) remove(stored.store);
 }
 
 /** Links a Ping to the session. Unchanged when it is already linked to that Ping. */

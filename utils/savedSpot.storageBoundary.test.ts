@@ -3,8 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 // Source contracts for CodeQL alert #3 (#400). They pin where the saved spot may
-// be stored and how the Ping flow treats it, so a later change cannot quietly
-// reintroduce a direct write of location data.
+// be stored and that the map reaches it only through the account-keyed session
+// hook, so a later change cannot quietly reintroduce a direct write of location
+// data or an owner-less read. The behaviour itself is tested in
+// utils/savedSpot.test.ts and hooks/useSavedSpotSession.test.tsx.
 
 const appSources = execFileSync('git', ['ls-files', '*.ts', '*.tsx'], { encoding: 'utf8' })
   .split('\n')
@@ -39,12 +41,19 @@ describe('saved-spot storage boundary', () => {
     expect(view).not.toMatch(/localStorage\.(setItem|removeItem)\(\s*SAVED_SPOT_KEY/);
     expect(view).not.toContain('JSON.stringify(savedSpot)');
     expect(view).not.toContain('JSON.stringify(updated)');
-    expect(view).toContain('readSavedSpot(Date.now(), savedSpotOwnerUid)');
+    expect(view).not.toContain('setSavedSpot');
+    expect(view).toContain('const savedSpotSession = useSavedSpotSession(user?.id ?? null);');
+  });
+
+  it('only the storage module and the account-keyed session hook read or change the saved spot', () => {
+    const api = /\b(readSavedSpot|writeSavedSpot|updateSavedSpot|clearSavedSpot|claimUnverifiedSavedSpot|discardUnverifiedSavedSpot)\(/;
+    const callers = appSources.filter(f => api.test(read(f)));
+    expect(callers.sort()).toEqual(['hooks/useSavedSpotSession.ts', 'utils/savedSpot.ts']);
   });
 
   it('the app purges a stale saved spot at start and on resume, independent of the map', () => {
     expect(read('App.tsx')).toContain('useEffect(() => watchSavedSpotExpiry(), []);');
-    expect(view).toContain('watchSavedSpotExpiry(now =>');
+    expect(read('hooks/useSavedSpotSession.ts')).toContain('= watchSavedSpotExpiry');
     expect(read('utils/savedSpotLifecycle.ts')).toContain("CapacitorApp.addListener('resume'");
   });
 
@@ -62,33 +71,35 @@ describe('saved-spot storage boundary', () => {
 describe('My Car Ping flow', () => {
   const ping = section(view, 'const handleMyCarPing = async', 'const handleSaveSpot = async');
 
-  it('keeps the deterministic Ping id and both duplicate gates', () => {
-    expect(ping).toContain('const spotId = `mycar_${user.id}_${savedSpot.sessionId}`;');
+  it('keeps the deterministic Ping id and Gate 1, and publishes through publishMyCarPing', () => {
+    expect(ping).toContain('const spotId = myCarPingId(user.id, savedSpot.sessionId);');
     expect(ping).toContain('if (savedSpot.linkedPingId) {');
-    expect(ping).toContain('const existing = await getDoc(spotRef);');
-    const gate2 = ping.slice(ping.indexOf('if (existing.exists()) {'), ping.indexOf('} catch { /* non-fatal, proceed to create */ }'));
-    expect(gate2).toMatch(/(?<!un)linkSavedSpotPing\(savedSpot\.sessionId, spotId\);/);
-    expect(gate2).toContain("setMyCarPingSuccess('already_shared');");
-  });
-
-  it('links optimistically before the create and reverts only that link when it fails', () => {
-    const beforeCreate = ping.slice(ping.indexOf('} catch { /* non-fatal, proceed to create */ }'), ping.indexOf('await commitPingCreate('));
-    expect(beforeCreate).toMatch(/linkedPingIdRef\.current = spotId;\s+linkSavedSpotPing\(savedSpot\.sessionId, spotId\);/);
-    const failure = ping.slice(ping.indexOf('} catch (e) {', ping.indexOf('await commitPingCreate(')));
-    expect(failure).toContain('if (linkedPingIdRef.current === spotId) linkedPingIdRef.current = null;');
-    expect(failure).toContain('unlinkSavedSpotPing(savedSpot.sessionId, spotId);');
-    expect(failure).not.toContain('setMyCarPingSuccess(');
-    expect(failure).not.toContain('endSession(');
+    expect(ping).toContain('pingExists: async () => (await getDoc(spotRef)).exists(),');
+    expect(ping).toContain('linkPing: savedSpotSession.linkPing,');
+    expect(ping).toContain('unlinkPing: savedSpotSession.unlinkPing,');
+    expect(ping).not.toMatch(/await commitPingCreate\([^]*publishMyCarPing\(/);
+    const failed = ping.slice(ping.indexOf("case 'failed': {"));
+    expect(failed).not.toContain('setMyCarPingSuccess(');
+    expect(failed).not.toContain('endSession(');
   });
 
   it('cancel and change-time unlink the Ping they acted on, by session', () => {
     expect(section(view, 'const cancelLinkedPing = async', 'const handleRemoveCar = async'))
-      .toContain('unlinkSavedSpotPing(sessionId, linkedPingId);');
+      .toContain('savedSpotSession.unlinkPing(sessionId, linkedPingId);');
     expect(section(view, 'const changeLinkedPingTime = async', 'const doDeletePing = async'))
-      .toContain('unlinkSavedSpotPing(sessionId, linkedPingId);');
+      .toContain('savedSpotSession.unlinkPing(sessionId, linkedPingId);');
   });
 
-  it('new sessions record the owning account', () => {
-    expect(view.match(/ownerUid: user\?\.id \?\? null,/g)).toHaveLength(3);
+  it('new sessions record the owning account and are only created signed in', () => {
+    expect(view.match(/ownerUid: user\.id,/g)).toHaveLength(2);
+    expect(view.match(/ownerUid: user\?\.id \?\? null,/g)).toHaveLength(1); // QA simulate; create() rejects null
+    expect(section(view, 'const saveMySpot = async', 'const saveMySpotFromCoords')).toContain('if (!userLocation || !user) return;');
+  });
+
+  it('a spot whose owner cannot be established is only shown after the user confirms it', () => {
+    const prompt = section(view, 'savedSpotSession.unverifiedSpotPending &&', '</AccessibleModal>');
+    expect(prompt).toContain('savedSpotSession.claimUnverified()');
+    expect(prompt).toContain('savedSpotSession.discardUnverified()');
+    expect(prompt).not.toMatch(/savedSpot\.(address|lat|lng)/);
   });
 });
