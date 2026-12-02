@@ -87,6 +87,110 @@ export const REVIEWED_PACKAGE_SCRIPT_CHANGES = {
   },
 };
 
+// Founder-approved test-file transitions. Each entry lets exactly ONE release (baseline, commit and
+// tree) MODIFY exactly ONE test file that FORBIDDEN classifies only as Street Intelligence, from
+// exactly one content to exactly one other. Both sides are checked by git blob id and sha256,
+// recomputed here from the bytes. It waives only the rule named in `waives`; any other FORBIDDEN rule
+// on the same path, an add, delete, rename or type change, another release identity, or a single
+// changed byte is still a scope violation. It never affects provenance, CodeQL, secret scanning,
+// TypeScript or test execution: the release's tests still run, including these files.
+const SAVED_SPOT_RELEASE = {
+  baselineSha: 'a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab',
+  releaseSha: '29a77da49757ca501f82a07b9d8943d2b3595511',
+  releaseTree: '8e8774e2126e780dea9e007a84f30be8a21fc34e',
+};
+const SAVED_SPOT_REASON = 'PR #401 account-scoped saved spot: these tests wrote unowned fixtures and read them back without '
+  + 'an account, or asserted the owner-less read the fix removes. The change is test-only (fixtures name an owner; reads pass it).';
+export const APPROVED_TEST_TRANSITIONS = Object.freeze([
+  {
+    id: 'TT-20261202-saved-spot-qa-curb-field-util-test',
+    path: 'utils/qaCurbFieldTest.test.ts',
+    ...SAVED_SPOT_RELEASE,
+    before: { blob: '61fad50c16ea62480d843da586e6c9669ce69327', sha256: '598b575acd629cc144ba6aa8810eb287c8df3205bd1779ec6bc5255eb0a4719d' },
+    after: { blob: '9326680290269dc5d0fe84f3f1dec9db8ade6295', sha256: '13b44112a7ff2f7c75e63a52c3e63fe8c099472122b2c2b86c32716846555f0f' },
+  },
+  {
+    id: 'TT-20261202-saved-spot-curb-side-cross-section-test',
+    path: 'views/street-parking/CurbSideCrossSection.test.tsx',
+    ...SAVED_SPOT_RELEASE,
+    before: { blob: '145c648e90eb2063a6a7001ce2f485749f5fd6b3', sha256: '0d11a1b3adc4a490b33fde26c8f5f6ba3c1ce00fca45718c36faa65f9a5b0f3d' },
+    after: { blob: 'a327fae18fe6f22c58b3aa3ac882d001acdf3be5', sha256: '1a627920d9f8ea192ccebc78df9c70645a4e5aca6fc72b26c0a9a83cd2c90d78' },
+  },
+  {
+    id: 'TT-20261202-saved-spot-qa-curb-field-panel-test',
+    path: 'views/street-parking/QaCurbFieldTest.test.tsx',
+    ...SAVED_SPOT_RELEASE,
+    before: { blob: 'e83ee63edc43dce20cc1f16aaf1c16d1da8006a7', sha256: 'd931b9218f181dfac91f9a51956a6d28164b21fe6f3c02cbc94989a6e6cff48c' },
+    after: { blob: '6c64ee25ebeac9ecd20ea9613bec80944e7d5e06', sha256: '674a67aef8b2f59577c30a7165193a79f5bf8189b2b3fb819a78167f7d59e088' },
+  },
+  {
+    id: 'TT-20261202-saved-spot-street-intel-view-contract-test',
+    path: 'views/street-parking/StreetParkingView.streetIntel.test.tsx',
+    ...SAVED_SPOT_RELEASE,
+    before: { blob: 'fbdd603617c6c8c01202fe15f90e105b47348796', sha256: '52c9544c9ec0b89e59c20dd73ba02ebe4a65e996b6ebc1f74e98b905c726c2c6' },
+    after: { blob: 'afd79d2ffaf1e3c638d481f962e9cd2efe08463b', sha256: 'c84007a10efbfa695745aa223791198a38da99c78d8f5ab04431fca29e0d30f6' },
+  },
+].map(t => Object.freeze({
+  ...t, waives: 'Street Intelligence', approvedBy: 'founder', approvedAt: '2026-12-02', reason: SAVED_SPOT_REASON,
+})));
+
+const WAIVABLE_RULES = new Set(['Street Intelligence']);
+const BLOB_ID = /^[0-9a-f]{40}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Git's blob id for these bytes: sha1("blob <size>\0" + bytes). */
+export function gitBlobId(bytes) {
+  const body = Buffer.isBuffer(bytes) ? bytes : Buffer.from(String(bytes), 'utf8');
+  return createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex');
+}
+
+/** Structural errors in an approved-transition list. Any error fails authorization closed. */
+export function testTransitionErrors(transitions = APPROVED_TEST_TRANSITIONS) {
+  const errors = [];
+  if (!Array.isArray(transitions)) return ['approved test transitions must be a list'];
+  const paths = new Set();
+  transitions.forEach((t, i) => {
+    const at = `test transition ${t?.id || i}`;
+    const p = t?.path;
+    if (typeof p !== 'string' || p !== normalize(p) || p.split('/').includes('..') || !/\.test\.[cm]?[jt]sx?$/.test(p)) {
+      errors.push(`${at}: path must be a normalized test file`);
+    } else {
+      if (paths.has(p)) errors.push(`${at}: duplicate path ${p}`);
+      paths.add(p);
+      const rules = FORBIDDEN.filter(r => r.test(p)).map(r => r.why);
+      if (rules.length !== 1 || rules[0] !== t.waives) errors.push(`${at}: ${p} must be forbidden only as ${t.waives}`);
+    }
+    if (!WAIVABLE_RULES.has(t?.waives)) errors.push(`${at}: rule ${t?.waives} cannot be waived`);
+    for (const k of ['baselineSha', 'releaseSha', 'releaseTree']) if (!FULL_SHA.test(t?.[k] || '')) errors.push(`${at}: ${k} must be a full SHA`);
+    for (const side of ['before', 'after']) {
+      if (!BLOB_ID.test(t?.[side]?.blob || '')) errors.push(`${at}: ${side}.blob must be a git blob id`);
+      if (!SHA256_HEX.test(t?.[side]?.sha256 || '')) errors.push(`${at}: ${side}.sha256 must be a sha256 digest`);
+    }
+    if (t?.before?.blob && t.before.blob === t?.after?.blob) errors.push(`${at}: before and after are identical`);
+  });
+  return errors;
+}
+
+/**
+ * The approved transition that covers this changed-file entry for this exact release, or null.
+ * ctx: { identity: { baselineSha, releaseSha, releaseTree }, readBlobBytes(side, file) -> Buffer | null }.
+ */
+export function approvedTestTransition(entry, ctx = {}, transitions = APPROVED_TEST_TRANSITIONS) {
+  if (!entry || entry.status !== 'M' || entry.from) return null;
+  const id = ctx.identity || {};
+  if (!['baselineSha', 'releaseSha', 'releaseTree'].every(k => FULL_SHA.test(id[k] || ''))) return null;
+  if (typeof ctx.readBlobBytes !== 'function' || testTransitionErrors(transitions).length) return null;
+  const matches = transitions.filter(t => t.path === entry.path);
+  if (matches.length !== 1) return null;
+  const t = matches[0];
+  if (t.baselineSha !== id.baselineSha || t.releaseSha !== id.releaseSha || t.releaseTree !== id.releaseTree) return null;
+  for (const [side, want] of [['baseline', t.before], ['release', t.after]]) {
+    const bytes = ctx.readBlobBytes(side, t.path);
+    if (bytes == null || gitBlobId(bytes) !== want.blob || sha256(bytes) !== want.sha256) return null;
+  }
+  return t;
+}
+
 export function normalize(file) {
   return String(file ?? '').replace(/\\/g, '/').replace(/^\.\//, '').trim();
 }
@@ -157,11 +261,13 @@ export function semanticViolation(file, beforeText, afterText) {
 
 export const SEMANTIC = new Set(['firebase.json', 'package.json']);
 
-export function scopeViolations(entries, readBlob) {
+export function scopeViolations(entries, readBlob, ctx = {}, transitions = APPROVED_TEST_TRANSITIONS) {
   const violations = [];
   for (const entry of entries) {
+    // An approved test transition (exact identity, path, M status and contents) waives only its rule.
+    const approved = approvedTestTransition(entry, ctx, transitions);
     for (const p of [entry.path, entry.from].filter(Boolean)) {
-      const rule = FORBIDDEN.find(r => r.test(p));
+      const rule = FORBIDDEN.find(r => r.test(p) && !(approved && p === approved.path && r.why === approved.waives));
       if (rule) violations.push({ path: p, why: rule.why });
       if (SEMANTIC.has(p) && p !== entry.path) violations.push({ path: p, why: `${p} was renamed` });
     }
@@ -253,7 +359,18 @@ export function authorize(env = process.env) {
     const res = git(['cat-file', 'blob', `${side === 'baseline' ? baselineSha : releaseSha}:${file}`]);
     return res.status === 0 ? res.stdout : null;
   };
-  const violations = scopeViolations(parsed.entries, readBlob);
+  const readBlobBytes = (side, file) => {
+    const res = git(['cat-file', 'blob', `${side === 'baseline' ? baselineSha : releaseSha}:${file}`], { buffer: true });
+    return res.status === 0 ? res.stdout : null;
+  };
+  const transitionErrors = testTransitionErrors();
+  if (transitionErrors.length) fail(`approved test transitions are malformed: ${transitionErrors.join('; ')}`, out);
+  const scopeCtx = { identity: { baselineSha, releaseSha, releaseTree }, readBlobBytes };
+  const violations = scopeViolations(parsed.entries, readBlob, scopeCtx);
+  const approvedTestTransitions = parsed.entries
+    .map(e => approvedTestTransition(e, scopeCtx))
+    .filter(Boolean)
+    .map(t => ({ id: t.id, path: t.path, before: t.before, after: t.after }));
 
   const record = {
     ok: violations.length === 0,
@@ -265,6 +382,7 @@ export function authorize(env = process.env) {
     baselineRecord: approved,
     changedFiles: parsed.entries.length,
     changedFilesSha256: sha256(diff.stdout.replace(/\r\n/g, '\n')),
+    approvedTestTransitions,
     violations,
   };
   writeFileSync(path.join(out, 'changed-files.tsv'), diff.stdout);
