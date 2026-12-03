@@ -1,0 +1,41 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "7bbe48fd4c500fe1a8362283f2339eb08ca1c1c1",
+    "tree": "a1094c5483e44b0b8a4611f3d7923655e2d59526",
+    "base": "d2dbc2bdba0aa617a69cc410d6d5213559595b19",
+    "criticalPaths": [
+      "scripts/ci/release-exact-sha.mjs",
+      "scripts/ci/release-exact-sha.test.mjs"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "96a932f9c33482ac0a7ca43bb05f7e317e0c8e83e80bf40ce8a2f1395b10cd37"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-03T13:06:46.232Z",
+    "attestationId": "9063136f-f4c4-4439-b552-3ed7169ea2eb",
+    "expiresAt": "2026-12-17T13:06:46.232Z"
+  },
+  "signature": "7xUadFm1q5Z5Rbj//ZZ42mV9zCgMZOBKjpCrHhUCEvRrwmDr+DgQSX+3wmPZUEUeC3Up7vY1Vf9Z3oPyZ5YiDw=="
+}
