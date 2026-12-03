@@ -1,0 +1,421 @@
+{
+  "source": "NYC Open Data CSCL inkn-q76z",
+  "sourceVersion": {
+    "resourceId": "inkn-q76z",
+    "version": "1795897268:1744725948"
+  },
+  "rows": [
+    {
+      "globalid": "bcbbb800-b963-45bf-804e-42f5ada6c207",
+      "physicalid": "79741",
+      "l_blockfaceid": "1222605034",
+      "r_blockfaceid": "1222601248",
+      "boroughcode": "1",
+      "b5sc": "124400",
+      "rw_type": "1",
+      "full_street_name": "LAIGHT ST",
+      "street_name": "LAIGHT",
+      "stname_label": "LAIGHT ST",
+      "trafdir": "FT",
+      "streetwidth": "34",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-03-17T10:04:49.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -74.010562603546,
+              40.7222098984
+            ],
+            [
+              -74.011631470957,
+              40.72231827029
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "7505f297-28f8-4deb-90ed-623321c7ce58",
+      "physicalid": "31380",
+      "l_blockfaceid": "72264340",
+      "r_blockfaceid": "72268057",
+      "boroughcode": "4",
+      "b5sc": "426340",
+      "rw_type": "1",
+      "full_street_name": "210 ST",
+      "street_name": "210",
+      "stname_label": "210 ST",
+      "trafdir": "TW",
+      "streetwidth": "30",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2024-04-10T13:15:28.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.745632289534,
+              40.703875995602
+            ],
+            [
+              -73.745025168896,
+              40.70252654448
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "e53da82c-8831-4fed-b571-5bb3ab699337",
+      "physicalid": "55421",
+      "l_blockfaceid": "1722604728",
+      "r_blockfaceid": "1722600695",
+      "boroughcode": "5",
+      "b5sc": "535070",
+      "rw_type": "1",
+      "full_street_name": "KLONDIKE AVE",
+      "street_name": "KLONDIKE",
+      "stname_label": "KLONDIKE AVE",
+      "trafdir": "TW",
+      "streetwidth": "38",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2024-04-10T13:15:28.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -74.153897566384,
+              40.58715759725
+            ],
+            [
+              -74.154682285917,
+              40.587601249749
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "530fe73b-ac53-484d-b1ab-4dfc0de47c79",
+      "physicalid": "91090",
+      "l_blockfaceid": "1822603426",
+      "r_blockfaceid": "1822606305",
+      "boroughcode": "3",
+      "b5sc": "344130",
+      "rw_type": "1",
+      "full_street_name": "GIRARD ST",
+      "street_name": "GIRARD",
+      "stname_label": "GIRARD ST",
+      "trafdir": "TF",
+      "streetwidth": "32",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-03-17T09:31:11.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.946073611675,
+              40.58142187375
+            ],
+            [
+              -73.945822797028,
+              40.580101685889
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "4f6321c5-7e3f-423a-914c-de02c8e3fa3a",
+      "physicalid": "61170",
+      "l_blockfaceid": "1422600885",
+      "r_blockfaceid": "1422606254",
+      "boroughcode": "2",
+      "b5sc": "226760",
+      "rw_type": "1",
+      "full_street_name": "E  170 ST",
+      "street_name": "170",
+      "stname_label": "E 170 ST",
+      "trafdir": "FT",
+      "streetwidth": "20",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-10-13T18:21:16.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.915089016451,
+              40.839233646799
+            ],
+            [
+              -73.915086762506,
+              40.839122902648
+            ],
+            [
+              -73.914022875628,
+              40.838720232791
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "8f9d0041-524d-4023-80ee-316a7f10cf47",
+      "physicalid": "79867",
+      "l_blockfaceid": "212261642",
+      "r_blockfaceid": "212261462",
+      "boroughcode": "1",
+      "b5sc": "130890",
+      "rw_type": "1",
+      "full_street_name": "ST JAMES PL",
+      "street_name": "ST JAMES",
+      "stname_label": "ST JAMES PL",
+      "trafdir": "TW",
+      "streetwidth": "42",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2019-04-15T15:18:28.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.999702956811,
+              40.711788687481
+            ],
+            [
+              -73.998888485312,
+              40.71260680569
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "b62c4957-a09c-4be5-8dac-d63106ab456e",
+      "physicalid": "820",
+      "l_blockfaceid": "212261051",
+      "r_blockfaceid": "212261080",
+      "boroughcode": "1",
+      "b5sc": "145440",
+      "rw_type": "1",
+      "full_street_name": "WILLIAM ST",
+      "street_name": "WILLIAM",
+      "stname_label": "WILLIAM ST",
+      "trafdir": "FT",
+      "streetwidth": "32",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2019-01-03T13:55:58.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -74.008646680377,
+              40.707348257866
+            ],
+            [
+              -74.008270257932,
+              40.707730174476
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "62b329c1-db22-490c-9ec7-5b59f0c75685",
+      "physicalid": "40573",
+      "l_blockfaceid": "1522611960",
+      "r_blockfaceid": "1522602777",
+      "boroughcode": "2",
+      "b5sc": "271120",
+      "rw_type": "1",
+      "full_street_name": "VAN NEST AVE",
+      "street_name": "VAN NEST",
+      "stname_label": "VAN NEST AVE",
+      "trafdir": "TF",
+      "streetwidth": "30",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2020-09-23T16:26:56.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.869399076566,
+              40.841629393257
+            ],
+            [
+              -73.868698398442,
+              40.842063094987
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "2d729ad5-fa24-49cc-a1d9-817eb2e2e53a",
+      "physicalid": "82117",
+      "l_blockfaceid": "102266850",
+      "r_blockfaceid": "102267042",
+      "boroughcode": "4",
+      "b5sc": "408390",
+      "rw_type": "1",
+      "full_street_name": "33 ST",
+      "street_name": "33",
+      "stname_label": "33 ST",
+      "trafdir": "FT",
+      "streetwidth": "36",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-08-31T15:37:17.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.909618032463,
+              40.775374478803
+            ],
+            [
+              -73.91157935171,
+              40.77376798976
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "452f89b1-1f9f-46b3-914e-dc19efc1c94d",
+      "physicalid": "56255",
+      "l_blockfaceid": "1522605705",
+      "r_blockfaceid": "1522604784",
+      "boroughcode": "2",
+      "b5sc": "252220",
+      "rw_type": "1",
+      "full_street_name": "MORRIS PARK AVE",
+      "street_name": "MORRIS PARK",
+      "stname_label": "MORRIS PARK AVE",
+      "trafdir": "TW",
+      "streetwidth": "60",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2020-08-28T20:49:50.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.871534726658,
+              40.842522550918
+            ],
+            [
+              -73.870996446086,
+              40.84311966193
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "62f61ee5-7c81-413f-b4a0-081a01073d8a",
+      "physicalid": "98247",
+      "l_blockfaceid": "212261098",
+      "r_blockfaceid": "212261846",
+      "boroughcode": "3",
+      "b5sc": "370430",
+      "rw_type": "1",
+      "full_street_name": "PIERREPONT ST",
+      "street_name": "PIERREPONT",
+      "stname_label": "PIERREPONT ST",
+      "trafdir": "FT",
+      "streetwidth": "26",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-03-17T10:03:52.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.992101117498,
+              40.694955608429
+            ],
+            [
+              -73.990725465388,
+              40.694575138575
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "globalid": "af92cb47-3426-4607-a68f-988cf58e52ae",
+      "physicalid": "98053",
+      "l_blockfaceid": "1522611401",
+      "r_blockfaceid": "1522607000",
+      "boroughcode": "2",
+      "b5sc": "250420",
+      "rw_type": "1",
+      "full_street_name": "MELVILLE ST",
+      "street_name": "MELVILLE",
+      "stname_label": "MELVILLE ST",
+      "trafdir": "FT",
+      "streetwidth": "24",
+      "from_level_code": "13",
+      "to_level_code": "13",
+      "status": "2",
+      "modified_date": "2017-03-17T09:47:16.000Z",
+      "created_date": "2007-11-29T00:00:00.000Z",
+      "the_geom": {
+        "type": "MultiLineString",
+        "coordinates": [
+          [
+            [
+              -73.869399076566,
+              40.841629393257
+            ],
+            [
+              -73.870996446086,
+              40.84311966193
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

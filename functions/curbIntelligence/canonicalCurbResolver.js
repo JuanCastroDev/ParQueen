@@ -23,6 +23,7 @@ const {
   readServerSourceEvidence,
 } = require('./privateSourceContextRetention');
 const { readOfficialLionPrimary } = require('./officialLionPrimaryTopology');
+const { readOfficialCrossStreetAuthority } = require('./officialCrossStreetAuthority');
 const {
   consistentOfficialFaces,
   firstSideConfirmationEligibilityFailure,
@@ -610,10 +611,14 @@ async function resolveCanonicalCurb(location, options = {}) {
   const evidence = shadowSourceEvidence(options);
   if (evidence?.ok === true) emitPilotStage(options.telemetry, 'cscl_admitted');
   const officialPrimary = readOfficialLionPrimary(options.officialLionPrimary);
+  const crossStreetAuthority = officialPrimary
+    ? null
+    : readOfficialCrossStreetAuthority(options.officialCrossStreetAuthority);
+  const relationshipAuthority = officialPrimary || crossStreetAuthority;
   let officialRelationships = null;
-  if (officialPrimary) {
+  if (relationshipAuthority) {
     try {
-      officialRelationships = await officialPrimary.relationshipsFor(materialRanked.map(group => group.best));
+      officialRelationships = await relationshipAuthority.relationshipsFor(materialRanked.map(group => group.best));
     } catch {
       return fail(['lion_primary_unavailable'], { candidateCount: materialRanked.length }, 'lion_relationships', {
         internalReason: 'lion_primary_unavailable',
