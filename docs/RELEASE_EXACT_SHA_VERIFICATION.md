@@ -23,6 +23,15 @@ A run dispatched **from `main`** with `release_sha`, `release_branch` and `basel
    `package.json` must be identical to the baseline except for script changes listed in
    `REVIEWED_PACKAGE_SCRIPT_CHANGES` with exact before/after digests (today only `test:street-intel`); any npm
    lifecycle script (`preinstall`, `install`, `postinstall`, `prepare`, `prepack`, any `pre*`/`post*`) must not change.
+   The only exception to the forbidden paths is `APPROVED_TEST_TRANSITIONS`. Each record lets one exact release
+   (baseline, commit and tree) *modify* one test file that is forbidden only as Street Intelligence, from one exact
+   content to another. Both sides are rechecked by git blob id and sha256, computed from the bytes.
+   - It waives only that rule.
+   - An add, delete, rename or type change, another identity, or one changed byte is still a violation.
+   - A malformed record disables the whole list.
+   - The files still run in the release's test suite, and provenance, CodeQL and secret scanning are unaffected.
+   - Today it holds the four PR #401 saved-spot test adjustments for release `29a77da` (T904). Adding a record is a
+     provenance-critical change.
 5. Provenance, in two independent parts, both required:
    - **Historical verifier.** The baseline's own `provenance-change-guard.mjs`, `provenance-evidence.mjs` and trust
      anchor are recognized only by the git blob ids and sha256 digests reviewed in

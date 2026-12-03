@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  APPROVED_TEST_TRANSITIONS,
   BASELINES_FILE,
   EXPECTED_CHECKS,
   REVIEWED_PACKAGE_SCRIPT_CHANGES,
@@ -15,6 +16,7 @@ import {
   MAX_ACCEPTANCE_DAYS,
   RISK_ACCEPTANCES_FILE,
   acceptanceErrors,
+  approvedTestTransition,
   checkVerifierRecord,
   collectEvidence,
   compareCodeql,
@@ -22,6 +24,7 @@ import {
   riskAcceptancesPath,
   disposition,
   failedTests,
+  gitBlobId,
   isLifecycleScript,
   packageJsonViolation,
   parseNameStatus,
@@ -29,6 +32,7 @@ import {
   scopeViolations,
   semanticViolation,
   subjectEvidence,
+  testTransitionErrors,
   validateInputs,
 } from './release-exact-sha.mjs';
 import { decisionForPath } from './provenance-change-guard.mjs';
@@ -39,6 +43,7 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const T1 = '1'.repeat(40);
 const T2 = '2'.repeat(40);
+const C = 'c'.repeat(40);
 const allow = { baselines: [{ sha: A }] };
 const entries = paths => paths.map(p => ({ status: 'M', path: p }));
 const noBlob = () => null;
@@ -197,6 +202,160 @@ describe('scope policy', () => {
     expect(semanticViolation('firebase.json', base, predeploy)).toMatch(/more than hosting.headers/);
     expect(semanticViolation('firebase.json', base, hostingPredeploy)).toMatch(/more than hosting.headers/);
     expect(semanticViolation('firebase.json', base, '{')).toMatch(/not valid JSON/);
+  });
+});
+
+describe('approved test transitions (T904)', () => {
+  // Synthetic transitions with the same shape and checks as the pinned production entries.
+  const REL = { baselineSha: A, releaseSha: B, releaseTree: T1 };
+  const TEST_PATH = 'views/street-parking/FooCurb.test.tsx';
+  const OLD = "expect(readSavedSpot()).toBeTruthy();\nexpect(owner).toBe('a');\n";
+  const NEW = "expect(readSavedSpot(Date.now(), 'a')).toBeTruthy();\nexpect(owner).toBe('a');\n";
+  const fixture = (overrides = {}) => Object.freeze({
+    id: 'TT-test', path: TEST_PATH, waives: 'Street Intelligence', ...REL,
+    before: { blob: gitBlobId(OLD), sha256: sha(OLD) },
+    after: { blob: gitBlobId(NEW), sha256: sha(NEW) },
+    ...overrides,
+  });
+  const bytes = (files) => (side, file) => {
+    const v = files[side]?.[file];
+    return v == null ? null : Buffer.from(v, 'utf8');
+  };
+  const ctxFor = (files = { baseline: { [TEST_PATH]: OLD }, release: { [TEST_PATH]: NEW } }, identity = REL) => (
+    { identity, readBlobBytes: bytes(files) });
+  const scope = (nameStatus, ctx = ctxFor(), transitions = [fixture()]) =>
+    scopeViolations(parseNameStatus(nameStatus).entries, noBlob, ctx, transitions);
+
+  it('pins exactly the four reviewed saved-spot transitions, bound to one release identity', () => {
+    expect(testTransitionErrors(APPROVED_TEST_TRANSITIONS)).toEqual([]);
+    expect(Object.isFrozen(APPROVED_TEST_TRANSITIONS)).toBe(true);
+    expect(APPROVED_TEST_TRANSITIONS.every(t => Object.isFrozen(t))).toBe(true);
+    expect(APPROVED_TEST_TRANSITIONS.map(t => [t.path, t.before.blob, t.after.blob, t.before.sha256, t.after.sha256])).toEqual([
+      ['utils/qaCurbFieldTest.test.ts', '61fad50c16ea62480d843da586e6c9669ce69327', '9326680290269dc5d0fe84f3f1dec9db8ade6295',
+        '598b575acd629cc144ba6aa8810eb287c8df3205bd1779ec6bc5255eb0a4719d', '13b44112a7ff2f7c75e63a52c3e63fe8c099472122b2c2b86c32716846555f0f'],
+      ['views/street-parking/CurbSideCrossSection.test.tsx', '145c648e90eb2063a6a7001ce2f485749f5fd6b3', 'a327fae18fe6f22c58b3aa3ac882d001acdf3be5',
+        '0d11a1b3adc4a490b33fde26c8f5f6ba3c1ce00fca45718c36faa65f9a5b0f3d', '1a627920d9f8ea192ccebc78df9c70645a4e5aca6fc72b26c0a9a83cd2c90d78'],
+      ['views/street-parking/QaCurbFieldTest.test.tsx', 'e83ee63edc43dce20cc1f16aaf1c16d1da8006a7', '6c64ee25ebeac9ecd20ea9613bec80944e7d5e06',
+        'd931b9218f181dfac91f9a51956a6d28164b21fe6f3c02cbc94989a6e6cff48c', '674a67aef8b2f59577c30a7165193a79f5bf8189b2b3fb819a78167f7d59e088'],
+      ['views/street-parking/StreetParkingView.streetIntel.test.tsx', 'fbdd603617c6c8c01202fe15f90e105b47348796', 'afd79d2ffaf1e3c638d481f962e9cd2efe08463b',
+        '52c9544c9ec0b89e59c20dd73ba02ebe4a65e996b6ebc1f74e98b905c726c2c6', 'c84007a10efbfa695745aa223791198a38da99c78d8f5ab04431fca29e0d30f6'],
+    ]);
+    for (const t of APPROVED_TEST_TRANSITIONS) {
+      expect(t).toMatchObject({
+        waives: 'Street Intelligence',
+        baselineSha: 'a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab',
+        releaseSha: '29a77da49757ca501f82a07b9d8943d2b3595511',
+        releaseTree: '8e8774e2126e780dea9e007a84f30be8a21fc34e',
+      });
+      // Each path is forbidden only as Street Intelligence, and is still forbidden without the exception.
+      expect(scopeViolations(entries([t.path]), noBlob).map(v => v.why)).toEqual(['Street Intelligence']);
+    }
+    // The baseline must be a registered production baseline; the registry itself is unchanged.
+    expect(JSON.parse(readFileSync(BASELINES_FILE, 'utf8')).baselines.map(b => b.sha)).toEqual(['a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab']);
+  });
+
+  it('computes git blob ids exactly as git does', () => {
+    expect(gitBlobId('')).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
+    expect(gitBlobId('hello\n')).toBe('ce013625030ba8dba906f756967f9e9ca394464a');
+  });
+
+  it('allows the exact pinned transition and nothing else', () => {
+    expect(scope(`M\t${TEST_PATH}\n`)).toEqual([]);
+    expect(approvedTestTransition({ status: 'M', path: TEST_PATH }, ctxFor(), [fixture()])?.id).toBe('TT-test');
+  });
+
+  it('rejects an additional Street Intelligence test that has no transition', () => {
+    expect(scope(`M\t${TEST_PATH}\nM\tutils/otherCurb.test.ts\n`).map(v => v.path)).toEqual(['utils/otherCurb.test.ts']);
+  });
+
+  it('rejects any runtime Street Intelligence change, even alongside an approved test', () => {
+    const v = scope(`M\t${TEST_PATH}\nM\tutils/canonicalCurbClient.ts\nM\tutils/streetIntelligence.ts\nA\thooks/useCurbThing.ts\n`);
+    expect(v.map(x => x.path)).toEqual(['utils/canonicalCurbClient.ts', 'utils/streetIntelligence.ts', 'hooks/useCurbThing.ts']);
+  });
+
+  it('rejects a single changed byte in the approved test (release side or baseline side)', () => {
+    const oneByte = NEW.replace("'a'", "'b'");
+    expect(scope(`M\t${TEST_PATH}\n`, ctxFor({ baseline: { [TEST_PATH]: OLD }, release: { [TEST_PATH]: oneByte } })).map(v => v.why)).toEqual(['Street Intelligence']);
+    expect(scope(`M\t${TEST_PATH}\n`, ctxFor({ baseline: { [TEST_PATH]: OLD + ' ' }, release: { [TEST_PATH]: NEW } })).map(v => v.why)).toEqual(['Street Intelligence']);
+    // CRLF instead of LF is a different file too.
+    expect(scope(`M\t${TEST_PATH}\n`, ctxFor({ baseline: { [TEST_PATH]: OLD }, release: { [TEST_PATH]: NEW.replace(/\n/g, '\r\n') } }))).toHaveLength(1);
+  });
+
+  it('rejects a modified test that removes its security assertions', () => {
+    const weakened = "expect(readSavedSpot(Date.now(), 'a')).toBeTruthy();\n";
+    expect(scope(`M\t${TEST_PATH}\n`, ctxFor({ baseline: { [TEST_PATH]: OLD }, release: { [TEST_PATH]: weakened } }))).toHaveLength(1);
+  });
+
+  it('rejects a record whose old or new content hash or blob id does not match', () => {
+    const wrongOldHash = fixture({ before: { blob: gitBlobId(OLD), sha256: sha('other') } });
+    const wrongNewHash = fixture({ after: { blob: gitBlobId(NEW), sha256: sha('other') } });
+    const wrongNewBlob = fixture({ after: { blob: gitBlobId('other'), sha256: sha(NEW) } });
+    for (const t of [wrongOldHash, wrongNewHash, wrongNewBlob]) {
+      expect(scope(`M\t${TEST_PATH}\n`, ctxFor(), [t]).map(v => v.why)).toEqual(['Street Intelligence']);
+    }
+  });
+
+  it('rejects a different baseline, release commit or release tree', () => {
+    for (const identity of [{ ...REL, baselineSha: C }, { ...REL, releaseSha: C }, { ...REL, releaseTree: T2 }]) {
+      expect(scope(`M\t${TEST_PATH}\n`, { ...ctxFor(), identity })).toHaveLength(1);
+    }
+    // Missing or partial identity, or no byte reader, fails closed.
+    expect(scope(`M\t${TEST_PATH}\n`, { readBlobBytes: ctxFor().readBlobBytes })).toHaveLength(1);
+    expect(scope(`M\t${TEST_PATH}\n`, { identity: REL })).toHaveLength(1);
+    expect(scope(`M\t${TEST_PATH}\n`, {})).toHaveLength(1);
+  });
+
+  it('rejects a renamed, deleted, added or type-changed approved test', () => {
+    expect(scope(`R100\t${TEST_PATH}\tviews/street-parking/FooCurb2.test.tsx\n`).length).toBeGreaterThan(0);
+    expect(scope(`R100\tutils/x.test.ts\t${TEST_PATH}\n`).map(v => v.path)).toContain(TEST_PATH);
+    expect(scope(`D\t${TEST_PATH}\n`)).toHaveLength(1);
+    expect(scope(`A\t${TEST_PATH}\n`)).toHaveLength(1);
+    expect(scope(`T\t${TEST_PATH}\n`)).toHaveLength(1);
+  });
+
+  it('never waives another forbidden classification on the same path or anywhere else', () => {
+    // A path that is also a claim/handoff client file cannot be approved at all.
+    const claimPath = 'views/street-parking/claimCurb.test.tsx';
+    const claimT = fixture({ path: claimPath });
+    expect(testTransitionErrors([claimT]).join()).toMatch(/must be forbidden only as Street Intelligence/);
+    expect(scope(`M\t${claimPath}\n`, ctxFor({ baseline: { [claimPath]: OLD }, release: { [claimPath]: NEW } }), [claimT]).map(v => v.why))
+      .toEqual(['claim, handoff or lifecycle client']);
+    // Dependency, rules, Functions and provenance-policy changes in the same candidate still fail.
+    const v = scope(`M\t${TEST_PATH}\nM\tpackage-lock.json\nM\tfirestore.rules\nM\tfunctions/index.js\nM\tscripts/ci/release-exact-sha.mjs\nM\tscripts/ci/provenance-trust-anchor.json\n`);
+    expect(v.map(x => x.path)).toEqual(['package-lock.json', 'firestore.rules', 'functions/index.js',
+      'scripts/ci/release-exact-sha.mjs', 'scripts/ci/provenance-trust-anchor.json']);
+  });
+
+  it('fails closed on a malformed transition list (every malformed record waives nothing)', () => {
+    const bad = [
+      fixture({ waives: 'security rules' }),
+      // A test forbidden only as S7 lock work: only Street Intelligence can ever be waived.
+      fixture({ path: 'utils/s7LockFoo.test.ts', waives: 'S7 lock work' }),
+      fixture({ path: 'utils/canonicalCurbClient.ts' }),
+      fixture({ path: '../x/FooCurb.test.tsx' }),
+      fixture({ releaseSha: 'abc' }),
+      fixture({ before: { blob: 'x', sha256: sha(OLD) } }),
+      fixture({ after: { blob: gitBlobId(OLD), sha256: sha(OLD) } }),
+    ];
+    for (const t of bad) {
+      expect(testTransitionErrors([t]).length).toBeGreaterThan(0);
+      // Wherever the path itself is forbidden, the malformed record waives nothing.
+      if (scopeViolations(entries([t.path]), noBlob).length) {
+        expect(scope(`M\t${t.path}\n`, ctxFor({ baseline: { [t.path]: OLD }, release: { [t.path]: NEW } }), [t]).length).toBeGreaterThan(0);
+      }
+    }
+    expect(testTransitionErrors([fixture(), fixture()]).join()).toMatch(/duplicate path/);
+    expect(testTransitionErrors('nope')).toEqual(['approved test transitions must be a list']);
+    // One malformed record disables the whole list, including well-formed entries.
+    expect(scope(`M\t${TEST_PATH}\n`, ctxFor(), [fixture(), fixture({ path: 'functions/x.test.js' })])).toHaveLength(1);
+  });
+
+  it('the real pinned entries do not apply to other contents or other releases', () => {
+    const [t] = APPROVED_TEST_TRANSITIONS;
+    const identity = { baselineSha: t.baselineSha, releaseSha: t.releaseSha, releaseTree: t.releaseTree };
+    const ctx = { identity, readBlobBytes: () => Buffer.from('not the reviewed bytes\n') };
+    expect(scopeViolations(entries([t.path]), noBlob, ctx).map(v => v.why)).toEqual(['Street Intelligence']);
+    expect(scopeViolations(entries([t.path]), noBlob, { ...ctx, identity: { ...identity, releaseSha: B } })).toHaveLength(1);
   });
 });
 
