@@ -1,0 +1,44 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "2a577eddc2474d5d2bdde2655077dc4b827f9d90",
+    "tree": "20082927cbf7e3144bede4b503d7a6f8bc39d9cc",
+    "base": "625dd19b3ec962112a59c1f34bd8aed6df897229",
+    "criticalPaths": [
+      "functions/curbIntelligence/canonicalCurbResolver.js",
+      "functions/curbIntelligence/cross-street-authority/admission.json",
+      "functions/curbIntelligence/cross-street-authority/lion-26b-relationship-index.bin",
+      "functions/curbIntelligence/officialCrossStreetAuthority.js",
+      "functions/index.js"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "96a932f9c33482ac0a7ca43bb05f7e317e0c8e83e80bf40ce8a2f1395b10cd37"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-04T02:20:44.210Z",
+    "attestationId": "23563b4a-689d-4b61-a0b1-b78a1183ebdc",
+    "expiresAt": "2026-12-18T02:20:44.210Z"
+  },
+  "signature": "FMZcovoaO+yW1Y770uYAIYpeA4JqwTUjJ/jUGBAyoBdqQIGnEP3My8Cm5bunhFcgQbbFgROzpF3y9sm+zhgTDA=="
+}
