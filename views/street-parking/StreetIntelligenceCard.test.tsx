@@ -582,6 +582,12 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
 
 
 describe('StreetIntelligenceCard — A1 response-provided rules', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-08-27T07:00:00-04:00')); // Thu 7 AM NYC, before the Mon/Thu 8:30–10 AM window
+    });
+    afterEach(() => vi.useRealTimers());
+
     it('renders schedules from the callable payload when Firestore has no segment', async () => {
         segmentExists = false;
         streetRuleRows = [];
