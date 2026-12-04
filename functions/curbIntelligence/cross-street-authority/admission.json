@@ -1,0 +1,19 @@
+{
+  "authorityId": "lion-26b-node-street-name-cross-street-1",
+  "scope": "on_street_and_cross_street_identity",
+  "publisher": "NYC Department of City Planning",
+  "product": "Bytes of the Big Apple LION",
+  "packageName": "nyclion_26b.zip",
+  "packageUrl": "https://s-media.nyc.gov/agencies/dcp/assets/files/zip/data-tools/bytes/lion/nyclion_26b.zip",
+  "packageReadme": "SUPPLEMENTAL INFORMATION REGARDING THE BYTES OF THE BIG APPLE LION FILE",
+  "lionEdition": "26B",
+  "lionSha256": "14a2514303f0c53419cdc370bfd851db41dec038450b88b19d0897a35dad0660",
+  "lionByteLength": 45981902,
+  "relationshipIndexSha256": "19ef780fa3c4b18ef11c69febb68b471d85bc62eec98440f03822f9d9f345512",
+  "centerlineLayer": "lion",
+  "nodeStreetNameLayer": "node_stname",
+  "successorReleaseCertified": false,
+  "curbSideCertified": false,
+  "parkingLegalityCertified": false,
+  "regulationCompletenessCertified": false
+}

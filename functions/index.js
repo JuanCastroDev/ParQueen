@@ -5288,6 +5288,11 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
   } else {
     const { attachOwnerPilot } = require('./curbIntelligence/runtimeSourceArtifact');
     attachOwnerPilot(orchestratorDependencies, verifiedUid);
+    const { loadOfficialCrossStreetAuthority } = require('./curbIntelligence/officialCrossStreetAuthority');
+    const crossStreetAuthority = loadOfficialCrossStreetAuthority();
+    if (crossStreetAuthority?.ok === true) {
+      orchestratorDependencies.officialCrossStreetAuthority = crossStreetAuthority;
+    }
   }
   try {
     const outcome = await runCanonicalCurbOrchestrator(requestData, orchestratorDependencies);
