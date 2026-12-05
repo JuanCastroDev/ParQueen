@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+const locationBurstSource = readFileSync(join(__dirname, '..', '..', 'utils', 'locationBurst.ts'), 'utf8');
+
 const source = readFileSync(join(__dirname, '..', 'StreetParkingView.tsx'), 'utf8');
 
 const between = (startText: string, endText: string): string => {
@@ -49,6 +51,23 @@ describe('StreetParkingView canonical curb save contract', () => {
     expect(retry).toContain('setRetryingStreetIntel(false)');
     expect(source).toContain('disabled={retryingStreetIntel}');
     expect(source).toContain("t('street_intel.trying')");
+  });
+
+  it('sends Check again through the production ten-second Android location burst', () => {
+    const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
+    const request = between('const requestCanonicalCurb = useCallback', '// Pre-V2 sessions');
+    expect(retry).toContain('requestCanonicalCurb(savedSpot.lat, savedSpot.lng)');
+    expect(retry).not.toMatch(/requestCanonicalCurb\(savedSpot\.lat, savedSpot\.lng,/);
+    expect(request).toContain('collectLocationBurst({ seed: liveSeed })');
+    expect(request).not.toMatch(/collectLocationBurst\(\{[^}]*qaBuild/);
+    expect(request).not.toMatch(/collectLocationBurst\(\{[^}]*maximumDurationMs/);
+    expect(locationBurstSource).toContain('maximumDurationMs: 10_000');
+    expect(locationBurstSource).toContain('interval: STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS');
+    expect(locationBurstSource).toContain('minimumUpdateInterval: STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS');
+    expect(locationBurstSource).toContain('STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS = 2_000');
+    expect(locationBurstSource).toContain('STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS = 1_000');
+    expect(locationBurstSource).not.toContain('if (!qaBuild) return options');
+    expect(locationBurstSource).not.toContain('maximumDurationMs: 1_800');
   });
 
   it('passes the actual foreground-fix timestamp so stale map state cannot count as a fresh burst sample', () => {
