@@ -17,6 +17,7 @@ const confirmation: SideConfirmation = {
   ],
 };
 const spot = (): SavedSpot => ({
+  ownerUid: 'test-owner',
   lat: 40.7,
   lng: -74,
   address: 'Maran Place',
@@ -117,8 +118,8 @@ describe('CurbSideCrossSection', () => {
     };
     vi.stubGlobal('localStorage', storage);
     writeSavedSpot(spot());
-    expect(readSavedSpot()?.curbResolutionStatus).toBe('side_confirmation_required');
-    expect(readSavedSpot()?.confirmedParkingSide).toBeNull();
+    expect(readSavedSpot(Date.now(), 'test-owner')?.curbResolutionStatus).toBe('side_confirmation_required');
+    expect(readSavedSpot(Date.now(), 'test-owner')?.confirmedParkingSide).toBeNull();
     storage.setItem(SAVED_SPOT_KEY, JSON.stringify({
       ...spot(),
       curbSideConfirmation: {
@@ -128,7 +129,7 @@ describe('CurbSideCrossSection', () => {
         officialBlockFaceId: '1000000001',
       },
     }));
-    const rejected = readSavedSpot();
+    const rejected = readSavedSpot(Date.now(), 'test-owner');
     expect(rejected?.curbResolutionStatus).toBe('unsupported');
     expect(rejected?.curbSideConfirmation).toBeNull();
     expect(rejected?.confirmedParkingSide).toBeNull();
@@ -173,7 +174,7 @@ describe('CurbSideCrossSection', () => {
     };
 
     writeSavedSpot({ ...pending, streetIntelCheckedAt: new Date(now - 4 * 60_000 + 1).toISOString() });
-    expect(readSavedSpot(now)?.curbResolutionStatus).toBe('side_confirmation_required');
+    expect(readSavedSpot(now, 'test-owner')?.curbResolutionStatus).toBe('side_confirmation_required');
 
     for (const checkedAt of [
       new Date(now - 4 * 60_000).toISOString(),
@@ -181,7 +182,7 @@ describe('CurbSideCrossSection', () => {
       null,
     ]) {
       writeSavedSpot({ ...pending, streetIntelCheckedAt: checkedAt });
-      const expired = readSavedSpot(now);
+      const expired = readSavedSpot(now, 'test-owner');
       expect(expired).toMatchObject({
         curbResolutionStatus: 'unsupported',
         streetIntelStatus: 'unavailable',
@@ -194,7 +195,7 @@ describe('CurbSideCrossSection', () => {
         regulationStatus: null,
         curbSideConfirmation: null,
       });
-      expect(readSavedSpot(now)?.curbResolutionStatus).toBe('unsupported');
+      expect(readSavedSpot(now, 'test-owner')?.curbResolutionStatus).toBe('unsupported');
     }
   });
 

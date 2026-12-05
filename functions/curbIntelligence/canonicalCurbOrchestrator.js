@@ -353,7 +353,10 @@ async function boundedExecute(request, dependencies) {
   };
   dependencies.signal?.addEventListener('abort', abort, { once: true });
   if (dependencies.signal?.aborted) abort();
-  const remaining = childBudgetMs(OVERALL_DEADLINE_MS, {
+  const outerRemaining = Number.isFinite(dependencies.deadlineAt)
+    ? Math.max(0, dependencies.deadlineAt - Date.now())
+    : OVERALL_DEADLINE_MS;
+  const remaining = childBudgetMs(outerRemaining, {
     deadlineAt: dependencies.deadlineAt,
     signal: dependencies.signal,
   });

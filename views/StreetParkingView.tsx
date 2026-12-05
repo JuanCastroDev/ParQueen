@@ -87,8 +87,13 @@ import { QaCurbFieldTest } from './street-parking/QaCurbFieldTest';
 import { useParkingTimer } from './street-parking/useParkingTimer';
 import { recordParkingAnalyticsEvent } from '../utils/parkingAnalytics';
 import { useMapChromePadding } from './street-parking/useMapChromePadding';
-import { App as CapacitorApp } from '@capacitor/app';
-import { SAVED_SPOT_KEY, readSavedSpot, writeSavedSpot, type SavedSpot } from '../utils/savedSpot';
+import {
+    myCarPingId,
+    type SavedSpot,
+} from '../utils/savedSpot';
+import { useSavedSpotSession } from '../hooks/useSavedSpotSession';
+import { publishMyCarPing } from './street-parking/myCarPingPublish';
+import { watchSavedSpotExpiry } from '../utils/savedSpotLifecycle';
 import {
     expiredSideConfirmationReplacement,
     runCurbSelectionAttempt,
@@ -101,12 +106,14 @@ import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
 import { AppTour, TOUR_KEY } from './street-parking/AppTour';
 import { resolveNotificationPing } from '../utils/notificationPing';
 import { AccessibleModal } from '../components/AccessibleModal';
+import { LoadingScreen } from '../components/LoadingScreen';
 import { shouldShowMapPrimaryNavigation } from './street-parking/mobileNavigationVisibility';
 import { getMapContextChip } from './street-parking/mapContextChip';
 import { isHandoffRecoveryCardRendered } from './street-parking/handoffRecoveryCard';
 import { isLegacyNYCOpenDataSegment } from '../utils/streetIntelligenceLegacy';
 
 const canonicalResponseFields = savedSpotFieldsFromCanonicalResponse;
+
 
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -350,9 +357,20 @@ export const MapView: React.FC<MapViewProps> = ({
         return reason && unavailableReasons.includes(reason) ? 'unavailable' : 'failed';
     };
 
-    // Read/expiry/back-fill now live in utils/savedSpot so the assistant reads
-    // the same record through the same parser. Key and shape are unchanged.
-    const [savedSpot, setSavedSpot] = useState<SavedSpot | null>(() => readSavedSpot());
+    // All saved-spot storage goes through utils/savedSpot (CodeQL alert #3, #400)
+    // via this session hook: storage is the source of truth, every read and update
+    // is keyed to the signed-in account, and nothing is shown while signed out.
+    const savedSpotSession = useSavedSpotSession(user?.id ?? null, (onCheck) => watchSavedSpotExpiry((now) => {
+        if (!shouldRefreshSavedSpotOnForeground({
+            hidden: document.visibilityState === 'hidden',
+            selectionInFlight: curbSelectionInFlightRef.current,
+            retryInFlight: retryStreetIntelInFlightRef.current,
+            saveInFlight: saveInFlightRef.current,
+        })) return;
+        onCheck(now);
+    }));
+    const savedSpot = savedSpotSession.savedSpot;
+    const [unverifiedSpotPromptDismissed, setUnverifiedSpotPromptDismissed] = useState(false);
     // Always-current mirror of savedSpot.linkedPingId — set synchronously before any
     // Firestore write so the marker filter is correct even before React re-renders.
     const linkedPingIdRef = useRef<string | null>(savedSpot?.linkedPingId ?? null);
@@ -845,6 +863,7 @@ export const MapView: React.FC<MapViewProps> = ({
             const match = await runMatchNearestSegment(lat, lng, streetIntelQaProbe);
             dbg(`match: status=${match.streetIntelStatus} reason=${match.streetIntelReason ?? 'none'}`);
             const spot: SavedSpot = {
+                ownerUid: user?.id ?? null,
                 lat, lng,
                 address: `${lat.toFixed(5)}, ${lng.toFixed(5)} (simulated)`,
                 savedAt: Date.now(),
@@ -865,8 +884,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 sideConfidence: 'unknown',
                 confirmedParkingSide: null,
             };
-            localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(spot));
-            setSavedSpot(spot);
+            if (!savedSpotSession.create(spot)) { dbg('Simulate save: no signed-in account'); return; }
             setShowSessionSheet(true);
             const willRenderCard = !!(spot.segmentId && spot.segmentStreetName);
             const willRenderUnavailable = !willRenderCard && (spot.streetIntelStatus === 'unavailable' || spot.streetIntelStatus === 'failed');
@@ -881,29 +899,35 @@ export const MapView: React.FC<MapViewProps> = ({
         }
     };
 
-    const commitSpotIfCurrent = (epoch: number, sessionId: string, spot: SavedSpot): boolean => {
+    // Applies a curb/address result to the session it was requested for. The
+    // patch is merged onto the current stored session (never a render-time copy),
+    // so a Ping link or side choice made meanwhile is kept; an ended, replaced or
+    // other-account session is left alone.
+    const commitSpotIfCurrent = (epoch: number, sessionId: string, patch: Partial<SavedSpot>): boolean => {
         if (epoch !== spotEpochRef.current) return false;
-        const stored = readSavedSpot();
+        const stored = savedSpotSession.current();
         if (!selectionMayCommit({
             startedEpoch: epoch,
             currentEpoch: spotEpochRef.current,
             sessionId,
-            stored,
-            nextStatus: spot.curbResolutionStatus,
+            stored: stored
+                ? { sessionId: stored.sessionId, curbResolutionStatus: stored.curbResolutionStatus }
+                : null,
+            nextStatus: patch.curbResolutionStatus !== undefined
+                ? patch.curbResolutionStatus
+                : stored?.curbResolutionStatus ?? null,
         })) return false;
-        writeSavedSpot(spot);
-        setSavedSpot(spot);
-        return true;
+        const change = savedSpotSession.update(sessionId, current =>
+            current.curbResolutionStatus === 'high_confidence' && patch.curbResolutionStatus !== 'high_confidence'
+                ? current
+                : { ...current, ...patch });
+        return change === 'persisted' || change === 'memory_only';
     };
 
     const saveMySpot = async () => {
-        if (!userLocation) return;
+        if (!userLocation || !user) return;
         if (saveInFlightRef.current) return;
-        const existingSavedSpot = readSavedSpot();
-        if (existingSavedSpot) {
-            setSavedSpot(existingSavedSpot);
-            return;
-        }
+        if (savedSpotSession.restore()) return;
         saveInFlightRef.current = true;
         const epoch = ++spotEpochRef.current;
         try {
@@ -911,6 +935,7 @@ export const MapView: React.FC<MapViewProps> = ({
         dbg('saveMySpot started');
         const gpsAccuracyMeters = lastGpsAccuracyRef.current ?? null;
         const resolvingSpot: SavedSpot = {
+            ownerUid: user.id,
             lat,
             lng,
             address: '',
@@ -932,9 +957,7 @@ export const MapView: React.FC<MapViewProps> = ({
             sideConfidence: 'unknown',
             confirmedParkingSide: null,
         };
-        if (!commitSpotIfCurrent(epoch, resolvingSpot.sessionId, resolvingSpot)) return;
-        writeSavedSpot(resolvingSpot);
-        setSavedSpot(resolvingSpot);
+        if (epoch !== spotEpochRef.current || !savedSpotSession.create(resolvingSpot)) return;
         setShowPostSaveOffer(true);
 
         const [addressResult, curbResult] = await Promise.allSettled([
@@ -944,13 +967,12 @@ export const MapView: React.FC<MapViewProps> = ({
         const response = curbResult.status === 'fulfilled'
             ? curbResult.value
             : ({ protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' } as const);
-        const spot: SavedSpot = {
-            ...resolvingSpot,
+        const patch: Partial<SavedSpot> = {
             address: addressResult.status === 'fulfilled' ? addressResult.value : '',
             ...canonicalResponseFields(response),
         };
-        dbg(`canonical curb: status=${spot.curbResolutionStatus}`);
-        commitSpotIfCurrent(epoch, resolvingSpot.sessionId, spot);
+        dbg(`canonical curb: status=${patch.curbResolutionStatus}`);
+        commitSpotIfCurrent(epoch, resolvingSpot.sessionId, patch);
         } finally {
             saveInFlightRef.current = false;
         }
@@ -958,14 +980,14 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates
     const saveMySpotFromCoords = async (lat: number, lng: number, address: string) => {
-        const existingSavedSpot = readSavedSpot();
-        if (existingSavedSpot) {
-            setSavedSpot(existingSavedSpot);
+        if (!user) return;
+        if (savedSpotSession.restore()) {
             setShowSessionSheet(true);
             return;
         }
         const epoch = ++spotEpochRef.current;
         const resolvingSpot: SavedSpot = {
+            ownerUid: user.id,
             lat, lng, address,
             savedAt: Date.now(),
             sessionId: crypto.randomUUID(),
@@ -985,7 +1007,7 @@ export const MapView: React.FC<MapViewProps> = ({
             sideConfidence: 'unknown',
             confirmedParkingSide: null,
         };
-        if (!commitSpotIfCurrent(epoch, resolvingSpot.sessionId, resolvingSpot)) return;
+        if (!savedSpotSession.create(resolvingSpot)) return;
         setShowSessionSheet(true);
         let response: CanonicalCurbResponse;
         try {
@@ -993,8 +1015,7 @@ export const MapView: React.FC<MapViewProps> = ({
         } catch {
             response = { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' };
         }
-        const spot: SavedSpot = { ...resolvingSpot, ...canonicalResponseFields(response) };
-        commitSpotIfCurrent(epoch, resolvingSpot.sessionId, spot);
+        commitSpotIfCurrent(epoch, resolvingSpot.sessionId, canonicalResponseFields(response));
     };
 
     const [curbSelectionLoading, setCurbSelectionLoading] = useState(false);
@@ -1043,8 +1064,7 @@ export const MapView: React.FC<MapViewProps> = ({
     const handleSideConfirmationCancel = useCallback(() => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required') return;
         const epoch = ++spotEpochRef.current;
-        const updated: SavedSpot = {
-            ...savedSpot,
+        commitSpotIfCurrent(epoch, savedSpot.sessionId, {
             ...canonicalResponseFields({
                 protocolVersion: 2,
                 status: 'unsupported',
@@ -1052,15 +1072,13 @@ export const MapView: React.FC<MapViewProps> = ({
             }),
             curbRefreshAttempted: true,
             confirmedParkingSide: null,
-        };
-        commitSpotIfCurrent(epoch, savedSpot.sessionId, updated);
+        });
     }, [savedSpot]);
 
     const handleConfirmSide = useCallback((side: string) => {
         if (!savedSpot) return;
-        const updated = { ...savedSpot, confirmedParkingSide: side };
-        setSavedSpot(updated);
-        localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
+        savedSpotSession.update(savedSpot.sessionId, spot => ({ ...spot, confirmedParkingSide: side }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [savedSpot]);
 
     const [retryingStreetIntel, setRetryingStreetIntel] = useState(false);
@@ -1072,16 +1090,13 @@ export const MapView: React.FC<MapViewProps> = ({
         setRetryingStreetIntel(true);
         try {
             const response = await requestCanonicalCurb(savedSpot.lat, savedSpot.lng);
-            const updated: SavedSpot = {
-                ...savedSpot,
+            commitSpotIfCurrent(epoch, sessionId, {
                 ...canonicalResponseFields(response),
                 curbRefreshAttempted: true,
                 gpsAccuracyMeters: lastGpsAccuracyRef.current ?? null,
-            };
-            commitSpotIfCurrent(epoch, sessionId, updated);
+            });
         } catch {
-            const updated: SavedSpot = {
-                ...savedSpot,
+            const updated = {
                 ...canonicalResponseFields({
                     protocolVersion: 2,
                     status: 'unsupported',
@@ -1135,11 +1150,10 @@ export const MapView: React.FC<MapViewProps> = ({
     const endSession = () => {
         // Drop any in-flight curb result so ending the session cannot be undone.
         spotEpochRef.current += 1;
-        localStorage.removeItem(SAVED_SPOT_KEY);
+        savedSpotSession.end();
         if (auth.currentUser) {
             setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), { active: false }, { merge: true }).catch(() => {});
         }
-        setSavedSpot(null);
         parkingTimer.cancelCurrentReminder();
         setShowSessionSheet(false);
         setShowDepartureSheet(false);
@@ -1173,34 +1187,7 @@ export const MapView: React.FC<MapViewProps> = ({
         return () => window.clearTimeout(timer);
     }, [savedSpot]);
 
-    useEffect(() => {
-        let cancelled = false;
-        let handle: { remove: () => Promise<void> } | null = null;
-        const refresh = (hidden: boolean) => {
-            if (!shouldRefreshSavedSpotOnForeground({
-                hidden,
-                selectionInFlight: curbSelectionInFlightRef.current,
-                retryInFlight: retryStreetIntelInFlightRef.current,
-                saveInFlight: saveInFlightRef.current,
-            })) return;
-            setSavedSpot(readSavedSpot());
-        };
-        const onVisibility = () => refresh(document.visibilityState === 'hidden');
-        document.addEventListener('visibilitychange', onVisibility);
-        void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-            refresh(!isActive);
-        }).then(listener => {
-            if (cancelled) void listener.remove();
-            else handle = listener;
-        }).catch(() => {});
-        return () => {
-            cancelled = true;
-            document.removeEventListener('visibilitychange', onVisibility);
-            if (handle) void handle.remove();
-        };
-    }, []);
-
-    // Proximity check — are we back at the car?
+// Proximity check — are we back at the car?
     const isNearSavedSpot = savedSpot && userLocation
         ? getDistance(userLocation[1], userLocation[0], savedSpot.lat, savedSpot.lng) < 0.05
         : false;
@@ -1705,9 +1692,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 && (data?.expiresAt?.toMillis?.() ?? 0) > Date.now()
                 && data?.status !== 'occupied';
             if (!isActive) {
-                const updated = { ...savedSpot, linkedPingId: null };
-                localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
-                setSavedSpot(updated);
+                savedSpotSession.unlinkPing(savedSpot.sessionId, snap.id);
                 setMyCarPingSuccess(null);
             }
         }).catch(() => { /* non-fatal: keep showing "already shared" if check fails */ });
@@ -1744,7 +1729,7 @@ export const MapView: React.FC<MapViewProps> = ({
         const now = Date.now();
         const reportedAt = departureTime ? Timestamp.fromDate(departureTime) : Timestamp.fromMillis(now);
         const expiresAt = Timestamp.fromMillis(getPingExpiresAtMs(reportedAt));
-        const spotId = `mycar_${user.id}_${savedSpot.sessionId}`;
+        const spotId = myCarPingId(user.id, savedSpot.sessionId);
         const spotRef = doc(db, 'spots', spotId);
 
         // Rate-limit check + orphan cleanup in one query — bounded to the same
@@ -1787,76 +1772,83 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         } catch { /* non-fatal */ }
 
-        // Gate 2: pre-flight check — spot may already exist if a previous attempt
-        // succeeded but the session update (linkedPingId) failed
-        try {
-            const existing = await getDoc(spotRef);
-            if (existing.exists()) {
-                linkedPingIdRef.current = spotId;
-                const updated = { ...savedSpot, linkedPingId: spotId };
-                localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
-                setSavedSpot(updated);
+        // Gate 2, the optimistic link and the rollback live in publishMyCarPing.
+        // Every step is keyed to this session and account, so nothing is published
+        // for a session that ended (or an account that changed) meanwhile.
+        const sessionId = savedSpot.sessionId;
+        const outcome = await publishMyCarPing({
+            sessionId,
+            pingId: spotId,
+            pingExists: async () => (await getDoc(spotRef)).exists(),
+            linkPing: savedSpotSession.linkPing,
+            unlinkPing: savedSpotSession.unlinkPing,
+            setPendingLink: id => { linkedPingIdRef.current = id; },
+            getPendingLink: () => linkedPingIdRef.current,
+            create: async () => {
+                await commitPingCreate(db, {
+                    uid: user.id,
+                    spotRef,
+                    data: {
+                        lat: savedSpot.lat,
+                        lng: savedSpot.lng,
+                        type: 'free',
+                        status: 'available',
+                        finderId: user.id,
+                        finderName: user.username || user.fullName || 'Anonymous',
+                        finderTitle: getTitleForCrowns(user.crowns || 0),
+                        finderVehicleColor: user.vehicleColor || null,
+                        finderVehicleType: user.vehicleType || null,
+                        finderVehicleBrand: user.vehicleBrand || null,
+                        pingMode: departureTime ? 'later' : 'now',
+                        source: 'my_car',
+                        reportedAt,
+                        expiresAt,
+                        geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
+                        address: savedSpot.address,
+                    },
+                });
+            },
+        });
+
+        switch (outcome.kind) {
+            case 'already_shared':
                 setMyCarPingSuccess('already_shared');
                 setMyCarDepartureLoading(false);
                 return;
-            }
-        } catch { /* non-fatal, proceed to create */ }
-
-        // Set the ref SYNCHRONOUSLY before the create transaction — the Firestore
-        // onSnapshot listener fires when that commit lands, so the ref must be set
-        // before that moment. setSavedSpot is async (enqueues a render); the ref is not.
-        linkedPingIdRef.current = spotId;
-        const withLinkedId = { ...savedSpot, linkedPingId: spotId };
-        localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(withLinkedId));
-        setSavedSpot(withLinkedId);
-
-        // Create the ping with the deterministic ID
-        try {
-            await commitPingCreate(db, {
-                uid: user.id,
-                spotRef,
-                data: {
-                    lat: savedSpot.lat,
-                    lng: savedSpot.lng,
-                    type: 'free',
-                    status: 'available',
-                    finderId: user.id,
-                    finderName: user.username || user.fullName || 'Anonymous',
-                    finderTitle: getTitleForCrowns(user.crowns || 0),
-                    finderVehicleColor: user.vehicleColor || null,
-                    finderVehicleType: user.vehicleType || null,
-                    finderVehicleBrand: user.vehicleBrand || null,
-                    pingMode: departureTime ? 'later' : 'now',
-                    source: 'my_car',
-                    reportedAt,
-                    expiresAt,
-                    geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                    address: savedSpot.address,
-                },
-            });
-
-            recordParkingAnalyticsEvent('ping_creation_succeeded');
-            const mode = departureTime ? 'leaving_later' : 'leaving_now';
-            setMyCarPingSuccess(mode);
-            setMyCarDepartureLoading(false);
-
-            setTimeout(() => {
-                setShowDepartureSheet(false);
-                if (mode === 'leaving_now') endSession();
-            }, 1500);
-        } catch (e) {
-            // Revert optimistic update — the ping doc was never created
-            localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(savedSpot));
-            setSavedSpot(savedSpot);
-            console.error('My Car ping failed:', (e as any)?.code ?? 'unknown');
-            if (e instanceof PingCreateRejected && e.reason === 'rate') {
-                setMyCarDepartureError(t('my_car.ping_limit_reached', { minutes: e.minutesLeft ?? 1 }));
-            } else if (e instanceof PingCreateRejected && e.reason === 'horizon') {
-                setMyCarDepartureError(t('ping_errors.horizon'));
-            } else {
+            case 'session_ended':
+                setMyCarDepartureLoading(false);
+                return;
+            case 'not_saved':
                 setMyCarDepartureError(t('my_car.share_error'));
+                setMyCarDepartureLoading(false);
+                return;
+            case 'shared': {
+                recordParkingAnalyticsEvent('ping_creation_succeeded');
+                const mode = departureTime ? 'leaving_later' : 'leaving_now';
+                setMyCarPingSuccess(mode);
+                setMyCarDepartureLoading(false);
+                setTimeout(() => {
+                    setShowDepartureSheet(false);
+                    if (mode === 'leaving_now') endSession();
+                }, 1500);
+                return;
             }
-            setMyCarDepartureLoading(false);
+            case 'failed': {
+                // Only this attempt's link was removed; the Ping is not reported as shared.
+                // If the create did land despite the error, a retry finds it by its
+                // deterministic id (Gate 2) instead of creating a duplicate.
+                const e = outcome.error;
+                console.error('My Car ping failed:', (e as any)?.code ?? 'unknown');
+                if (e instanceof PingCreateRejected && e.reason === 'rate') {
+                    setMyCarDepartureError(t('my_car.ping_limit_reached', { minutes: e.minutesLeft ?? 1 }));
+                } else if (e instanceof PingCreateRejected && e.reason === 'horizon') {
+                    setMyCarDepartureError(t('ping_errors.horizon'));
+                } else {
+                    setMyCarDepartureError(t('my_car.share_error'));
+                }
+                setMyCarDepartureLoading(false);
+                return;
+            }
         }
     };
 
@@ -2076,13 +2068,12 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const cancelLinkedPing = async () => {
         if (!savedSpot?.linkedPingId || !user) return;
+        const { sessionId, linkedPingId } = savedSpot;
         setLinkedPingError(null);
         try {
             const snap = await getDoc(doc(db, 'spots', savedSpot.linkedPingId));
             if (!snap.exists()) {
-                const updated = { ...savedSpot, linkedPingId: null };
-                localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
-                setSavedSpot(updated);
+                savedSpotSession.unlinkPing(sessionId, linkedPingId);
                 return;
             }
             const data = snap.data() || {};
@@ -2106,9 +2097,7 @@ export const MapView: React.FC<MapViewProps> = ({
             setLinkedPingError(t('my_car.cancel_shared_error'));
             return;
         }
-        const updated = { ...savedSpot, linkedPingId: null };
-        localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
-        setSavedSpot(updated);
+        savedSpotSession.unlinkPing(sessionId, linkedPingId);
     };
 
     const handleRemoveCar = async () => {
@@ -2163,6 +2152,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const changeLinkedPingTime = async () => {
         if (!savedSpot?.linkedPingId || !user) return;
+        const { sessionId, linkedPingId } = savedSpot;
         setLinkedPingError(null);
         try {
             const snap = await getDoc(doc(db, 'spots', savedSpot.linkedPingId));
@@ -2189,9 +2179,7 @@ export const MapView: React.FC<MapViewProps> = ({
             setLinkedPingError(t('my_car.update_error'));
             return;
         }
-        const updated = { ...savedSpot, linkedPingId: null };
-        localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify(updated));
-        setSavedSpot(updated);
+        savedSpotSession.unlinkPing(sessionId, linkedPingId);
         departureSheetOriginRef.current = 'change_time';
         departureSheetInitialViewRef.current = 'timePicker';
         setShowSessionSheet(false);
@@ -2352,7 +2340,6 @@ export const MapView: React.FC<MapViewProps> = ({
                     cancelingClaim={interestFlow.cancelingClaim}
                     claiming={interestFlow.claiming}
                     arriving={interestFlow.arriving}
-                    onDriverArrived={interestFlow.handleFinderConfirmsArrival}
                     onMessageUser={onMessageUser}
                     interestError={interestFlow.interestError}
                     estDriveMinutes={selectedItem ? interestFlow.getEstDriveMinutes(selectedItem) : null}
@@ -2422,7 +2409,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 onSelect={handleSideConfirmation}
                                 onCancel={handleSideConfirmationCancel}
                                 loading={curbSelectionLoading}
-                                allowDiagonalCurbDrawing={streetIntelClientFeatures}
+                                allowDiagonalCurbDrawing
                             />
                             </>
                         ) : savedSpot.curbResolutionStatus === 'ambiguous' && savedSpot.curbSelector ? (
@@ -3175,7 +3162,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             </button>
                         </div>
                     ) : (
-                        <div className="animate-spin w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full" />
+                        <LoadingScreen label={t('map.loading')} />
                     )}
                 </div>
             )}
@@ -3211,6 +3198,28 @@ export const MapView: React.FC<MapViewProps> = ({
                                 {isDeletingPing ? t('map.delete_deleting') : t('map.delete_confirm_btn')}
                             </button>
                         </div>
+                </AccessibleModal>
+            )}
+
+            {savedSpotSession.unverifiedSpotPending && !unverifiedSpotPromptDismissed && (
+                // A spot saved before ownership was recorded. Nothing about it (not even
+                // the address) is shown until the signed-in user says it is theirs.
+                <AccessibleModal
+                    ariaLabel={t('my_car.unverified_title')}
+                    onDismiss={() => setUnverifiedSpotPromptDismissed(true)}
+                    overlayClassName="absolute inset-0 z-[200] flex items-end justify-center pb-10 bg-black/50 backdrop-blur-sm"
+                    panelClassName="bg-[var(--color-card)] border border-[var(--color-border)] rounded-3xl p-6 mx-4 w-full max-w-sm shadow-2xl"
+                >
+                    <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('my_car.unverified_title')}</p>
+                    <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t('my_car.unverified_body')}</p>
+                    <div className="flex gap-3">
+                        <button onClick={() => savedSpotSession.discardUnverified()} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">
+                            {t('my_car.unverified_not_mine')}
+                        </button>
+                        <button onClick={() => { if (savedSpotSession.claimUnverified()) setShowSessionSheet(true); }} className="flex-1 py-3 rounded-2xl bg-[var(--color-accent)] text-white font-bold text-sm">
+                            {t('my_car.unverified_mine')}
+                        </button>
+                    </div>
                 </AccessibleModal>
             )}
 
@@ -3381,13 +3390,11 @@ export const MapView: React.FC<MapViewProps> = ({
                             <button
                                 data-tour="my-car"
                                 onClick={() => {
-                                    const storedSpot = savedSpot ?? readSavedSpot();
+                                    // Re-read for the signed-in account: never another account's spot.
+                                    const storedSpot = savedSpotSession.restore();
                                     if (!storedSpot) saveMySpot();
                                     else if (isNearSavedSpot) setShowDepartureSheet(true);
-                                    else {
-                                        if (!savedSpot) setSavedSpot(storedSpot);
-                                        setShowSessionSheet(true);
-                                    }
+                                    else setShowSessionSheet(true);
                                 }}
                                 title={t('common.my_car')}
                                 className={`map-control-button pointer-events-auto flex items-center justify-center transition-all active:scale-90 ${
@@ -3411,13 +3418,9 @@ export const MapView: React.FC<MapViewProps> = ({
                     {/* Durable handoff recovery stays reachable even after occupied Pings leave the public map feed. */}
                     {handoffRecoveryCardRendered && (
                         <FinishHandoffChip
-                            role={interestFlow.finderPendingHandoff ? 'finder' : 'claimer'}
-                            address={(interestFlow.finderPendingHandoff ?? interestFlow.unfinishedHandoff)?.address || ''}
-                            driverName={interestFlow.finderPendingHandoff?.claimerName || ''}
+                            address={interestFlow.unfinishedHandoff?.address || ''}
                             submitting={interestFlow.handoffSubmitting}
-                            onResume={interestFlow.finderPendingHandoff
-                                ? interestFlow.confirmPendingFinderHandoff
-                                : interestFlow.resumeUnfinishedHandoff}
+                            onResume={interestFlow.resumeUnfinishedHandoff}
                         />
                     )}
 

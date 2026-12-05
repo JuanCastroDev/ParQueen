@@ -85,7 +85,7 @@ function resolverOptions(row, extra = {}) {
         ? { id: 'inkn-q76z', rowsUpdatedAt: 1767225600, viewLastModified: 1767225660 }
         : [row]),
     })),
-    getSocrataToken: () => '',
+    getSocrataToken: () => 'private-token',
     planimetricStore: {
       queryCurbs: vi.fn(async () => ({
         candidates: [],

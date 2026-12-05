@@ -38,6 +38,7 @@ const verifiedRules = [{
 }];
 
 const pending = (checkedAt: string): SavedSpot => ({
+  ownerUid: 'test-owner',
   lat: 40.85,
   lng: -73.9,
   address: 'Melville Street',
@@ -485,12 +486,12 @@ describe('curb selection session', () => {
     const now = Date.parse('2026-11-23T16:00:00.000Z');
     const freshChallenge = pending(new Date(now - 60_000).toISOString());
     writeSavedSpot(freshChallenge);
-    expect(readSavedSpot(now)?.curbResolutionStatus).toBe('side_confirmation_required');
-    expect(readSavedSpot(now)?.curbSideConfirmation?.curbs[0]?.token).toBe(leftToken);
+    expect(readSavedSpot(now, 'test-owner')?.curbResolutionStatus).toBe('side_confirmation_required');
+    expect(readSavedSpot(now, 'test-owner')?.curbSideConfirmation?.curbs[0]?.token).toBe(leftToken);
 
     const staleChallenge = pending(new Date(now - CURB_SIDE_CONFIRMATION_LOCAL_MAX_AGE_MS).toISOString());
     writeSavedSpot(staleChallenge);
-    const restarted = readSavedSpot(now);
+    const restarted = readSavedSpot(now, 'test-owner');
     expect(restarted).toMatchObject({
       curbResolutionStatus: 'unsupported',
       streetIntelStatus: 'unavailable',
@@ -503,7 +504,7 @@ describe('curb selection session', () => {
       curbSideConfirmation: null,
       confirmedParkingSide: null,
     });
-    expect(readSavedSpot(now)?.curbResolutionStatus).toBe('unsupported');
+    expect(readSavedSpot(now, 'test-owner')?.curbResolutionStatus).toBe('unsupported');
     expect(localStorage.getItem(SAVED_SPOT_KEY)).not.toContain(leftToken);
     expect(localStorage.getItem(SAVED_SPOT_KEY)).not.toContain('streetCleaning');
 
@@ -518,7 +519,7 @@ describe('curb selection session', () => {
       drivingSide: 'left',
     };
     writeSavedSpot(verified);
-    const kept = readSavedSpot(now);
+    const kept = readSavedSpot(now, 'test-owner');
     expect(kept?.curbResolutionStatus).toBe('high_confidence');
     expect(kept?.segmentId).toBe(verified.segmentId);
     expect(kept?.publicRules).toEqual(verifiedRules);

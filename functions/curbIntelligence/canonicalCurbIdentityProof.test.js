@@ -62,13 +62,16 @@ let ambiguous;
 beforeAll(async () => {
   primaryA = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([raw()]), requestNonce: 'proof-a',
+    getSocrataToken: () => 'private-token',
   });
   primaryB = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([raw('1000000003', '1000000004')]), requestNonce: 'proof-b',
+    getSocrataToken: () => 'private-token',
   });
   primaryInvalidContext = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([{ ...raw(),
       full_street_name: 'A'.repeat(33), street_name: 'A'.repeat(33), stname_label: 'A'.repeat(33) }]),
+    getSocrataToken: () => 'private-token',
     requestNonce: 'proof-invalid-context',
   });
   ambiguous = await resolveCanonicalCurb({
@@ -83,6 +86,7 @@ beforeAll(async () => {
         the_geom: { type: 'MultiLineString', coordinates: [[[-74, 40.7], [-74, 40.701]]] },
       },
     ]),
+    getSocrataToken: () => 'private-token',
     requestNonce: 'proof-ambiguous',
   });
 });

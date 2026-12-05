@@ -78,6 +78,7 @@ describe('canonical topology authority regressions', () => {
   it('current within_circle omission changes the canonical authority conclusion', async () => {
     const complete = await resolveCanonicalCurb(location(), {
       fetchFn: fetchFor([horizontal, vertical]),
+      getSocrataToken: () => 'private-token',
       planimetricStore: noPlanimetric(),
       requestNonce: 'complete-population-control',
     });
@@ -117,6 +118,7 @@ describe('canonical topology authority regressions', () => {
       ...location(), lat: 40.70004, lng: -73.99997, accuracyMeters: 3,
     }, {
       fetchFn,
+      getSocrataToken: () => 'private-token',
       planimetricStore,
       requestNonce: 'planimetric-escalation-red',
     });
@@ -147,13 +149,16 @@ describe('canonical topology authority regressions', () => {
     const point = location();
     const alone = await resolveCanonicalCurb(point, {
       fetchFn: fetchFor([narrowHorizontal]), requestNonce: 'geometry-review',
+      getSocrataToken: () => 'private-token',
     });
     const mixed = await resolveCanonicalCurb(point, {
       fetchFn: fetchFor([narrowHorizontal, validVertical]), requestNonce: 'geometry-review',
+      getSocrataToken: () => 'private-token',
     });
     const token = mixed.candidates.find(candidate => candidate.streetName === 'horizontal')?.token;
     const promoted = await applyVisualCurbSelection({ location: point, candidateToken: token }, {
       fetchFn: fetchFor([narrowHorizontal, validVertical]),
+      getSocrataToken: () => 'private-token',
     });
 
     expect(alone).toMatchObject({ state: 'UNSUPPORTED', reasons: ['implausible_geometry'] });
@@ -167,6 +172,7 @@ describe('canonical topology authority regressions', () => {
       ...location(), lat: 40.70008, lng: -73.9995,
     }, {
       fetchFn: fetchFor([horizontal]), requestNonce: 'authority-original',
+      getSocrataToken: () => 'private-token',
     });
     expect(result.state).toBe('SUPPORTED');
     expect(hasPrimaryTopologyAuthority(result)).toBe(true);
@@ -192,7 +198,7 @@ describe('canonical topology authority regressions', () => {
       const isolatedOwner = require('./canonicalCurbResolver');
       foreign = await isolatedOwner.resolveCanonicalCurb({
         ...location(), lat: 40.70008, lng: -73.9995,
-      }, { fetchFn: fetchFor([horizontal]), requestNonce: 'foreign-owner' });
+      }, { fetchFn: fetchFor([horizontal]), getSocrataToken: () => 'private-token', requestNonce: 'foreign-owner' });
       expect(isolatedOwner.hasPrimaryTopologyAuthority(foreign)).toBe(true);
     } finally {
       require.cache[modulePath] = canonicalEntry;

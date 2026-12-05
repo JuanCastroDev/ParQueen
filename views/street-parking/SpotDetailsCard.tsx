@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { MessageSquare, MapPin, Clock, Navigation, Car, Loader2 } from 'lucide-react';
+import { MessageSquare, MapPin, Clock, Navigation } from 'lucide-react';
 import { MapItem } from './types';
 import { t, useLang } from '../../i18n';
+import { InlineLoader } from '../../components/LoadingScreen';
 import { getDistance, formatTimeLeft } from './utils';
 import { getVehicleHex, VehicleIcon } from '../../utils/vehicleIcon';
 import { getTierForTitle, TIER_VISUALS } from '../../utils/crowns';
@@ -30,7 +31,8 @@ interface SpotDetailsCardProps {
     cancelingClaim?: boolean;
     claiming?: boolean;
     arriving?: boolean;
-    onDriverArrived: () => void;
+    /** Legacy test/caller compatibility; finder confirmation is no longer rendered. */
+    onDriverArrived?: () => void;
     onMessageUser: (userId: string, context: string, returnSpotId?: string) => void;
     interestError: string | null;
     estDriveMinutes: number | null;
@@ -51,7 +53,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
     selectedItem, freeSpots, user, userLocation, spotAddress,
     onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow,
     onEditSpot, onDeletePing, onArrival,
-    onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onDriverArrived, onMessageUser,
+    onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, manageMode = false, nowMs = Date.now(),
     backLabel, onBack,
@@ -69,7 +71,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
                     <span>{backLabel ?? 'Back'}</span>
                 </button>
             )}
-            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onDriverArrived, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, manageMode, nowMs }} />
+            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, manageMode, nowMs }} />
         </>
     );
 };
@@ -78,7 +80,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     selectedItem, freeSpots, user, userLocation, spotAddress,
     onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow,
     onEditSpot, onDeletePing, onArrival,
-    onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onDriverArrived, onMessageUser,
+    onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, manageMode = false, nowMs = Date.now(),
 }) => {
@@ -486,10 +488,6 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
                     <div>
                         <p className="text-[11px] font-bold text-[var(--color-text-secondary)] uppercase tracking-widest text-center mb-3">{t('claim_flow.whats_happening')}</p>
                         <div className="space-y-2 mb-2">
-                            <button onClick={onDriverArrived}
-                                className="w-full py-3 px-4 rounded-2xl text-sm font-semibold border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/15 transition-all active:scale-95 text-[var(--color-success)] text-left">
-                                {t('claim_flow.driver_arrived')}
-                            </button>
                             {finderCancelReasons.map(({ key, label, value }) => (
                                 <button key={key} onClick={() => onCancelByFinder(value)}
                                     className="w-full py-3 px-4 rounded-2xl text-sm font-semibold border border-[var(--color-border)] bg-white/5 hover:bg-white/10 transition-all active:scale-95 text-[var(--color-text)] text-left">
@@ -581,7 +579,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
                             aria-busy={claiming}
                             className="flex-1 font-bold py-3.5 rounded-2xl transition-all text-sm active:scale-95 text-white flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
                             style={{ background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
-                            {claiming && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                            {claiming && <InlineLoader size={14} />}
                             {claiming
                                 ? t('claim_flow.confirming_claim')
                                 : departureText ? t('claim_flow.claim_for_time', { time: departureText }) : t('claim_flow.claim_this_spot')}
@@ -596,7 +594,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
                             className="flex-1 font-bold py-3.5 rounded-2xl transition-all text-sm active:scale-95 text-white flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
                             style={{ background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
                             {claiming
-                                ? <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                                ? <InlineLoader size={14} />
                                 : <Navigation size={14} />}
                             {claiming ? t('claim_flow.confirming_claim') : t('claim_flow.im_heading_there')}
                         </button>

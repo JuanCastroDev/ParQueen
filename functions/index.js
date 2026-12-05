@@ -20,9 +20,8 @@ const sendgridApiKey = defineSecret("SENDGRID_API_KEY");
 const emailRateLimitPepper = defineSecret("EMAIL_RATE_LIMIT_PEPPER");
 const socrataAppToken = defineSecret("SOCRATA_APP_TOKEN");
 // Distinct from SendGrid, Socrata, Firebase, and the provenance signing key.
-// Not attached to a callable and not provisioned by this change. Activation
-// must set this secret and add it to createSegmentFromSweepNYC before
-// CURB_SIDE_CONFIRMATION can succeed. Until then the flow fails closed.
+// Attached to createSegmentFromSweepNYC. Production Secret Manager is not
+// provisioned here. A local QA run supplies a disposable key only.
 const curbSideConfirmationHmacKey = defineSecret("CURB_SIDE_CONFIRMATION_HMAC_KEY");
 const { osmNameToDOT, streetNameToLikePattern, dotSideToCardinal, BOROUGH_CODE_TO_NAME, nycOdSegmentDocId, selectBlockFace, findBlockContext, parseNYCOpenDataSign } = require('./nycOpenDataNormalizer');
 const { redactForLog, sanitizeError } = require('./redactForLog');
@@ -49,6 +48,7 @@ const {
   isTimestampLike,
 } = require('./abandonedArrivalCleanup');
 const { joinMutualSuccess } = require('./mutualSuccessJoin');
+const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSuccess');
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const {
@@ -2515,8 +2515,8 @@ exports.finderCancelSpot = onCall(
   (request) => finderCancelSpotHandler(request)
 );
 
-// 10) Award crowns on a mutual parking handoff.
-// One participant attestation does not award. The idempotency key is the
+// 10) Award crowns on a server-validated claimer success.
+// Finder confirmation is informational, never a completion dependency. The idempotency key is the
 // claimer attestation id `${spotId}_${claimerId}` (functionEvents/awardCrowns_
 // that id), shared by the claimer create, the finder create, and any retry.
 // Crowns, the finder trust increment, and claimState completed_success commit
@@ -2527,6 +2527,20 @@ const mutualSuccessDeps = {
   defaultTrustStats,
   computeTrustScore,
 };
+
+// Authenticated retry path for immutable claimer attestations. This is needed
+// when a shipped client created the deterministic document before the
+// single-party completion trigger existed: retrying setDoc cannot create a
+// second Firestore event, so the callable re-enters the same idempotent server
+// transaction. It never trusts client-supplied outcome or generation state.
+exports.completeHandoffSuccess = onCall(
+  {
+    region: 'us-central1',
+    enforceAppCheck: true,
+    serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
+  },
+  createCompleteHandoffSuccessHandler({ db, assertProductAccess, joinMutualSuccess, deps: mutualSuccessDeps }),
+);
 
 exports.awardCrowns = onDocumentCreated(
   {
@@ -3861,9 +3875,8 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
     }
 });
 
-// 11) Trust: record a mutual handoff for the finder.
-// Same join as awardCrowns. A one-sided participant_success does not increment
-// trust. The pair marker makes a duplicate delivery, or this function racing
+// 11) Trust: record a server-validated claimer success for the finder.
+// Same join as awardCrowns. The pair marker makes a duplicate delivery, or this function racing
 // awardCrowns, apply handoffsCompleted exactly once.
 exports.updateTrustOnFeedback = onDocumentCreated(
   { document: 'spotFeedback/{feedbackId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
@@ -5199,7 +5212,12 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
   const {
     createRequestDeadline,
   } = require('./curbIntelligence/requestDeadline');
-  const requestDeadline = createRequestDeadline({ startedAt: initializationStartedAt });
+  const requestDeadline = createRequestDeadline({
+    startedAt: initializationStartedAt,
+    // Local Function 3C starts a Geosupport container. The production budget
+    // stays 8000; this longer budget exists only for a local demo session.
+    ...(localBinding.mode === 'local' ? { budgetMs: 45000 } : {}),
+  });
   const { enforceUpstreamCostGuard } = require('./curbIntelligence/upstreamCostGuard');
   const costGuard = enforceUpstreamCostGuard({
     uid: verifiedUid,
@@ -5270,6 +5288,11 @@ async function _runCanonicalCurbV2(requestData, verifiedUid) {
   } else {
     const { attachOwnerPilot } = require('./curbIntelligence/runtimeSourceArtifact');
     attachOwnerPilot(orchestratorDependencies, verifiedUid);
+    const { loadOfficialCrossStreetAuthority } = require('./curbIntelligence/officialCrossStreetAuthority');
+    const crossStreetAuthority = loadOfficialCrossStreetAuthority();
+    if (crossStreetAuthority?.ok === true) {
+      orchestratorDependencies.officialCrossStreetAuthority = crossStreetAuthority;
+    }
   }
   try {
     const outcome = await runCanonicalCurbOrchestrator(requestData, orchestratorDependencies);
@@ -5439,7 +5462,7 @@ exports.checkHydrantDistance = onCall(
 exports.createSegmentFromSweepNYC = onCall(
   {
     region: 'us-central1',
-    secrets: [socrataAppToken],
+    secrets: [socrataAppToken, curbSideConfirmationHmacKey],
     enforceAppCheck: true,
     serviceAccount: 'parqueen-curb-caller@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
   },

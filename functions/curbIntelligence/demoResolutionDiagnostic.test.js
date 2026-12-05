@@ -68,7 +68,7 @@ function fetchFor(rows) {
 function resolverOptions(extra = {}) {
   return {
     fetchFn: fetchFor([roadway()]),
-    getSocrataToken: () => '',
+    getSocrataToken: () => 'private-token',
     planimetricStore: {
       async queryCurbs() {
         return { candidates: [], completeness: { state: 'COMPLETE', reason: null } };

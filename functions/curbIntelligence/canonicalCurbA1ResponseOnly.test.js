@@ -77,7 +77,9 @@ beforeAll(async () => {
   authenticPrimary = await resolveCanonicalCurb(location, {
     fetchFn: fetchFor([raw('private-global', 'MARAN PLACE', {
       type: 'MultiLineString', coordinates: [[[-74.001, 40.69992], [-73.999, 40.69992]]],
-    })]), requestNonce: 'server-nonce',
+    })]),
+    getSocrataToken: () => 'private-token',
+    requestNonce: 'server-nonce',
   });
 });
 
