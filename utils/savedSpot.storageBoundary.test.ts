@@ -50,9 +50,20 @@ describe('saved-spot storage boundary', () => {
   });
 
   it('only the storage module and the account-keyed session hook read or change the saved spot', () => {
-    const api = /\b(readSavedSpot|writeSavedSpot|updateSavedSpot|clearSavedSpot|claimUnverifiedSavedSpot|discardUnverifiedSavedSpot)\(/;
+    const api = /\b(readSavedSpot|writeSavedSpot|updateSavedSpot|clearSavedSpot|claimUnverifiedSavedSpot|discardUnverifiedSavedSpot|unverifiedSavedSpotIdentity)\(/;
     const callers = appSources.filter(f => api.test(read(f)));
     expect(callers.sort()).toEqual(['hooks/useSavedSpotSession.ts', 'utils/savedSpot.ts']);
+  });
+
+  it('the ownership prompt’s dismissal is app-session state from the hook, not map-local state', () => {
+    // Map-local state reset on every remount (tab change, Sign Scanner) and brought the prompt back.
+    expect(view).not.toMatch(/unverifiedSpotPromptDismissed|setUnverifiedSpotPromptDismissed/);
+    expect(view).toContain('{savedSpotSession.unverifiedPromptVisible && (');
+    expect(view).toContain('onDismiss={savedSpotSession.dismissUnverifiedPrompt}');
+    // Memory only: the dismissal never reaches web storage.
+    const hook = read('hooks/useSavedSpotSession.ts');
+    expect(hook).toContain('const dismissedPrompts = new Set<string>();');
+    expect(hook).not.toMatch(/(local|session)Storage/);
   });
 
   it('the app purges a stale saved spot at start and on resume, independent of the map', () => {
@@ -101,7 +112,7 @@ describe('My Car Ping flow', () => {
   });
 
   it('a spot whose owner cannot be established is only shown after the user confirms it', () => {
-    const prompt = section(view, 'savedSpotSession.unverifiedSpotPending &&', '</AccessibleModal>');
+    const prompt = section(view, 'savedSpotSession.unverifiedPromptVisible &&', '</AccessibleModal>');
     expect(prompt).toContain('savedSpotSession.claimUnverified()');
     expect(prompt).toContain('savedSpotSession.discardUnverified()');
     expect(prompt).not.toMatch(/savedSpot\.(address|lat|lng)/);

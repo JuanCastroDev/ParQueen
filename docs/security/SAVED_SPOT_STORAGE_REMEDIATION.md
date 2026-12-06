@@ -77,7 +77,10 @@ window, and shortening it would end real sessions.
     "Is this parked car yours?" with no address, map marker or other location detail.
     - "Yes, it's mine" records them as the owner and opens My Car.
     - "Not mine, remove it" deletes it.
-    - Dismissing leaves it hidden until the next start; it expires within 24 hours regardless.
+    - Dismissing leaves it hidden until the next app start, for that account and that spot. Changing tabs, returning
+      from Sign Scanner and resuming the app do not bring it back. Another account, or a different unverified
+      session, is asked again. The dismissal is kept in memory only (never stored) and does not touch the session,
+      which expires within 24 hours regardless.
   - **Fail closed.** If the owner cannot be written (proof or confirmation), nothing is shown and the session stays
     unverified. Nothing is offered while signed out or before auth resolves.
   - Tests use payloads in the released app's exact shape, with and without a link.

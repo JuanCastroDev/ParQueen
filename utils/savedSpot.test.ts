@@ -27,7 +27,7 @@ const { store, writes, faults } = vi.hoisted(() => {
 import {
   readSavedSpot, writeSavedSpot, clearSavedSpot, updateSavedSpot, purgeStaleSavedSpot,
   subscribeSavedSpotExpiry, toPersistedSavedSpot, withLinkedPing, withoutLinkedPing, isSavedSpotExpired,
-  hasUnverifiedSavedSpot, claimUnverifiedSavedSpot, discardUnverifiedSavedSpot, myCarPingId,
+  hasUnverifiedSavedSpot, unverifiedSavedSpotIdentity, claimUnverifiedSavedSpot, discardUnverifiedSavedSpot, myCarPingId,
   SAVED_SPOT_KEY, SAVED_SPOT_TTL_MS, type SavedSpot,
 } from './savedSpot';
 
@@ -272,6 +272,54 @@ describe('sessions saved before ownership was recorded (finding 3)', () => {
   it('an expired unverified spot is deleted, never offered', () => {
     store.set(SAVED_SPOT_KEY, JSON.stringify({ ...releasedAppPayload, savedAt: NOW - SAVED_SPOT_TTL_MS - 1 }));
     expect(hasUnverifiedSavedSpot(NOW)).toBe(false);
+    expect(store.has(SAVED_SPOT_KEY)).toBe(false);
+  });
+});
+
+describe('unverified spot identity (ownership-prompt dismissal)', () => {
+  it('names the stored session by save time and session id, with no location or address', () => {
+    store.set(SAVED_SPOT_KEY, JSON.stringify(releasedAppPayload));
+    const id = unverifiedSavedSpotIdentity(NOW)!;
+    expect(id).toBe(`${releasedAppPayload.savedAt}:${SESSION}`);
+    for (const secret of [String(releasedAppPayload.lat), String(releasedAppPayload.lng), 'Main St', '40.71', '74.00']) {
+      expect(id).not.toContain(secret);
+    }
+  });
+
+  it('is read-only: the unverified spot is not adopted, rewritten, deleted or refreshed', () => {
+    store.set(SAVED_SPOT_KEY, JSON.stringify(releasedAppPayload));
+    const before = store.get(SAVED_SPOT_KEY);
+    unverifiedSavedSpotIdentity(NOW);
+    unverifiedSavedSpotIdentity(NOW);
+    expect(store.get(SAVED_SPOT_KEY)).toBe(before);
+    expect(writes).toEqual([]);
+  });
+
+  it('is stable for a session with no stored session id (the parser back-fills a random one)', () => {
+    const { sessionId: _omit, ...noSession } = releasedAppPayload;
+    store.set(SAVED_SPOT_KEY, JSON.stringify(noSession));
+    const first = unverifiedSavedSpotIdentity(NOW);
+    expect(first).toBe(`${releasedAppPayload.savedAt}:`);
+    expect(unverifiedSavedSpotIdentity(NOW)).toBe(first);
+    expect(writes).toEqual([]);
+  });
+
+  it('differs for a different unverified session', () => {
+    store.set(SAVED_SPOT_KEY, JSON.stringify(releasedAppPayload));
+    const first = unverifiedSavedSpotIdentity(NOW);
+    store.set(SAVED_SPOT_KEY, JSON.stringify({ ...releasedAppPayload, savedAt: NOW - 30_000, sessionId: 'another-session' }));
+    expect(unverifiedSavedSpotIdentity(NOW)).not.toBe(first);
+  });
+
+  it('is null for an owned spot, a proven (linked) spot, no spot and an expired spot', () => {
+    writeSavedSpot(baseSpot);
+    expect(unverifiedSavedSpotIdentity(NOW)).toBeNull();
+    store.set(SAVED_SPOT_KEY, JSON.stringify(releasedLinkedPayload));
+    expect(unverifiedSavedSpotIdentity(NOW)).toBeNull();
+    store.clear();
+    expect(unverifiedSavedSpotIdentity(NOW)).toBeNull();
+    store.set(SAVED_SPOT_KEY, JSON.stringify({ ...releasedAppPayload, savedAt: NOW - SAVED_SPOT_TTL_MS - 1 }));
+    expect(unverifiedSavedSpotIdentity(NOW)).toBeNull();
     expect(store.has(SAVED_SPOT_KEY)).toBe(false);
   });
 });

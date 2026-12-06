@@ -3,10 +3,10 @@ import {
   claimUnverifiedSavedSpot,
   clearSavedSpot,
   discardUnverifiedSavedSpot,
-  hasUnverifiedSavedSpot,
   isSavedSpotExpired,
   readSavedSpot,
   toPersistedSavedSpot,
+  unverifiedSavedSpotIdentity,
   updateSavedSpot,
   withLinkedPing,
   withoutLinkedPing,
@@ -34,14 +34,39 @@ interface SessionState {
   spot: SavedSpot | null;
   /** True when `spot` mirrors device storage; false for an in-memory-only session. */
   persisted: boolean;
-  /** Storage holds a spot whose owner cannot be established (saved before ownership was recorded). */
-  unverifiedPending: boolean;
+  /**
+   * Storage holds a spot whose owner cannot be established (saved before
+   * ownership was recorded): its identity (save time and session id, never its
+   * location), or null.
+   */
+  unverifiedId: string | null;
+  /** This account already dismissed the prompt for that spot in this app session. */
+  promptDismissed: boolean;
 }
 
+/**
+ * Ownership prompts dismissed in this app session, one entry per account and
+ * unverified spot. Module memory only, never stored: it outlives the map
+ * remounting (tab changes, Sign Scanner) and the app resuming, and is empty
+ * again at the next app start. Another account, or a different unverified
+ * spot, is asked again.
+ */
+const dismissedPrompts = new Set<string>();
+const promptKey = (owner: string, unverifiedId: string) => JSON.stringify([owner, unverifiedId]);
+
 function load(owner: string | null, now: number): SessionState {
-  if (!owner) return { owner, spot: null, persisted: false, unverifiedPending: false };
+  if (!owner) return { owner, spot: null, persisted: false, unverifiedId: null, promptDismissed: false };
   const spot = readSavedSpot(now, owner);
-  return { owner, spot, persisted: !!spot, unverifiedPending: !spot && hasUnverifiedSavedSpot(now) };
+  const unverifiedId = spot ? null : unverifiedSavedSpotIdentity(now);
+  return {
+    owner, spot, persisted: !!spot, unverifiedId,
+    promptDismissed: unverifiedId !== null && dismissedPrompts.has(promptKey(owner, unverifiedId)),
+  };
+}
+
+/** True when `next` shows something other than `s` (spot, or which unverified spot is pending). */
+function differs(next: SessionState, s: SessionState): boolean {
+  return !sameSpot(next.spot, s.spot) || next.unverifiedId !== s.unverifiedId;
 }
 
 function sameSpot(a: SavedSpot | null, b: SavedSpot | null): boolean {
@@ -54,6 +79,8 @@ export interface SavedSpotSession {
   savedSpot: SavedSpot | null;
   /** A spot saved before ownership was recorded is on the device; ask the user before showing it. */
   unverifiedSpotPending: boolean;
+  /** Show the ownership prompt: a spot is pending and this account has not dismissed it in this app session. */
+  unverifiedPromptVisible: boolean;
   /** The latest session without waiting for a render (for async callbacks). */
   current: () => SavedSpot | null;
   /** Re-reads storage for this account (My Car button, save-path duplicate check) and returns the result. */
@@ -67,6 +94,8 @@ export interface SavedSpotSession {
   end: () => void;
   claimUnverified: () => SavedSpot | null;
   discardUnverified: () => void;
+  /** Hides the prompt for this account and spot until the next app start. The spot itself is left untouched. */
+  dismissUnverifiedPrompt: () => void;
 }
 
 /**
@@ -113,7 +142,7 @@ export function useSavedSpotSession(
       return;
     }
     const next = load(s.owner, now);
-    if (!sameSpot(next.spot, s.spot) || next.unverifiedPending !== s.unverifiedPending) commit(next);
+    if (differs(next, s)) commit(next);
   }), [watch, active, commit]);
 
   const current = useCallback(() => active()?.spot ?? null, [active]);
@@ -128,7 +157,7 @@ export function useSavedSpotSession(
       return null;
     }
     const next = load(s.owner, now);
-    if (!sameSpot(next.spot, s.spot) || next.unverifiedPending !== s.unverifiedPending) commit(next);
+    if (differs(next, s)) commit(next);
     return next.spot;
   }, [active, commit]);
 
@@ -136,7 +165,7 @@ export function useSavedSpotSession(
     const s = active();
     if (!s || spot.ownerUid !== s.owner) return false;
     const persisted = writeSavedSpot(spot);
-    commit({ ...s, spot, persisted, unverifiedPending: false });
+    commit({ ...s, spot, persisted, unverifiedId: null, promptDismissed: false });
     return true;
   }, [active, commit]);
 
@@ -168,7 +197,7 @@ export function useSavedSpotSession(
       case 'gone': {
         // Mirror storage: the session ended, expired or was replaced.
         const next = load(s.owner, Date.now());
-        if (!sameSpot(next.spot, s.spot) || next.unverifiedPending !== s.unverifiedPending) commit(next);
+        if (differs(next, s)) commit(next);
         return 'gone';
       }
     }
@@ -195,7 +224,7 @@ export function useSavedSpotSession(
   const end = useCallback(() => {
     clearSavedSpot();
     const s = stateRef.current;
-    commit({ ...s, spot: null, persisted: false, unverifiedPending: false });
+    commit({ ...s, spot: null, persisted: false, unverifiedId: null, promptDismissed: false });
   }, [commit]);
 
   const claimUnverified = useCallback((): SavedSpot | null => {
@@ -204,7 +233,7 @@ export function useSavedSpotSession(
     const now = Date.now();
     const spot = claimUnverifiedSavedSpot(s.owner, now);
     commit(spot
-      ? { ...s, spot, persisted: true, unverifiedPending: false }
+      ? { ...s, spot, persisted: true, unverifiedId: null, promptDismissed: false }
       : load(s.owner, now));
     return spot;
   }, [active, commit]);
@@ -213,15 +242,25 @@ export function useSavedSpotSession(
     const s = active();
     if (!s) return;
     discardUnverifiedSavedSpot(Date.now());
-    commit({ ...s, unverifiedPending: false });
+    commit({ ...s, unverifiedId: null, promptDismissed: false });
+  }, [active, commit]);
+
+  const dismissUnverifiedPrompt = useCallback(() => {
+    const s = active();
+    if (!s?.owner || s.unverifiedId === null) return;
+    dismissedPrompts.add(promptKey(s.owner, s.unverifiedId));
+    commit({ ...s, promptDismissed: true });
   }, [active, commit]);
 
   // Fail closed in render too: before the account-change effect has reloaded,
   // a state loaded for another account is never returned.
   const visible = ownerUid && snapshot.owner === ownerUid ? snapshot : null;
+  const unverifiedSpotPending = !!visible && visible.unverifiedId !== null && !visible.spot;
+  const unverifiedPromptVisible = unverifiedSpotPending && !visible?.promptDismissed;
   return useMemo(() => ({
     savedSpot: visible?.spot ?? null,
-    unverifiedSpotPending: !!visible?.unverifiedPending && !visible.spot,
-    current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified,
-  }), [visible?.spot, visible?.unverifiedPending, current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified]);
+    unverifiedSpotPending,
+    unverifiedPromptVisible,
+    current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified, dismissUnverifiedPrompt,
+  }), [visible?.spot, unverifiedSpotPending, unverifiedPromptVisible, current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified, dismissUnverifiedPrompt]);
 }
