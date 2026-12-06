@@ -9,8 +9,10 @@ The T912 repository gate cannot intercept direct \`adb.exe\`, Gradle's \`install
 From a PowerShell session **under the same Windows identity used by Cursor, Claude or Codex**, run:
 
 \`\`\`powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\android-install\host-audit.ps1
+powershell -NoProfile -File .\scripts\android-install\host-audit.ps1
 \`\`\`
+
+If your machine's execution policy blocks the script, stop and follow your reviewed organization/device policy rather than forcing `-ExecutionPolicy Bypass`.
 
 This script does **not invoke ADB**, enumerate phone details, connect to devices, stop a server, change files/ACLs, or install anything. It reports basic ADB-key readability and exposure indicators. Treat missing info as **UNKNOWN**, not PASS. Do not paste local usernames, device serials, complete file paths, ACL identities, key contents, or other secrets into a public issue.
 
