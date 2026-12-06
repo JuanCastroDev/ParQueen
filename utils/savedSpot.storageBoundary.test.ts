@@ -42,7 +42,11 @@ describe('saved-spot storage boundary', () => {
     expect(view).not.toContain('JSON.stringify(savedSpot)');
     expect(view).not.toContain('JSON.stringify(updated)');
     expect(view).not.toContain('setSavedSpot');
-    expect(view).toContain('const savedSpotSession = useSavedSpotSession(user?.id ?? null);');
+    const session = section(view, 'const savedSpotSession = useSavedSpotSession(', 'const savedSpot = savedSpotSession.savedSpot;');
+    expect(session.startsWith('const savedSpotSession = useSavedSpotSession(user?.id ?? null,')).toBe(true);
+    expect(session).toContain('watchSavedSpotExpiry(');
+    expect(session).toContain('shouldRefreshSavedSpotOnForeground(');
+    expect(session).not.toMatch(/localStorage|sessionStorage|SAVED_SPOT_KEY/);
   });
 
   it('only the storage module and the account-keyed session hook read or change the saved spot', () => {

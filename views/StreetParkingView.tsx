@@ -93,6 +93,15 @@ import {
 } from '../utils/savedSpot';
 import { useSavedSpotSession } from '../hooks/useSavedSpotSession';
 import { publishMyCarPing } from './street-parking/myCarPingPublish';
+import { watchSavedSpotExpiry } from '../utils/savedSpotLifecycle';
+import {
+    expiredSideConfirmationReplacement,
+    runCurbSelectionAttempt,
+    savedSpotFieldsFromCanonicalResponse,
+    selectionMayCommit,
+    shouldRefreshSavedSpotOnForeground,
+    sideConfirmationMillisRemaining,
+} from '../utils/curbSelectionSession';
 import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
 import { AppTour, TOUR_KEY } from './street-parking/AppTour';
 import { resolveNotificationPing } from '../utils/notificationPing';
@@ -103,100 +112,8 @@ import { getMapContextChip } from './street-parking/mapContextChip';
 import { isHandoffRecoveryCardRendered } from './street-parking/handoffRecoveryCard';
 import { isLegacyNYCOpenDataSegment } from '../utils/streetIntelligenceLegacy';
 
-const canonicalResponseFields = (response: CanonicalCurbResponse): Pick<SavedSpot,
-    'segmentId' | 'parkingSide' | 'restrictionVersionId' | 'segmentStreetName'
-    | 'streetIntelStatus' | 'streetIntelReason' | 'streetIntelCheckedAt'
-    | 'curbProtocolVersion' | 'curbResolutionStatus' | 'curbSelector' | 'curbSideConfirmation'
-    | 'sideConfidence' | 'confirmedParkingSide' | 'drivingSide'
-    | 'publicRules' | 'publicSchedules' | 'regulationStatus' | 'meterAvailability'
-> => {
-    const checkedAt = new Date().toISOString();
-    if (response.status === 'high_confidence') {
-        return {
-            segmentId: response.segmentId,
-            parkingSide: response.sideLabel,
-            restrictionVersionId: null,
-            segmentStreetName: response.streetName,
-            streetIntelStatus: 'found',
-            streetIntelReason: null,
-            streetIntelCheckedAt: checkedAt,
-            curbProtocolVersion: 2,
-            curbResolutionStatus: 'high_confidence',
-            curbSelector: null,
-            curbSideConfirmation: null,
-            sideConfidence: 'high',
-            confirmedParkingSide: null,
-            drivingSide: null,
-            publicRules: response.publicRules ? [...response.publicRules] : null,
-            publicSchedules: response.publicSchedules ? { ...response.publicSchedules } : null,
-            regulationStatus: response.regulationStatus ?? null,
-            meterAvailability: response.ruleSummary.meterAvailability ?? null,
-        };
-    }
-    if (response.status === 'ambiguous') {
-        return {
-            segmentId: null,
-            parkingSide: null,
-            restrictionVersionId: null,
-            segmentStreetName: null,
-            streetIntelStatus: null,
-            streetIntelReason: 'intersection_complex',
-            streetIntelCheckedAt: checkedAt,
-            curbProtocolVersion: 2,
-            curbResolutionStatus: 'ambiguous',
-            curbSelector: response.selector,
-            curbSideConfirmation: null,
-            sideConfidence: 'unknown',
-            confirmedParkingSide: null,
-            drivingSide: null,
-            publicRules: null,
-            publicSchedules: null,
-            regulationStatus: null,
-            meterAvailability: null,
-        };
-    }
-    if (response.status === 'side_confirmation_required') {
-        return {
-            segmentId: null,
-            parkingSide: null,
-            restrictionVersionId: null,
-            segmentStreetName: null,
-            streetIntelStatus: null,
-            streetIntelReason: null,
-            streetIntelCheckedAt: checkedAt,
-            curbProtocolVersion: 2,
-            curbResolutionStatus: 'side_confirmation_required',
-            curbSelector: null,
-            curbSideConfirmation: response.confirmation,
-            sideConfidence: 'unknown',
-            confirmedParkingSide: null,
-            drivingSide: null,
-            publicRules: null,
-            publicSchedules: null,
-            regulationStatus: null,
-            meterAvailability: null,
-        };
-    }
-    return {
-        segmentId: null,
-        parkingSide: null,
-        restrictionVersionId: null,
-        segmentStreetName: null,
-        streetIntelStatus: 'unavailable',
-        streetIntelReason: response.reason,
-        streetIntelCheckedAt: checkedAt,
-        curbProtocolVersion: 2,
-        curbResolutionStatus: 'unsupported',
-        curbSelector: null,
-        curbSideConfirmation: null,
-        sideConfidence: 'unknown',
-        confirmedParkingSide: null,
-        drivingSide: null,
-        publicRules: null,
-        publicSchedules: null,
-        meterAvailability: null,
-    };
-};
+const canonicalResponseFields = savedSpotFieldsFromCanonicalResponse;
+
 
 
 export const MapView: React.FC<MapViewProps> = ({
@@ -315,6 +232,8 @@ export const MapView: React.FC<MapViewProps> = ({
     const matchInFlightRef = useRef<Map<string, Promise<any>>>(new Map());
     const spotEpochRef = useRef(0);
     const saveInFlightRef = useRef(false);
+    const curbSelectionInFlightRef = useRef(false);
+    const retryStreetIntelInFlightRef = useRef(false);
 
     // Show first-run tutorial once map is ready and user is authenticated
     useEffect(() => {
@@ -441,7 +360,15 @@ export const MapView: React.FC<MapViewProps> = ({
     // All saved-spot storage goes through utils/savedSpot (CodeQL alert #3, #400)
     // via this session hook: storage is the source of truth, every read and update
     // is keyed to the signed-in account, and nothing is shown while signed out.
-    const savedSpotSession = useSavedSpotSession(user?.id ?? null);
+    const savedSpotSession = useSavedSpotSession(user?.id ?? null, (onCheck) => watchSavedSpotExpiry((now) => {
+        if (!shouldRefreshSavedSpotOnForeground({
+            hidden: document.visibilityState === 'hidden',
+            selectionInFlight: curbSelectionInFlightRef.current,
+            retryInFlight: retryStreetIntelInFlightRef.current,
+            saveInFlight: saveInFlightRef.current,
+        })) return;
+        onCheck(now);
+    }));
     const savedSpot = savedSpotSession.savedSpot;
     // Always-current mirror of savedSpot.linkedPingId — set synchronously before any
     // Firestore write so the marker filter is correct even before React re-renders.
@@ -977,6 +904,18 @@ export const MapView: React.FC<MapViewProps> = ({
     // other-account session is left alone.
     const commitSpotIfCurrent = (epoch: number, sessionId: string, patch: Partial<SavedSpot>): boolean => {
         if (epoch !== spotEpochRef.current) return false;
+        const stored = savedSpotSession.current();
+        if (!selectionMayCommit({
+            startedEpoch: epoch,
+            currentEpoch: spotEpochRef.current,
+            sessionId,
+            stored: stored
+                ? { sessionId: stored.sessionId, curbResolutionStatus: stored.curbResolutionStatus }
+                : null,
+            nextStatus: patch.curbResolutionStatus !== undefined
+                ? patch.curbResolutionStatus
+                : stored?.curbResolutionStatus ?? null,
+        })) return false;
         const change = savedSpotSession.update(sessionId, current =>
             current.curbResolutionStatus === 'high_confidence' && patch.curbResolutionStatus !== 'high_confidence'
                 ? current
@@ -1081,46 +1020,45 @@ export const MapView: React.FC<MapViewProps> = ({
     const [curbSelectionLoading, setCurbSelectionLoading] = useState(false);
     const handleCanonicalCurbSelection = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'ambiguous'
-            || !savedSpot.curbSelector || curbSelectionLoading) return;
-        const epoch = ++spotEpochRef.current;
-        const sessionId = savedSpot.sessionId;
+            || !savedSpot.curbSelector || curbSelectionInFlightRef.current) return;
         setCurbSelectionLoading(true);
         try {
-            const response = await requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken);
-            if (response.status === 'unsupported') return;
-            commitSpotIfCurrent(epoch, sessionId, {
-                ...canonicalResponseFields(response),
-                curbRefreshAttempted: true,
+            await runCurbSelectionAttempt({
+                spot: savedSpot,
+                candidateToken,
+                mode: 'ambiguous',
+                now: Date.now(),
+                gate: curbSelectionInFlightRef,
+                currentEpoch: () => spotEpochRef.current,
+                bumpEpoch: () => ++spotEpochRef.current,
+                commit: commitSpotIfCurrent,
+                request: (candidateToken) => requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken),
             });
-        } catch {
-            return;
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [curbSelectionLoading, requestCanonicalCurb, savedSpot]);
+    }, [requestCanonicalCurb, savedSpot]);
 
     const handleSideConfirmation = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required'
-            || !savedSpot.curbSideConfirmation || curbSelectionLoading) return;
-        const epoch = ++spotEpochRef.current;
-        const sessionId = savedSpot.sessionId;
+            || !savedSpot.curbSideConfirmation || curbSelectionInFlightRef.current) return;
         setCurbSelectionLoading(true);
         try {
-            const response = await requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken);
-            if (response.status !== 'high_confidence') return;
-            const chosen = savedSpot.curbSideConfirmation.curbs.find(curb => curb.token === candidateToken);
-            commitSpotIfCurrent(epoch, sessionId, {
-                ...canonicalResponseFields(response),
-                curbRefreshAttempted: true,
-                confirmedParkingSide: null,
-                drivingSide: chosen?.drivingSide ?? null,
+            await runCurbSelectionAttempt({
+                spot: savedSpot,
+                candidateToken,
+                mode: 'side',
+                now: Date.now(),
+                gate: curbSelectionInFlightRef,
+                currentEpoch: () => spotEpochRef.current,
+                bumpEpoch: () => ++spotEpochRef.current,
+                commit: commitSpotIfCurrent,
+                request: (candidateToken) => requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken),
             });
-        } catch {
-            return;
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [curbSelectionLoading, requestCanonicalCurb, savedSpot]);
+    }, [requestCanonicalCurb, savedSpot]);
 
     const handleSideConfirmationCancel = useCallback(() => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required') return;
@@ -1142,7 +1080,6 @@ export const MapView: React.FC<MapViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [savedSpot]);
 
-    const retryStreetIntelInFlightRef = useRef(false);
     const [retryingStreetIntel, setRetryingStreetIntel] = useState(false);
     const handleRetryStreetIntel = useCallback(async () => {
         if (!savedSpot || retryStreetIntelInFlightRef.current) return;
@@ -1157,6 +1094,16 @@ export const MapView: React.FC<MapViewProps> = ({
                 curbRefreshAttempted: true,
                 gpsAccuracyMeters: lastGpsAccuracyRef.current ?? null,
             });
+        } catch {
+            const updated = {
+                ...canonicalResponseFields({
+                    protocolVersion: 2,
+                    status: 'unsupported',
+                    reason: 'source_unavailable',
+                }),
+                curbRefreshAttempted: true,
+            };
+            commitSpotIfCurrent(epoch, sessionId, updated);
         } finally {
             retryStreetIntelInFlightRef.current = false;
             setRetryingStreetIntel(false);
@@ -1200,6 +1147,8 @@ export const MapView: React.FC<MapViewProps> = ({
     };
 
     const endSession = () => {
+        // Drop any in-flight curb result so ending the session cannot be undone.
+        spotEpochRef.current += 1;
         savedSpotSession.end();
         if (auth.currentUser) {
             setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), { active: false }, { merge: true }).catch(() => {});
@@ -1219,7 +1168,25 @@ export const MapView: React.FC<MapViewProps> = ({
         if (mapRef.current) clearRoute(mapRef.current);
     };
 
-    // Proximity check — are we back at the car?
+    useEffect(() => {
+        if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required') return;
+        const expire = () => {
+            if (curbSelectionInFlightRef.current) return;
+            const replacement = expiredSideConfirmationReplacement(savedSpot, Date.now());
+            if (!replacement) return;
+            const epoch = ++spotEpochRef.current;
+            commitSpotIfCurrent(epoch, savedSpot.sessionId, replacement);
+        };
+        const delay = sideConfirmationMillisRemaining(savedSpot.streetIntelCheckedAt, Date.now());
+        if (delay <= 0) {
+            expire();
+            return;
+        }
+        const timer = window.setTimeout(expire, delay);
+        return () => window.clearTimeout(timer);
+    }, [savedSpot]);
+
+// Proximity check — are we back at the car?
     const isNearSavedSpot = savedSpot && userLocation
         ? getDistance(userLocation[1], userLocation[0], savedSpot.lat, savedSpot.lng) < 0.05
         : false;
