@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -171,7 +171,7 @@ function cli() {
   }
   const apkPath = process.argv[3];
   const approvalPath = process.argv[5];
-  if (!resolve(apkPath).startsWith(resolve(apkPath))) deny('APK path');
+  if (!isAbsolute(apkPath) || !isAbsolute(approvalPath)) deny('APK and approval paths must be absolute');
   // Key is pinned to a founder-controlled host location; no CLI override exists.
   if (!existsSync(PUBLIC_KEY_FILE) || lstatSync(PUBLIC_KEY_FILE).isSymbolicLink()) {
     deny('founder public key missing or linked; enrollment required');
