@@ -9,8 +9,9 @@ if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') {
   Write-Output 'T913_AUDIT=NOT_APPLICABLE_NON_WINDOWS'
   exit 2
 }
-$home = [Environment]::GetFolderPath('UserProfile')
-$keyFile = Join-Path $home '.android\adbkey'
+# Not $home: PowerShell's $HOME is read-only, and assigning it stopped the script here.
+$userProfile = [Environment]::GetFolderPath('UserProfile')
+$keyFile = Join-Path $userProfile '.android\adbkey'
 $keyReadable = $false
 $keyExists = $false
 try {
