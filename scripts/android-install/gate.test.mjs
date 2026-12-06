@@ -25,7 +25,7 @@ function claims(overrides = {}) {
 function envelope(c = claims()) {
   return { claims: c, signature: sign(null, Buffer.from(JSON.stringify(c)), pair.privateKey).toString('base64') };
 }
-function denied(fn, message) { assert.throws(fn, e => e.message.includes('INSTALL_DENIED: ' + message)); }
+function denied(fn, message) { assert.throws(fn, e => e instanceof Error && e.message.startsWith('INSTALL_DENIED: ') && e.message.includes(message)); }
 
 test('valid Ed25519 founder approval passes', () => {
   assert.equal(verifySignedApproval(envelope(), pem, fixedNow).packageId, 'app.parqueen');
