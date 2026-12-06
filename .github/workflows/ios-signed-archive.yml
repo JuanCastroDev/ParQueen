@@ -349,6 +349,16 @@ jobs:
           if "npx vitest run utils/appCheckBundleAssertion.test.ts" not in signed:
               print("production App Check bundle assertion is missing")
               sys.exit(1)
+          build_slice = signed.split("- name: Build production web assets\n", 1)[1].split("- name: Assert PostHog release disabled\n", 1)[0]
+          if "VITE_POSTHOG_ENABLED: 'false'" not in build_slice or "VITE_POSTHOG_PROJECT_TOKEN: ''" not in build_slice:
+              print("production build does not keep PostHog disabled")
+              sys.exit(1)
+          if "us.i.posthog.com/i/v0/e/" in build_slice:
+              print("production build still requires the PostHog ingest transport")
+              sys.exit(1)
+          if "npm run verify:posthog:release" not in signed:
+              print("PostHog release check is missing")
+              sys.exit(1)
           debug_name = "- name: Test App Check " + "debug-token classification"
           debug_parts = before.split(debug_name, 1)
           if len(debug_parts) != 2:
@@ -660,7 +670,6 @@ jobs:
         run: |
           set -euo pipefail
           npm run build
-          grep -l 'us.i.posthog.com/i/v0/e/' dist/assets/*.js > /dev/null || { echo '::error::PostHog transport missing from build.'; exit 1; }
           test -f dist/index.html
           echo "dist/index.html: PRESENT"
 
