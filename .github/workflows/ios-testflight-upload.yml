@@ -482,6 +482,16 @@ jobs:
           if "SENTRY_AUTH_TOKEN: \"\"" not in upload_job:
               print("Sentry upload credentials are not forced empty")
               sys.exit(1)
+          build_slice = upload_job.split("- name: Build production web assets\n", 1)[1].split("- name: Assert PostHog release disabled\n", 1)[0]
+          if "VITE_POSTHOG_ENABLED: 'false'" not in build_slice or "VITE_POSTHOG_PROJECT_TOKEN: ''" not in build_slice:
+              print("production build does not keep PostHog disabled")
+              sys.exit(1)
+          if "us.i.posthog.com/i/v0/e/" in build_slice:
+              print("production build still requires the PostHog ingest transport")
+              sys.exit(1)
+          if "npm run verify:posthog:release" not in upload_job:
+              print("PostHog release check is missing")
+              sys.exit(1)
           if secret_ref + "SENTRY_AUTH_TOKEN" in text:
               print("workflow requires a Sentry auth token")
               sys.exit(1)
@@ -594,7 +604,6 @@ jobs:
         run: |
           set -euo pipefail
           npm run build
-          grep -l 'us.i.posthog.com/i/v0/e/' dist/assets/*.js > /dev/null || { echo '::error::PostHog transport missing from build.'; exit 1; }
           test -f dist/index.html
           echo "dist/index.html: PRESENT"
 
