@@ -3,7 +3,7 @@
 // can bypass it; see docs/security/ANDROID_APK_INSTALL_GATE.md.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,18 @@ function command(program, args) {
   }).trim();
 }
 
+export function assertApprovalWindow(c, now = Date.now()) {
+  // A signed approval is not sufficient once its brief UTC window has elapsed.
+  // Always recheck with a FRESH clock reading at the device-mutation boundary.
+  const issued = validInstant(c?.issuedAt);
+  const expiry = validInstant(c?.expiresAt);
+  if (!Number.isFinite(now) || !Number.isFinite(issued) || !Number.isFinite(expiry)
+      || issued > now + 30_000 || expiry <= now
+      || expiry <= issued || expiry - issued > MAX_LIFETIME_MS) {
+    deny('approval time window');
+  }
+}
+
 export function verifySignedApproval(doc, publicKeyPem, now = Date.now()) {
   if (!exactKeys(doc, ['claims', 'signature'])) deny('approval envelope shape');
   const c = doc.claims;
@@ -57,12 +69,7 @@ export function verifySignedApproval(doc, publicKeyPem, now = Date.now()) {
       || !['debug', 'release'].includes(c.buildVariant) || !NONCE.test(c.nonce)) {
     deny('approval identity or action');
   }
-  const issued = validInstant(c.issuedAt);
-  const expiry = validInstant(c.expiresAt);
-  if (!Number.isFinite(issued) || !Number.isFinite(expiry) || issued > now + 30_000
-      || expiry <= now || expiry <= issued || expiry - issued > MAX_LIFETIME_MS) {
-    deny('approval time window');
-  }
+  assertApprovalWindow(c, now);
   if (typeof doc.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(doc.signature)) {
     deny('signature encoding');
   }
@@ -110,6 +117,7 @@ export function consumeNonce(nonce, directory = USED_DIRECTORY) {
   try {
     fd = openSync(receipt, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
     writeFileSync(fd, 'consumed\n');
+    fsyncSync(fd); // Do not issue an install before the replay receipt is flushed.
   } catch (error) {
     deny(error?.code === 'EEXIST' ? 'approval already used' : 'cannot persist single-use approval');
   } finally {
@@ -121,10 +129,11 @@ export function consumeNonce(nonce, directory = USED_DIRECTORY) {
 // expose them or accept executable paths, device overrides, or key overrides.
 export function installWithApproval({
   approval, publicKeyPem, apkPath, run = command, consume = consumeNonce,
-  now = Date.now(),
+  clock = Date.now,
 }) {
   // Verify the founder signature before any ADB call or install-related action.
-  const c = verifySignedApproval(approval, publicKeyPem, now);
+  if (typeof clock !== 'function') deny('clock source unavailable');
+  const c = verifySignedApproval(approval, publicKeyPem, clock());
   if (typeof apkPath !== 'string' || !apkPath.toLowerCase().endsWith('.apk')) deny('APK path');
   if (!existsSync(apkPath) || !lstatSync(apkPath).isFile() || lstatSync(apkPath).isSymbolicLink()) {
     deny('APK must be a regular file');
@@ -156,8 +165,13 @@ export function installWithApproval({
       deny('installed signer mismatch; uninstall is forbidden');
     }
     if (sha256(snapshot) !== c.apkSha256) deny('APK changed during preflight');
+    // Slow read-only preflight MUST NOT turn an expired approval into permission.
+    assertApprovalWindow(c, clock());
     // A denied or failed install cannot be retried with the same signed approval.
     consume(c.nonce);
+    // Consumption may also take time. If expiry crosses this boundary, DENY
+    // without sending any install, and require a fresh founder authorization.
+    assertApprovalWindow(c, clock());
     const installResult = adb(['install', '-r', snapshot]); // The only device mutation performed.
     if (!/(^|\n)Success\s*$/.test(installResult)) deny('ADB did not confirm a successful install');
     return { status: 'INSTALLED', sourceCommit: c.sourceCommit, apkSha256: c.apkSha256 };

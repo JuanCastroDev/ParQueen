@@ -1,5 +1,7 @@
 # T912: Android APK installation authorization gate (draft)
 
+**T913 follow-up:** See [Windows/ADB containment audit](T913_WINDOWS_ADB_CONTAINMENT.md). CI can validate this script's offline behavior, but only founder-controlled host setup can prevent direct ADB bypass.
+
 **Disposition:** CODE CANDIDATE ONLY. This file, its tests, and the launcher do not authorize an Android install, Android Studio deployment, production rollout, Firebase changes, or Street Intelligence activation.
 
 ## Why / boundaries
@@ -57,7 +59,7 @@ npm run test:android-install-gate
 node scripts/android-install/gate.mjs --apk ABSOLUTE_PATH_TO_REVIEWED_APK --approval ABSOLUTE_PATH_TO_PRIVATE_APPROVAL_JSON
 \`\`\`
 
-Requires \`node\`, \`git\`, Android SDK \`aapt\`, \`apksigner\`, and \`adb\` on the trusted operator PATH. The CLI intentionally has no install-bypass, \`--force\`, public-key override, or \`--device\` flag. It verifies Ed25519 signature and expiry, exact source commit, APK hash/package/debuggability/signing certificate, physical device model, installed package location/certificate, and rechecks hash. It creates an exclusive replay receipt **before** issuing \`adb -s SERIAL install -r\`. Any failed install consumes the authorization; a new founder signature is required. It does not make an app/data backup and does not perform functional QA.
+Requires \`node\`, \`git\`, Android SDK \`aapt\`, \`apksigner\`, and \`adb\` on the trusted operator PATH. The CLI intentionally has no install-bypass, \`--force\`, public-key override, or \`--device\` flag. It verifies Ed25519 signature and expiry at start, just before replay consumption, and again after consumption immediately before install; exact source commit, APK hash/package/debuggability/signing certificate, physical device model, installed package location/certificate, and rechecks hash. It creates an exclusive replay receipt **before** issuing \`adb -s SERIAL install -r\`. Any failed install consumes the authorization; a new founder signature is required. It does not make an app/data backup and does not perform functional QA.
 
 ## What this does NOT establish
 

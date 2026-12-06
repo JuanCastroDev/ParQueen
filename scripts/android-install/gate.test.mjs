@@ -89,7 +89,7 @@ function setup(fn) {
 test('approved replacement is exactly adb install -r after signer checks', () => setup(apk => {
   const fake = fakeRunner(); const consumed = [];
   const out = installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
-    now:fixedNow,run:fake.run,consume:n=>consumed.push(n)});
+    clock:()=>fixedNow,run:fake.run,consume:n=>consumed.push(n)});
   assert.equal(out.status, 'INSTALLED');
   assert.deepEqual(consumed, ['a'.repeat(32)]);
   assert.equal(fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length,1);
@@ -108,7 +108,7 @@ test('no mutating ADB on invalid APK hash, wrong package, bad signer or device',
   for (const s of scenarios) {
     let consumed = false;
     assert.throws(() => installWithApproval({approval:envelope(s.claims),publicKeyPem:pem,
-      apkPath:apk,now:fixedNow,run:s.fake.run,consume:()=>{consumed=true;}}));
+      apkPath:apk,clock:()=>fixedNow,run:s.fake.run,consume:()=>{consumed=true;}}));
     assert.equal(consumed,false);
     assert.equal(s.fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length,0);
   }
@@ -116,20 +116,38 @@ test('no mutating ADB on invalid APK hash, wrong package, bad signer or device',
 test('failed install consumes approval before invoking adb', () => setup(apk => {
   const fake = fakeRunner({failInstall:true}); let consumed = false;
   assert.throws(() => installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
-    now:fixedNow,run:fake.run,consume:()=>{consumed=true;}}), /ADB failure/);
+    clock:()=>fixedNow,run:fake.run,consume:()=>{consumed=true;}}), /ADB failure/);
   assert.equal(consumed,true);
 }));
 test('reused founder approval cannot invoke ADB install twice', () => setup(apk => {
   const fake = fakeRunner(); const seen = new Set();
   const consume = n => { if(seen.has(n)) throw Error('INSTALL_DENIED: approval already used'); seen.add(n); };
-  const opts = {approval:envelope(),publicKeyPem:pem,apkPath:apk,now:fixedNow,run:fake.run,consume};
+  const opts = {approval:envelope(),publicKeyPem:pem,apkPath:apk,clock:()=>fixedNow,run:fake.run,consume};
   installWithApproval(opts);
   denied(() => installWithApproval(opts), 'approval already used');
   assert.equal(fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length,1);
 }));
 
+test('approval expiring during read-only preflight denies without consuming or installing', () => setup(apk => {
+  const fake = fakeRunner(); let reads = 0; let consumed = false;
+  denied(() => installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
+    clock:() => ++reads === 1 ? fixedNow : fixedNow + 200_000,
+    run:fake.run,consume:()=>{consumed=true;}}), 'time window');
+  assert.equal(consumed, false);
+  assert.equal(fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length, 0);
+}));
+
+test('approval expiring just after nonce consumption denies and burns the nonce', () => setup(apk => {
+  const fake = fakeRunner(); let reads = 0; let consumed = false;
+  denied(() => installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
+    clock:() => ++reads < 3 ? fixedNow : fixedNow + 200_000,
+    run:fake.run,consume:()=>{consumed=true;}}), 'time window');
+  assert.equal(consumed, true);
+  assert.equal(fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length, 0);
+}));
+
 test('install is not reported successful without explicit ADB Success output', () => setup(apk => {
   const fake = fakeRunner({installOutput:'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'});
   denied(() => installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
-    now:fixedNow,run:fake.run,consume:()=>{}}), 'ADB did not confirm');
+    clock:()=>fixedNow,run:fake.run,consume:()=>{}}), 'ADB did not confirm');
 }));
