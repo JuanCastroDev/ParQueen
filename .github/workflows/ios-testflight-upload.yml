@@ -441,6 +441,9 @@ jobs:
           if validate_body.count("--validate-app") != 1 or "--upload-app" in validate_body:
               print("validation step must call validate once and must not upload")
               sys.exit(1)
+          if "verify succeeded" not in validate_body:
+              print("validation does not recognize Apple's VERIFY SUCCEEDED result")
+              sys.exit(1)
           if upload_body.count("--upload-app") != 1 or "--validate-app" in upload_body:
               print("upload step must call upload once")
               sys.exit(1)
@@ -1309,7 +1312,7 @@ jobs:
           text = re.sub(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", "[REDACTED_EMAIL]", text)
           path.write_text(text)
           status = int(os.environ["STATUS"])
-          success = re.search(r"no errors validating|validation succeeded", text, re.I) is not None
+          success = re.search(r"verify succeeded|no errors validating|validation succeeded|no errors,.*validating archive", text, re.I) is not None
           ambiguous = re.search(
               r"timed out|timeout|network connection|connection was lost|connection reset|could not connect|unable to connect|NSURLError|broken pipe|temporarily unavailable|service unavailable|try again later|SSL error|\bHTTP[/ ]50[0234]\b|\bstatus code[: ]+50[0234]\b",
               text,
