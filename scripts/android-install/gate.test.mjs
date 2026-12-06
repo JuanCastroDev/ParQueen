@@ -60,7 +60,7 @@ test('single-use nonce is atomic and rejects replay', () => {
 });
 function fakeRunner({ apkBytes = 'test apk bytes', badgingPackage = 'app.parqueen',
   badgingDebug = true, cert = signer, installedCert = signer, model = 'SM-G981U1',
-  existing = true, failInstall = false } = {}) {
+  existing = true, failInstall = false, installOutput = 'Success' } = {}) {
   const calls = [];
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -74,7 +74,7 @@ function fakeRunner({ apkBytes = 'test apk bytes', badgingPackage = 'app.parquee
       if (action[1] === 'getprop') return model;
       if (action[1] === 'pm') return existing ? 'package:/data/app/safe/base.apk' : '';
       if (action[0] === 'pull') { writeFileSync(action[2], apkBytes); return 'pulled'; }
-      if (action[0] === 'install') { if (failInstall) throw Error('ADB failure'); return 'Success'; }
+      if (action[0] === 'install') { if (failInstall) throw Error('ADB failure'); return installOutput; }
     }
     throw Error('Unexpected command ' + cmd + ' ' + args.join(' '));
   };
@@ -126,4 +126,10 @@ test('reused founder approval cannot invoke ADB install twice', () => setup(apk 
   installWithApproval(opts);
   denied(() => installWithApproval(opts), 'approval already used');
   assert.equal(fake.calls.filter(x=>x[0]==='adb'&&x[3]==='install').length,1);
+}));
+
+test('install is not reported successful without explicit ADB Success output', () => setup(apk => {
+  const fake = fakeRunner({installOutput:'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'});
+  denied(() => installWithApproval({approval:envelope(),publicKeyPem:pem,apkPath:apk,
+    now:fixedNow,run:fake.run,consume:()=>{}}), 'ADB did not confirm');
 }));

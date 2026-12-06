@@ -158,7 +158,8 @@ export function installWithApproval({
     if (sha256(snapshot) !== c.apkSha256) deny('APK changed during preflight');
     // A denied or failed install cannot be retried with the same signed approval.
     consume(c.nonce);
-    adb(['install', '-r', snapshot]); // The only device mutation performed.
+    const installResult = adb(['install', '-r', snapshot]); // The only device mutation performed.
+    if (!/(^|\n)Success\s*$/.test(installResult)) deny('ADB did not confirm a successful install');
     return { status: 'INSTALLED', sourceCommit: c.sourceCommit, apkSha256: c.apkSha256 };
   } finally {
     rmSync(scratch, { recursive: true, force: true });

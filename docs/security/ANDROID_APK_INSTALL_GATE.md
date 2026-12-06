@@ -53,6 +53,7 @@ Dates above are only an illustrative **expired** example, not authorization. The
 
 \`\`\`sh
 npx vitest run scripts/android-install/gate.test.mjs
+npm run test:android-install-gate
 node scripts/android-install/gate.mjs --apk ABSOLUTE_PATH_TO_REVIEWED_APK --approval ABSOLUTE_PATH_TO_PRIVATE_APPROVAL_JSON
 \`\`\`
 
