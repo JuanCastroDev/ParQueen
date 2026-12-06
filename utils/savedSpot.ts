@@ -414,8 +414,22 @@ export function updateSavedSpot(
  * spot is never shown until the signed-in user claims it.
  */
 export function hasUnverifiedSavedSpot(now: number = Date.now()): boolean {
+  return unverifiedSavedSpotIdentity(now) !== null;
+}
+
+/**
+ * Tells one unverified spot from another without revealing it: its save time
+ * and its stored session id, never its location or address. Null when storage
+ * holds no unverified spot. Like every read, it deletes an expired or malformed
+ * entry; it never adopts, rewrites or extends an unverified one.
+ */
+export function unverifiedSavedSpotIdentity(now: number = Date.now()): string | null {
   const stored = readStored(now);
-  return stored.kind === 'valid' && provenOwner(stored.spot) === null;
+  if (stored.kind !== 'valid' || provenOwner(stored.spot) !== null) return null;
+  // A session id back-filled by the parser is random on every read: use only a stored one.
+  let storedSessionId: unknown;
+  try { storedSessionId = (JSON.parse(stored.raw) as Record<string, unknown>).sessionId; } catch { storedSessionId = null; }
+  return `${stored.spot.savedAt}:${isIdentifier(storedSessionId, 128) ? storedSessionId : ''}`;
 }
 
 /**

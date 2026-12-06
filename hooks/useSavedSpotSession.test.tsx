@@ -486,3 +486,170 @@ describe('sessions saved before ownership was recorded', () => {
     expect(stored()).toEqual(releasedPayload(null));
   });
 });
+
+// ---- T911: the ownership prompt's dismissal lasts for the app session -------
+
+describe('ownership prompt dismissal lasts for the app session', () => {
+  // The dismissal lives in the hook module's memory. Each test starts a new app
+  // (a fresh module instance, as a cold start gets a fresh JavaScript realm);
+  // startApp() mid-test is a genuine relaunch.
+  let hook: typeof useSavedSpotSession;
+  const startApp = async () => {
+    vi.resetModules();
+    hook = (await import('./useSavedSpotSession')).useSavedSpotSession;
+  };
+  const MapProbe = ({ uid }: { uid: string | null }) => {
+    api = hook(uid, watch);
+    renders.push({ uid, shownOwner: api.savedSpot?.ownerUid, unverified: api.unverifiedSpotPending });
+    return null;
+  };
+  // App.tsx renders MapView only on the Map and Messages views, so changing tabs
+  // and opening Sign Scanner unmount the map; coming back mounts it again.
+  const openMap = (uid: string | null) => act(() => { renderer = TestRenderer.create(<MapProbe uid={uid} />); });
+  const leaveMap = () => act(() => { renderer?.unmount(); renderer = null; });
+  const switchAccount = (uid: string | null) => act(() => { renderer!.update(<MapProbe uid={uid} />); });
+  const resume = (now = Date.now()) => run(() => resumeCheck!(now));
+  const legacy = releasedPayload(null);
+  /** The prompt is hidden and nothing about the spot is shown or changed. */
+  const expectHiddenAndUntouched = () => {
+    expect(api.unverifiedPromptVisible).toBe(false);
+    expect(api.unverifiedSpotPending).toBe(true);
+    expect(api.savedSpot).toBeNull();
+    expect(stored()).toEqual(legacy);
+  };
+
+  beforeEach(startApp);
+
+  it('shows the prompt when an unverified spot is first detected; dismissing hides it and leaves the spot untouched', () => {
+    storeRaw(legacy);
+    openMap(A);
+    expect(api.unverifiedPromptVisible).toBe(true);
+    expect(api.savedSpot).toBeNull();
+    run(() => api.dismissUnverifiedPrompt());
+    expectHiddenAndUntouched();
+    expect(run(() => api.restore())).toBeNull(); // still not adopted, not revealed
+    expect(stored()).toEqual(legacy);
+  });
+
+  it.each(['changing to another tab', 'opening and leaving Sign Scanner'])('stays hidden after %s remounts the map', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    leaveMap();
+    openMap(A);
+    expectHiddenAndUntouched();
+    leaveMap();
+    openMap(A);
+    expectHiddenAndUntouched();
+  });
+
+  it('stays hidden after the app goes to the background and resumes', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    resume();
+    expectHiddenAndUntouched();
+    leaveMap();
+    openMap(A);
+    resume();
+    expectHiddenAndUntouched();
+  });
+
+  it('does not extend the spot’s lifetime: a resume after it expires deletes it', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    resume(legacy.savedAt + SAVED_SPOT_TTL_MS + 1);
+    expect(api.unverifiedSpotPending).toBe(false);
+    expect(api.unverifiedPromptVisible).toBe(false);
+    expect(store.has(SAVED_SPOT_KEY)).toBe(false);
+  });
+
+  it('is asked again at a genuine new app start', async () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    leaveMap();
+    await startApp();
+    openMap(A);
+    expect(api.unverifiedPromptVisible).toBe(true);
+    expect(api.savedSpot).toBeNull();
+    expect(stored()).toEqual(legacy);
+  });
+
+  it('another account is still asked, and the dismissing account stays dismissed', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    switchAccount(B);
+    expect(api.unverifiedPromptVisible).toBe(true);
+    expect(api.savedSpot).toBeNull();
+    switchAccount(A);
+    expectHiddenAndUntouched();
+    switchAccount(null);
+    expect(api.unverifiedPromptVisible).toBe(false);
+    switchAccount(B);
+    expect(api.unverifiedPromptVisible).toBe(true);
+  });
+
+  it('a different unverified spot is asked again', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    storeRaw({ ...legacy, sessionId: '0d9e8f7a-1b2c-4d3e-8f4a-5b6c7d8e9f01', savedAt: T0 - 30_000 });
+    resume();
+    expect(api.unverifiedPromptVisible).toBe(true);
+    expect(api.savedSpot).toBeNull();
+  });
+
+  it('holds for a released session with no stored session id', () => {
+    const { sessionId: _omit, ...noSession } = legacy;
+    storeRaw(noSession);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    leaveMap();
+    openMap(A);
+    resume();
+    expect(api.unverifiedPromptVisible).toBe(false);
+    expect(api.unverifiedSpotPending).toBe(true);
+    expect(stored()).toEqual(noSession);
+  });
+
+  it('confirming still records this account as the owner', () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    expect(run(() => api.claimUnverified())).toMatchObject({ ownerUid: A, sessionId: legacy.sessionId });
+    expect(api.savedSpot?.ownerUid).toBe(A);
+    expect(api.unverifiedSpotPending).toBe(false);
+    expect(api.unverifiedPromptVisible).toBe(false);
+  });
+
+  it('“not mine” still deletes it, after a dismissal and a relaunch', async () => {
+    storeRaw(legacy);
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    leaveMap();
+    await startApp();
+    openMap(A);
+    run(() => api.discardUnverified());
+    expect(api.unverifiedPromptVisible).toBe(false);
+    expect(store.has(SAVED_SPOT_KEY)).toBe(false);
+  });
+
+  it('dismissing does nothing while signed out or with nothing pending', () => {
+    storeRaw(legacy);
+    openMap(null);
+    run(() => api.dismissUnverifiedPrompt());
+    switchAccount(A);
+    expect(api.unverifiedPromptVisible).toBe(true);
+    expect(stored()).toEqual(legacy);
+    leaveMap();
+    store.clear();
+    openMap(A);
+    run(() => api.dismissUnverifiedPrompt());
+    storeRaw(legacy);
+    resume();
+    expect(api.unverifiedPromptVisible).toBe(true);
+  });
+});

@@ -443,7 +443,6 @@ export const MapView: React.FC<MapViewProps> = ({
     // is keyed to the signed-in account, and nothing is shown while signed out.
     const savedSpotSession = useSavedSpotSession(user?.id ?? null);
     const savedSpot = savedSpotSession.savedSpot;
-    const [unverifiedSpotPromptDismissed, setUnverifiedSpotPromptDismissed] = useState(false);
     // Always-current mirror of savedSpot.linkedPingId — set synchronously before any
     // Firestore write so the marker filter is correct even before React re-renders.
     const linkedPingIdRef = useRef<string | null>(savedSpot?.linkedPingId ?? null);
@@ -3234,12 +3233,14 @@ export const MapView: React.FC<MapViewProps> = ({
                 </AccessibleModal>
             )}
 
-            {savedSpotSession.unverifiedSpotPending && !unverifiedSpotPromptDismissed && (
+            {savedSpotSession.unverifiedPromptVisible && (
                 // A spot saved before ownership was recorded. Nothing about it (not even
-                // the address) is shown until the signed-in user says it is theirs.
+                // the address) is shown until the signed-in user says it is theirs. Dismissing
+                // hides it for this account and spot until the next app start (map remounts
+                // and resumes keep it hidden); the spot itself is left untouched.
                 <AccessibleModal
                     ariaLabel={t('my_car.unverified_title')}
-                    onDismiss={() => setUnverifiedSpotPromptDismissed(true)}
+                    onDismiss={savedSpotSession.dismissUnverifiedPrompt}
                     overlayClassName="absolute inset-0 z-[200] flex items-end justify-center pb-10 bg-black/50 backdrop-blur-sm"
                     panelClassName="bg-[var(--color-card)] border border-[var(--color-border)] rounded-3xl p-6 mx-4 w-full max-w-sm shadow-2xl"
                 >
