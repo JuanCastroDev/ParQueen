@@ -147,7 +147,8 @@ describe('CurbSideCrossSection', () => {
     expect(cancel).toContain('confirmedParkingSide: null');
     const select = view.slice(view.indexOf('const handleSideConfirmation ='), view.indexOf('const handleSideConfirmationCancel'));
     expect(select).toContain('runCurbSelectionAttempt');
-    expect(select).toContain('requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken)');
+    expect(select).toContain('invokeParkedSessionCurb(savedSpot.sessionId, candidateToken)');
+    expect(select).not.toContain('requestCanonicalCurb');
     expect(select).not.toMatch(/notifyNearby|incrementTotalSpotsPinged|createPing/);
     const fields = readFileSync(new URL('../../utils/curbSelectionSession.ts', import.meta.url), 'utf8');
     expect(fields).toContain('parkingSide: response.sideLabel');
