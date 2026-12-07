@@ -110,15 +110,16 @@ import { LoadingScreen } from '../components/LoadingScreen';
 import { shouldShowMapPrimaryNavigation } from './street-parking/mobileNavigationVisibility';
 import { getMapContextChip } from './street-parking/mapContextChip';
 import {
-    burstMatchesParkedPlace,
+    acceptNewParkedObservation,
+    freshParkedObservation,
+    interruptedResolvingShouldSettle,
     isLeavingLaterDeparture,
-    leavingLaterAttachment,
+    leavingLaterSessionPlan,
     parkedIdentityLines,
     relinkAfterPingReplace,
-    replayableParkedFix,
     resolvingSpotForLeavingLater,
-    sameParkedLocation,
-    shouldStartStreetIntel,
+    savedSessionPublishStreetIntel,
+    type ParkedObservation,
 } from './street-parking/unifiedPingSession';
 import { isHandoffRecoveryCardRendered } from './street-parking/handoffRecoveryCard';
 import { isLegacyNYCOpenDataSegment } from '../utils/streetIntelligenceLegacy';
@@ -248,7 +249,9 @@ export const MapView: React.FC<MapViewProps> = ({
     const retryStreetIntelInFlightRef = useRef(false);
     const streetIntelRequestRef = useRef(0);
     const inFlightStreetIntelSessionRef = useRef<string | null>(null);
-    const parkedFixRef = useRef(new Map<string, AggregatedLocation>());
+    const qualifyingSessionRef = useRef<string | null>(null);
+    const parkedFixRef = useRef(new Map<string, ParkedObservation>());
+    const [parkedRefreshNotice, setParkedRefreshNotice] = useState(false);
 
     // Show first-run tutorial once map is ready and user is authenticated
     useEffect(() => {
@@ -601,33 +604,6 @@ export const MapView: React.FC<MapViewProps> = ({
         });
     }, []);
 
-    // A qualified fix is remembered only for this app session. It is not written
-    // to device storage. Check again resubmits that fix. A new burst is used
-    // only when it is centered on the parked place, so current GPS cannot move the car.
-    const lookupQualifiedParkedCurb = useCallback(async (
-        parked: { lat: number; lng: number },
-        sessionId: string,
-    ): Promise<CanonicalCurbResponse> => {
-        const replay = replayableParkedFix(parked, parkedFixRef.current.get(sessionId));
-        let qualified = replay;
-        if (!qualified) {
-            const observed = lastGpsSampleRef.current;
-            const seed = observed && sameParkedLocation(observed, parked) ? observed : undefined;
-            const burst = await collectLocationBurst({ seed });
-            qualified = burstMatchesParkedPlace(burst, parked) ? burst : null;
-        }
-        if (!qualified) {
-            return { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' };
-        }
-        const fix = qualified;
-        parkedFixRef.current.set(sessionId, fix);
-        const callable = httpsCallable(getFunctions(getApp(), 'us-central1'), 'createSegmentFromSweepNYC');
-        return resolveCanonicalCurbWithLocation({
-            collectLocation: async () => fix,
-            invoke: async request => (await callable(request)).data,
-        });
-    }, []);
-
     useEffect(() => () => {
         curbRequestAbortRef.current?.abort();
     }, []);
@@ -641,6 +617,29 @@ export const MapView: React.FC<MapViewProps> = ({
         segmentRetrySessionRef.current = savedSpot.sessionId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showSessionSheet, savedSpot?.sessionId]);
+
+    useEffect(() => {
+        parkedFixRef.current.clear();
+        setParkedRefreshNotice(false);
+    }, [user?.id]);
+
+    useEffect(() => {
+        if (!savedSpot) return;
+        if (!interruptedResolvingShouldSettle({
+            curbResolutionStatus: savedSpot.curbResolutionStatus,
+            lookupInFlight: inFlightStreetIntelSessionRef.current === savedSpot.sessionId
+                || qualifyingSessionRef.current === savedSpot.sessionId,
+        })) return;
+        const epoch = ++spotEpochRef.current;
+        commitSpotIfCurrent(epoch, savedSpot.sessionId, {
+            ...canonicalResponseFields({
+                protocolVersion: 2,
+                status: 'unsupported',
+                reason: 'source_unavailable',
+            }),
+            curbRefreshAttempted: true,
+        });
+    }, [savedSpot?.sessionId, savedSpot?.curbResolutionStatus]);
 
     // Live duration counter for active session
     useEffect(() => {
@@ -659,6 +658,71 @@ export const MapView: React.FC<MapViewProps> = ({
         const id = setInterval(update, 60000);
         return () => clearInterval(id);
     }, [savedSpot?.savedAt]);
+
+    const rememberParkedObservation = (sessionId: string, aggregate: AggregatedLocation) => {
+        const ownerUid = userRef.current?.id;
+        if (!ownerUid) return;
+        parkedFixRef.current.set(sessionId, {
+            ownerUid,
+            sessionId,
+            observedAtMs: Date.now(),
+            aggregate,
+        });
+    };
+
+    const readFreshParkedObservation = (sessionId: string) => freshParkedObservation(
+        parkedFixRef.current.get(sessionId),
+        { ownerUid: userRef.current?.id ?? null, sessionId, now: Date.now() },
+    );
+
+    // Submits an already qualified observation. It does not read GPS.
+    const invokeParkedSessionCurb = useCallback(async (
+        sessionId: string,
+        candidateToken?: string,
+    ): Promise<CanonicalCurbResponse> => {
+        const fix = readFreshParkedObservation(sessionId);
+        if (!fix) {
+            return { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' };
+        }
+        const callable = httpsCallable(getFunctions(getApp(), 'us-central1'), 'createSegmentFromSweepNYC');
+        return resolveCanonicalCurbWithLocation({
+            collectLocation: async () => fix,
+            invoke: async request => (await callable(request)).data,
+            candidateToken,
+        });
+    }, []);
+
+    // The first lookup for a new Leaving later session. The parked coordinates stay
+    // the Ping's captured location. A ready burst is that session's observation.
+    const lookupQualifiedParkedCurb = useCallback(async (
+        parked: { lat: number; lng: number },
+        _sessionId: string,
+    ): Promise<{ response: CanonicalCurbResponse; observation: AggregatedLocation | null }> => {
+        const observed = lastGpsSampleRef.current;
+        const seed = observed && observed.lat === parked.lat && observed.lng === parked.lng ? observed : undefined;
+        let burst: AggregatedLocation;
+        try {
+            burst = await collectLocationBurst({ seed });
+        } catch {
+            return {
+                response: { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' },
+                observation: null,
+            };
+        }
+        const observation = acceptNewParkedObservation(burst);
+        if (!observation) {
+            return {
+                response: { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' },
+                observation: null,
+            };
+        }
+        const callable = httpsCallable(getFunctions(getApp(), 'us-central1'), 'createSegmentFromSweepNYC');
+        const response = await resolveCanonicalCurbWithLocation({
+            collectLocation: async () => observation,
+            invoke: async request => (await callable(request)).data,
+        });
+        return { response, observation };
+    }, []);
 
     const matchNearestSegment = async (userLat: number, userLng: number, simulatedQa = false) => {
         const locationRequest = simulatedQa && streetIntelQaProbe
@@ -1064,6 +1128,11 @@ export const MapView: React.FC<MapViewProps> = ({
     const handleCanonicalCurbSelection = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'ambiguous'
             || !savedSpot.curbSelector || curbSelectionInFlightRef.current) return;
+        if (!readFreshParkedObservation(savedSpot.sessionId)) {
+            setParkedRefreshNotice(true);
+            return;
+        }
+        setParkedRefreshNotice(false);
         setCurbSelectionLoading(true);
         try {
             await runCurbSelectionAttempt({
@@ -1075,16 +1144,21 @@ export const MapView: React.FC<MapViewProps> = ({
                 currentEpoch: () => spotEpochRef.current,
                 bumpEpoch: () => ++spotEpochRef.current,
                 commit: commitSpotIfCurrent,
-                request: (candidateToken) => requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken),
+                request: (candidateToken) => invokeParkedSessionCurb(savedSpot.sessionId, candidateToken),
             });
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [requestCanonicalCurb, savedSpot]);
+    }, [invokeParkedSessionCurb, savedSpot]);
 
     const handleSideConfirmation = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required'
             || !savedSpot.curbSideConfirmation || curbSelectionInFlightRef.current) return;
+        if (!readFreshParkedObservation(savedSpot.sessionId)) {
+            setParkedRefreshNotice(true);
+            return;
+        }
+        setParkedRefreshNotice(false);
         setCurbSelectionLoading(true);
         try {
             await runCurbSelectionAttempt({
@@ -1096,12 +1170,12 @@ export const MapView: React.FC<MapViewProps> = ({
                 currentEpoch: () => spotEpochRef.current,
                 bumpEpoch: () => ++spotEpochRef.current,
                 commit: commitSpotIfCurrent,
-                request: (candidateToken) => requestCanonicalCurb(savedSpot.lat, savedSpot.lng, candidateToken),
+                request: (candidateToken) => invokeParkedSessionCurb(savedSpot.sessionId, candidateToken),
             });
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [requestCanonicalCurb, savedSpot]);
+    }, [invokeParkedSessionCurb, savedSpot]);
 
     const handleSideConfirmationCancel = useCallback(() => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required') return;
@@ -1126,14 +1200,19 @@ export const MapView: React.FC<MapViewProps> = ({
     const [retryingStreetIntel, setRetryingStreetIntel] = useState(false);
     const handleRetryStreetIntel = useCallback(async () => {
         if (!savedSpot || retryStreetIntelInFlightRef.current) return;
-        const epoch = ++spotEpochRef.current;
         const sessionId = savedSpot.sessionId;
+        if (!readFreshParkedObservation(sessionId)) {
+            setParkedRefreshNotice(true);
+            return;
+        }
+        setParkedRefreshNotice(false);
+        const epoch = ++spotEpochRef.current;
         const requestId = ++streetIntelRequestRef.current;
         inFlightStreetIntelSessionRef.current = sessionId;
         retryStreetIntelInFlightRef.current = true;
         setRetryingStreetIntel(true);
         try {
-            const response = await lookupQualifiedParkedCurb({ lat: savedSpot.lat, lng: savedSpot.lng }, sessionId);
+            const response = await invokeParkedSessionCurb(sessionId);
             if (requestId !== streetIntelRequestRef.current) return;
             commitSpotIfCurrent(epoch, sessionId, {
                 ...canonicalResponseFields(response),
@@ -1158,7 +1237,7 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [savedSpot]);
+    }, [invokeParkedSessionCurb, savedSpot]);
 
     const writeCleaningReminder = async (safeUntil: Date | null, enabled: boolean, streetName: string | null) => {
         if (!safeUntil || !enabled || !auth.currentUser || !streetName) return;
@@ -1201,6 +1280,7 @@ export const MapView: React.FC<MapViewProps> = ({
         streetIntelRequestRef.current += 1;
         retryStreetIntelInFlightRef.current = false;
         parkedFixRef.current.clear();
+        qualifyingSessionRef.current = null;
         savedSpotSession.end();
         if (auth.currentUser) {
             setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), { active: false }, { merge: true }).catch(() => {});
@@ -1764,6 +1844,7 @@ export const MapView: React.FC<MapViewProps> = ({
         departureTime: Date | null,
         location: { lat: number; lng: number; address: string },
         pingId: string,
+        editedPingId: string | null,
     ) => {
         if (!isLeavingLaterDeparture(departureTime) || !user) return;
         const runParkedStreetIntel = async (epoch: number, sessionId: string, lat: number, lng: number) => {
@@ -1772,10 +1853,11 @@ export const MapView: React.FC<MapViewProps> = ({
             inFlightStreetIntelSessionRef.current = sessionId;
             retryStreetIntelInFlightRef.current = true;
             try {
-                const response = await lookupQualifiedParkedCurb({ lat, lng }, sessionId);
+                const lookedUp = await lookupQualifiedParkedCurb({ lat, lng }, sessionId);
                 if (requestId !== streetIntelRequestRef.current) return;
+                if (lookedUp.observation) rememberParkedObservation(sessionId, lookedUp.observation);
                 commitSpotIfCurrent(epoch, sessionId, {
-                    ...canonicalResponseFields(response),
+                    ...canonicalResponseFields(lookedUp.response),
                     curbRefreshAttempted: true,
                 });
             } catch {
@@ -1789,24 +1871,38 @@ export const MapView: React.FC<MapViewProps> = ({
                     curbRefreshAttempted: true,
                 });
             } finally {
-                if (requestId === streetIntelRequestRef.current) retryStreetIntelInFlightRef.current = false;
+                if (requestId === streetIntelRequestRef.current) {
+                    retryStreetIntelInFlightRef.current = false;
+                    if (inFlightStreetIntelSessionRef.current === sessionId) inFlightStreetIntelSessionRef.current = null;
+                    if (qualifyingSessionRef.current === sessionId) qualifyingSessionRef.current = null;
+                    const current = savedSpotSession.current();
+                    if (current?.sessionId === sessionId && current.curbResolutionStatus === 'resolving') {
+                        commitSpotIfCurrent(epoch, sessionId, {
+                            ...canonicalResponseFields({
+                                protocolVersion: 2,
+                                status: 'unsupported',
+                                reason: 'source_unavailable',
+                            }),
+                            curbRefreshAttempted: true,
+                        });
+                    }
+                }
             }
         };
 
         const existing = savedSpotSession.current();
-        const plan = leavingLaterAttachment(existing, location);
-        if (plan === 'link_only' && existing) {
+        const plan = leavingLaterSessionPlan({ existing, editedPingId });
+        if (plan === 'leave_unchanged') return;
+        if (plan === 'preserve_session' && existing) {
             savedSpotSession.linkPing(existing.sessionId, pingId);
-            if (shouldStartStreetIntel(plan, existing)) {
-                const epoch = ++spotEpochRef.current;
-                void runParkedStreetIntel(epoch, existing.sessionId, location.lat, location.lng);
-            }
             setShowSessionSheet(true);
             return;
         }
+        parkedFixRef.current.delete(existing?.sessionId ?? '');
         const epoch = ++spotEpochRef.current;
-        streetIntelRequestRef.current += 1;
         const sessionId = crypto.randomUUID();
+        qualifyingSessionRef.current = sessionId;
+        streetIntelRequestRef.current += 1;
         const created = savedSpotSession.create(resolvingSpotForLeavingLater(user.id, {
             lat: location.lat,
             lng: location.lng,
@@ -1815,7 +1911,10 @@ export const MapView: React.FC<MapViewProps> = ({
             linkedPingId: pingId,
             savedAt: Date.now(),
         }));
-        if (!created) return;
+        if (!created) {
+            if (qualifyingSessionRef.current === sessionId) qualifyingSessionRef.current = null;
+            return;
+        }
         setShowSessionSheet(true);
         void runParkedStreetIntel(epoch, sessionId, location.lat, location.lng);
     };
@@ -1941,6 +2040,16 @@ export const MapView: React.FC<MapViewProps> = ({
                 const mode = departureTime ? 'leaving_later' : 'leaving_now';
                 setMyCarPingSuccess(mode);
                 setMyCarDepartureLoading(false);
+                if (isLeavingLaterDeparture(departureTime)) {
+                    const published = savedSpotSession.current();
+                    const publishPlan = savedSessionPublishStreetIntel({
+                        curbResolutionStatus: published?.curbResolutionStatus ?? null,
+                        streetIntelStatus: published?.streetIntelStatus ?? null,
+                        lookupInFlight: inFlightStreetIntelSessionRef.current === published?.sessionId,
+                    });
+                    if (publishPlan === 'needs_fresh_verification') setParkedRefreshNotice(true);
+                    setShowSessionSheet(true);
+                }
                 // Leaving now changes the Ping. The parked session stays until the driver ends it.
                 setTimeout(() => {
                     setShowDepartureSheet(false);
@@ -2007,7 +2116,7 @@ export const MapView: React.FC<MapViewProps> = ({
             });
             if (decision === 'attach_later') {
                 try {
-                    attachLeavingLaterParkingSession(departureTime, { lat, lng, address }, pingId);
+                    attachLeavingLaterParkingSession(departureTime, { lat, lng, address }, pingId, editedPingId);
                 } catch (error) {
                     console.warn('[Ping] parking session was not attached', (error as { code?: string })?.code ?? 'unknown');
                 }
@@ -2580,9 +2689,6 @@ export const MapView: React.FC<MapViewProps> = ({
                                 {parkedIdentity?.street && (
                                     <p className="pq-mycar-hero-address">{t('active_ping.street')}: {parkedIdentity.street}</p>
                                 )}
-                                {parkedIdentity?.crossStreets && (
-                                    <p className="pq-mycar-hero-status">{t('active_ping.cross_streets')}: {parkedIdentity.crossStreets}</p>
-                                )}
                                 {parkedIdentity?.curbSide && (
                                     <p className="pq-mycar-hero-status">{t('active_ping.curb_side')}: {parkedIdentity.curbSide}</p>
                                 )}
@@ -2703,6 +2809,9 @@ export const MapView: React.FC<MapViewProps> = ({
                             </div>
                         ) : (
                             <StreetIntelligenceUnavailableCard />
+                        )}
+                        {parkedRefreshNotice && (
+                            <p className="pq-mycar-intel-reason" role="status">{t('active_ping.fresh_location_required')}</p>
                         )}
                         </section>
 
@@ -3637,15 +3746,14 @@ export const MapView: React.FC<MapViewProps> = ({
                                 }}
                             />
                         )}
-                        {userLocation && (
-                            <button
-                                onClick={handleLocateMe}
-                                className="map-control-button pointer-events-auto flex items-center justify-center transition-all active:scale-90"
-                                title="Locate Me"
-                            >
-                                <Locate size={22} className="text-[var(--color-accent)]" />
-                            </button>
-                        )}
+                        <button
+                            onClick={handleLocateMe}
+                            className="map-control-button pointer-events-auto flex items-center justify-center transition-all active:scale-90"
+                            title="Locate Me"
+                            aria-label="Locate Me"
+                        >
+                            <Locate size={22} className="text-[var(--color-accent)]" />
+                        </button>
                     </div>
 
                     {/* Durable handoff recovery stays reachable even after occupied Pings leave the public map feed. */}

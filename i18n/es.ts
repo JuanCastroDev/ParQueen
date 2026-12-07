@@ -142,6 +142,7 @@ const es: Record<string, string> = {
     'active_ping.end_parking_body': 'Esto termina tu sesión privada. Tu Ping sigue compartido hasta que dejes de compartirlo.',
     'active_ping.end_and_stop': 'Terminar estacionamiento y dejar de compartir',
     'active_ping.legacy_note': 'Este lugar guardado sigue siendo privado. Crear un Ping es una decisión aparte.',
+    'active_ping.fresh_location_required': 'Volver a comprobar requiere una lectura reciente donde está el auto. Tu ubicación actual no se usa, y la información que ya se muestra permanece.',
     'time_picker.hour': 'Hora',
     'time_picker.minute': 'Minuto',
     'time_picker.increase_hour': 'Aumentar hora',

@@ -30,7 +30,9 @@ describe('unified Ping and Street Intelligence wiring', () => {
 
   it('checks again with the parked coordinates and ignores a stale response', () => {
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
-    expect(retry).toContain('lookupQualifiedParkedCurb({ lat: savedSpot.lat, lng: savedSpot.lng }, sessionId)');
+    expect(retry).toContain('invokeParkedSessionCurb(sessionId)');
+    expect(retry).toContain('setParkedRefreshNotice(true)');
+    expect(retry).not.toContain('collectLocationBurst');
     expect(retry).not.toContain('userLocation');
     expect(retry).toContain('if (requestId !== streetIntelRequestRef.current) return;');
     const end = between('const endSession = () =>', 'const isNearSavedSpot');
@@ -57,6 +59,15 @@ describe('unified Ping and Street Intelligence wiring', () => {
     expect(action).not.toContain('handleMyCarPing');
     expect(action).not.toContain('attachLeavingLaterParkingSession');
     expect(source).toContain("sessionRole: linkedLeavingLater ? 'leaving_later' : savedSpot ? 'legacy' : null");
+  });
+
+  it('keeps Locate Me available before a GPS fix arrives', () => {
+    const controls = between('{streetIntelQaProbe && userLocation && (', 'handoffRecoveryCardRendered &&');
+    expect(controls).toContain('title="Locate Me"');
+    expect(controls).toContain('aria-label="Locate Me"');
+    expect(controls).not.toContain('data-tour="my-car"');
+    const locateButton = controls.slice(controls.indexOf('title="Locate Me"') - 180, controls.indexOf('title="Locate Me"'));
+    expect(locateButton).not.toContain('{userLocation && (');
   });
 });
 

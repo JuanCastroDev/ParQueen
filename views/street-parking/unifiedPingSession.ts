@@ -1,5 +1,6 @@
 import {
   isCanonicalLocationReady,
+  LOCATION_BURST_POLICY,
   type AggregatedLocation,
 } from '../../utils/locationBurst';
 import type { CurbResolutionStatus, SavedSpot, StreetIntelStatus } from '../../utils/savedSpot';
@@ -15,8 +16,7 @@ export function shouldAttachStreetIntelligence(departureTime: Date | null, now =
 }
 
 /**
- * Check again and the automatic lookup always use the parked coordinates.
- * The driver's current GPS is ignored so a later lookup cannot move the car.
+ * Check again names the parked coordinates. It does not adopt the driver's current GPS.
  */
 export function checkAgainLocation<T extends { lat: number; lng: number }>(
   parked: T,
@@ -25,50 +25,71 @@ export function checkAgainLocation<T extends { lat: number; lng: number }>(
   return { lat: parked.lat, lng: parked.lng };
 }
 
-const SAME_PLACE_METERS = 30;
+export type LeavingLaterSessionPlan = 'new_session' | 'preserve_session' | 'leave_unchanged';
 
 /**
- * A measured burst may be sent for this parked place only when it is ready
- * and centered on that place. A one-sample coordinate is not ready, and a
- * burst taken somewhere else is not this car.
+ * A departure-time edit of the linked Ping keeps that parking session.
+ * Any other Leaving later Ping is a new session. Proximity is not identity,
+ * so a nearby capture does not inherit the previous curb.
  */
-export function burstMatchesParkedPlace(
-  burst: AggregatedLocation | null,
-  parked: { lat: number; lng: number },
-): burst is AggregatedLocation {
-  return !!burst && isCanonicalLocationReady(burst) && sameParkedLocation(burst, parked);
+export function leavingLaterSessionPlan(input: {
+  existing: { linkedPingId: string | null } | null;
+  editedPingId: string | null;
+}): LeavingLaterSessionPlan {
+  if (input.editedPingId) {
+    return input.existing?.linkedPingId === input.editedPingId ? 'preserve_session' : 'leave_unchanged';
+  }
+  return 'new_session';
 }
 
-/** Check again resubmits the qualified parked fix. It does not rebuild one from a new GPS reading. */
-export function replayableParkedFix(
-  parked: { lat: number; lng: number },
-  fix: AggregatedLocation | null | undefined,
+export interface ParkedObservation {
+  ownerUid: string;
+  sessionId: string;
+  observedAtMs: number;
+  aggregate: AggregatedLocation;
+}
+
+/** A new burst is usable only when the existing location-quality gate accepts it. */
+export function acceptNewParkedObservation(burst: AggregatedLocation | null): AggregatedLocation | null {
+  if (!isCanonicalLocationReady(burst)) return null;
+  return burst;
+}
+
+/**
+ * Check again, candidate selection, and side confirmation may resubmit only the
+ * observation captured for this session and account, and only while that
+ * observation is still inside the existing sample freshness window.
+ */
+export function freshParkedObservation(
+  observation: ParkedObservation | null | undefined,
+  input: { ownerUid: string | null; sessionId: string; now: number },
 ): AggregatedLocation | null {
-  if (!burstMatchesParkedPlace(fix ?? null, parked)) return null;
-  return fix ?? null;
+  if (!observation || !input.ownerUid) return null;
+  if (observation.ownerUid !== input.ownerUid || observation.sessionId !== input.sessionId) return null;
+  if (!isCanonicalLocationReady(observation.aggregate)) return null;
+  const ageMs = input.now - observation.observedAtMs;
+  if (ageMs < 0 || ageMs > LOCATION_BURST_POLICY.maximumSampleAgeMs) return null;
+  return observation.aggregate;
 }
 
-export function sameParkedLocation(
-  a: { lat: number; lng: number },
-  b: { lat: number; lng: number },
-): boolean {
-  const dLat = (a.lat - b.lat) * 111_320;
-  const dLng = (a.lng - b.lng) * 111_320 * Math.cos((a.lat * Math.PI) / 180);
-  return Math.hypot(dLat, dLng) <= SAME_PLACE_METERS;
+export type SavedSessionPublish = 'keep' | 'wait_for_lookup' | 'needs_fresh_verification';
+
+/** Publishing a saved session does not replace its parked place or its stored street information. */
+export function savedSessionPublishStreetIntel(input: {
+  curbResolutionStatus: CurbResolutionStatus | null;
+  streetIntelStatus: StreetIntelStatus | null;
+  lookupInFlight: boolean;
+}): SavedSessionPublish {
+  if (!streetIntelNeedsInitialLookup(input.curbResolutionStatus, input.streetIntelStatus)) return 'keep';
+  return input.lookupInFlight ? 'wait_for_lookup' : 'needs_fresh_verification';
 }
 
-export type LeavingLaterAttachment = 'create' | 'link_only' | 'replace';
-
-/**
- * Same parked place keeps the session and its street information.
- * A different place replaces the session so the previous block's rules cannot linger.
- */
-export function leavingLaterAttachment(
-  existing: { lat: number; lng: number } | null,
-  next: { lat: number; lng: number },
-): LeavingLaterAttachment {
-  if (!existing) return 'create';
-  return sameParkedLocation(existing, next) ? 'link_only' : 'replace';
+/** A restored resolving session has no request left to finish. Settle it instead of spinning. */
+export function interruptedResolvingShouldSettle(input: {
+  curbResolutionStatus: CurbResolutionStatus | null;
+  lookupInFlight: boolean;
+}): boolean {
+  return input.curbResolutionStatus === 'resolving' && !input.lookupInFlight;
 }
 
 /** A session that already has a lookup result is not queried again just because the departure time changed. */
@@ -86,12 +107,8 @@ export function streetIntelNeedsInitialLookup(
   return true;
 }
 
-export function shouldStartStreetIntel(
-  plan: LeavingLaterAttachment,
-  existing: { curbResolutionStatus: CurbResolutionStatus | null; streetIntelStatus: StreetIntelStatus | null } | null,
-): boolean {
-  if (plan === 'link_only') return streetIntelNeedsInitialLookup(existing?.curbResolutionStatus ?? null, existing?.streetIntelStatus ?? null);
-  return true;
+export function shouldStartStreetIntel(plan: LeavingLaterSessionPlan): boolean {
+  return plan === 'new_session';
 }
 
 export type PingReplaceDecision = 'attach_later' | 'relink_same_session' | 'none';
@@ -192,26 +209,23 @@ export function resolvingSpotForLeavingLater(
 
 export interface ParkedIdentity {
   street: string | null;
-  crossStreets: string | null;
   curbSide: string | null;
 }
 
-/** Shows only identity the canonical response or the driver already confirmed. */
+/**
+ * Street name and curb side come from a resolved curb or a driver confirmation.
+ * Selector candidates are possible streets, not verified cross streets.
+ */
 export function parkedIdentityLines(spot: Pick<SavedSpot,
-  'segmentStreetName' | 'confirmedParkingSide' | 'parkingSide' | 'sideConfidence' | 'curbSideConfirmation' | 'curbSelector'
+  'segmentStreetName' | 'confirmedParkingSide' | 'parkingSide' | 'sideConfidence' | 'curbSideConfirmation'
 >): ParkedIdentity {
   const street = spot.segmentStreetName?.trim()
     || spot.curbSideConfirmation?.streetName?.trim()
     || null;
-  const candidateNames = (spot.curbSelector?.candidates ?? [])
-    .map(candidate => candidate.streetName?.trim())
-    .filter((name): name is string => !!name);
-  const uniqueNames = [...new Set(candidateNames)];
   const curbSide = spot.confirmedParkingSide
     || (spot.sideConfidence === 'high' ? spot.parkingSide : null);
   return {
     street,
-    crossStreets: uniqueNames.length >= 2 ? uniqueNames.join(' · ') : null,
     curbSide: curbSide?.trim() || null,
   };
 }

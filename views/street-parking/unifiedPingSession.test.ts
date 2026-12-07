@@ -1,23 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import type { SavedSpot } from '../../utils/savedSpot';
+import { LOCATION_BURST_POLICY, type AggregatedLocation } from '../../utils/locationBurst';
 import {
-  burstMatchesParkedPlace,
+  acceptNewParkedObservation,
   checkAgainLocation,
+  freshParkedObservation,
+  interruptedResolvingShouldSettle,
   isLeavingLaterDeparture,
   isLegacySavedSession,
-  leavingLaterAttachment,
+  leavingLaterSessionPlan,
   leavingNowDiscardsParkingInformation,
   parkedIdentityLines,
-  replayableParkedFix,
   parkingSessionVisibleTo,
   pingCancellationEndsParkingSession,
   relinkAfterPingReplace,
   resolvingSpotForLeavingLater,
+  savedSessionPublishStreetIntel,
   shouldAttachStreetIntelligence,
   shouldAutoPublishLegacySession,
   shouldStartStreetIntel,
   streetIntelNeedsInitialLookup,
   streetIntelResponseIsCurrent,
+  type ParkedObservation,
 } from './unifiedPingSession';
 
 const later = new Date('2026-12-07T18:00:00');
@@ -32,22 +35,24 @@ describe('Leaving later Ping session', () => {
     expect(shouldAttachStreetIntelligence(new Date(now - 1000), now)).toBe(false);
   });
 
-  it('creates a session for a new place, keeps one for the same place, and replaces a different place', () => {
-    expect(leavingLaterAttachment(null, { lat: 40.7, lng: -74 })).toBe('create');
-    const parked = { lat: 40.7308, lng: -73.9975 };
-    expect(leavingLaterAttachment(parked, { lat: parked.lat + 0.00001, lng: parked.lng })).toBe('link_only');
-    expect(leavingLaterAttachment(parked, { lat: parked.lat + 0.01, lng: parked.lng })).toBe('replace');
+  it('preserves a departure-time edit and does not treat a nearby point as the same curb', () => {
+    const parked = { linkedPingId: 'ping-1' };
+    expect(leavingLaterSessionPlan({ existing: parked, editedPingId: 'ping-1' })).toBe('preserve_session');
+    expect(leavingLaterSessionPlan({ existing: parked, editedPingId: null })).toBe('new_session');
+    expect(leavingLaterSessionPlan({ existing: { linkedPingId: null }, editedPingId: null })).toBe('new_session');
+    expect(leavingLaterSessionPlan({ existing: parked, editedPingId: 'other-ping' })).toBe('leave_unchanged');
+    expect(leavingLaterSessionPlan({ existing: null, editedPingId: 'other-ping' })).toBe('leave_unchanged');
+    expect(shouldStartStreetIntel('preserve_session')).toBe(false);
+    expect(shouldStartStreetIntel('new_session')).toBe(true);
+    expect(shouldStartStreetIntel('leave_unchanged')).toBe(false);
   });
 
-  it('does not restart a lookup when the departure time changes on the same place', () => {
+  it('does not restart a lookup when the departure time changes on the same session', () => {
     expect(streetIntelNeedsInitialLookup('high_confidence', 'found')).toBe(false);
     expect(streetIntelNeedsInitialLookup('unsupported', 'unavailable')).toBe(false);
     expect(streetIntelNeedsInitialLookup('side_confirmation_required', null)).toBe(false);
     expect(streetIntelNeedsInitialLookup(null, null)).toBe(true);
     expect(streetIntelNeedsInitialLookup('resolving', null)).toBe(true);
-    expect(shouldStartStreetIntel('link_only', { curbResolutionStatus: 'high_confidence', streetIntelStatus: 'found' })).toBe(false);
-    expect(shouldStartStreetIntel('replace', { curbResolutionStatus: 'high_confidence', streetIntelStatus: 'found' })).toBe(true);
-    expect(shouldStartStreetIntel('create', null)).toBe(true);
   });
 
   it('keeps the parking session when a linked Ping is edited to Leaving now', () => {
@@ -96,17 +101,33 @@ describe('Check again and stale responses', () => {
     const gps = { lat: 40.75, lng: -73.98 };
     expect(checkAgainLocation(parked, gps)).toEqual({ lat: parked.lat, lng: parked.lng });
     expect(checkAgainLocation(parked, null)).toEqual({ lat: parked.lat, lng: parked.lng });
-    const qualified = {
+    const qualified: AggregatedLocation = {
       lat: parked.lat,
       lng: parked.lng,
       accuracyMeters: 8,
       sampleCount: 3,
       consistencyMeters: 2,
     };
-    expect(replayableParkedFix(parked, qualified)).toEqual(qualified);
-    expect(replayableParkedFix(parked, { ...qualified, lat: gps.lat, lng: gps.lng })).toBeNull();
-    expect(burstMatchesParkedPlace({ ...qualified, sampleCount: 1 }, parked)).toBe(false);
-    expect(burstMatchesParkedPlace({ ...qualified, lat: gps.lat, lng: gps.lng }, parked)).toBe(false);
+    const observation: ParkedObservation = {
+      ownerUid: 'driver-a',
+      sessionId: 'session-1',
+      observedAtMs: now,
+      aggregate: qualified,
+    };
+    expect(acceptNewParkedObservation(qualified)).toEqual(qualified);
+    expect(acceptNewParkedObservation({ ...qualified, sampleCount: 1 })).toBeNull();
+    expect(freshParkedObservation(observation, { ownerUid: 'driver-a', sessionId: 'session-1', now })).toEqual(qualified);
+    expect(freshParkedObservation(observation, {
+      ownerUid: 'driver-a',
+      sessionId: 'session-1',
+      now: now + LOCATION_BURST_POLICY.maximumSampleAgeMs + 1,
+    })).toBeNull();
+    expect(freshParkedObservation(observation, { ownerUid: 'driver-b', sessionId: 'session-1', now })).toBeNull();
+    expect(freshParkedObservation(observation, { ownerUid: 'driver-a', sessionId: 'session-2', now })).toBeNull();
+    expect(freshParkedObservation(
+      { ...observation, aggregate: { ...qualified, lat: gps.lat, lng: gps.lng } },
+      { ownerUid: 'driver-a', sessionId: 'session-1', now },
+    )).toEqual({ ...qualified, lat: gps.lat, lng: gps.lng });
   });
 
   it('drops a response after the session ends, changes, or a newer request starts', () => {
@@ -157,30 +178,44 @@ describe('parked identity', () => {
     };
     expect(parkedIdentityLines(base)).toEqual({
       street: 'Melville Street',
-      crossStreets: null,
       curbSide: null,
     });
     expect(parkedIdentityLines({ ...base, sideConfidence: 'high' }).curbSide).toBe('North');
     expect(parkedIdentityLines({ ...base, confirmedParkingSide: 'South', sideConfidence: 'low' }).curbSide).toBe('South');
   });
 
-  it('shows cross streets only from the canonical selector candidates', () => {
+  it('does not present selector candidates as cross streets', () => {
     const lines = parkedIdentityLines({
       segmentStreetName: null,
       parkingSide: null,
       confirmedParkingSide: null,
       sideConfidence: 'unknown',
-      curbSideConfirmation: null,
-      curbSelector: {
-        center: { lat: 40.7, lng: -74 },
-        candidates: [
-          { token: 'a', streetName: 'Melville Street', stroke: { type: 'MultiLineString', coordinates: [] } },
-          { token: 'b', streetName: 'Canton Avenue', stroke: { type: 'MultiLineString', coordinates: [] } },
-        ],
-      },
-    } as Pick<SavedSpot, 'segmentStreetName' | 'confirmedParkingSide' | 'parkingSide' | 'sideConfidence' | 'curbSideConfirmation' | 'curbSelector'>);
-    expect(lines.street).toBeNull();
-    expect(lines.crossStreets).toBe('Melville Street · Canton Avenue');
-    expect(lines.curbSide).toBeNull();
+      curbSideConfirmation: { streetName: 'Melville Street' } as never,
+    });
+    expect(lines.street).toBe('Melville Street');
+    expect(lines).not.toHaveProperty('crossStreets');
+  });
+});
+
+describe('restart and saved-session publication', () => {
+  it('keeps stored street information when a saved session is published and settles an interrupted lookup', () => {
+    expect(savedSessionPublishStreetIntel({
+      curbResolutionStatus: 'high_confidence',
+      streetIntelStatus: 'found',
+      lookupInFlight: false,
+    })).toBe('keep');
+    expect(savedSessionPublishStreetIntel({
+      curbResolutionStatus: 'resolving',
+      streetIntelStatus: null,
+      lookupInFlight: true,
+    })).toBe('wait_for_lookup');
+    expect(savedSessionPublishStreetIntel({
+      curbResolutionStatus: null,
+      streetIntelStatus: null,
+      lookupInFlight: false,
+    })).toBe('needs_fresh_verification');
+    expect(interruptedResolvingShouldSettle({ curbResolutionStatus: 'resolving', lookupInFlight: false })).toBe(true);
+    expect(interruptedResolvingShouldSettle({ curbResolutionStatus: 'resolving', lookupInFlight: true })).toBe(false);
+    expect(interruptedResolvingShouldSettle({ curbResolutionStatus: 'high_confidence', lookupInFlight: false })).toBe(false);
   });
 });
