@@ -23,15 +23,14 @@ describe('unified Ping and Street Intelligence wiring', () => {
     expect(save).toContain('attachLeavingLaterParkingSession(departureTime,');
     expect(occurrences(save, 'noteCommittedPing(')).toBe(3);
     const attach = between('const attachLeavingLaterParkingSession =', 'const handleMyCarPing = async');
-    expect(attach.indexOf('if (!isLeavingLaterDeparture(departureTime) || !user) return;')).toBeLessThan(attach.indexOf('requestCanonicalCurb'));
-    expect(attach).toContain('PARKED_LOCATION_CAPTURE_BURST');
+    expect(attach.indexOf('if (!isLeavingLaterDeparture(departureTime) || !user) return;')).toBeLessThan(attach.indexOf('lookupQualifiedParkedCurb'));
     expect(attach).toContain('resolvingSpotForLeavingLater(user.id,');
     expect(attach).not.toContain('publishMyCarPing');
   });
 
   it('checks again with the parked coordinates and ignores a stale response', () => {
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
-    expect(retry).toContain('requestCanonicalCurb(savedSpot.lat, savedSpot.lng, undefined, PARKED_LOCATION_CAPTURE_BURST)');
+    expect(retry).toContain('lookupQualifiedParkedCurb({ lat: savedSpot.lat, lng: savedSpot.lng }, sessionId)');
     expect(retry).not.toContain('userLocation');
     expect(retry).toContain('if (requestId !== streetIntelRequestRef.current) return;');
     const end = between('const endSession = () =>', 'const isNearSavedSpot');

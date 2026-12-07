@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { SavedSpot } from '../../utils/savedSpot';
 import {
+  burstMatchesParkedPlace,
   checkAgainLocation,
   isLeavingLaterDeparture,
   isLegacySavedSession,
   leavingLaterAttachment,
   leavingNowDiscardsParkingInformation,
-  PARKED_LOCATION_CAPTURE_BURST,
   parkedIdentityLines,
+  replayableParkedFix,
   parkingSessionVisibleTo,
   pingCancellationEndsParkingSession,
   relinkAfterPingReplace,
@@ -95,7 +96,17 @@ describe('Check again and stale responses', () => {
     const gps = { lat: 40.75, lng: -73.98 };
     expect(checkAgainLocation(parked, gps)).toEqual({ lat: parked.lat, lng: parked.lng });
     expect(checkAgainLocation(parked, null)).toEqual({ lat: parked.lat, lng: parked.lng });
-    expect(PARKED_LOCATION_CAPTURE_BURST).toBe(false);
+    const qualified = {
+      lat: parked.lat,
+      lng: parked.lng,
+      accuracyMeters: 8,
+      sampleCount: 3,
+      consistencyMeters: 2,
+    };
+    expect(replayableParkedFix(parked, qualified)).toEqual(qualified);
+    expect(replayableParkedFix(parked, { ...qualified, lat: gps.lat, lng: gps.lng })).toBeNull();
+    expect(burstMatchesParkedPlace({ ...qualified, sampleCount: 1 }, parked)).toBe(false);
+    expect(burstMatchesParkedPlace({ ...qualified, lat: gps.lat, lng: gps.lng }, parked)).toBe(false);
   });
 
   it('drops a response after the session ends, changes, or a newer request starts', () => {

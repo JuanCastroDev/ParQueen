@@ -1,3 +1,7 @@
+import {
+  isCanonicalLocationReady,
+  type AggregatedLocation,
+} from '../../utils/locationBurst';
 import type { CurbResolutionStatus, SavedSpot, StreetIntelStatus } from '../../utils/savedSpot';
 
 /** Leaving later is a future departure. Leaving now passes null and stays a share-only Ping. */
@@ -21,10 +25,28 @@ export function checkAgainLocation<T extends { lat: number; lng: number }>(
   return { lat: parked.lat, lng: parked.lng };
 }
 
-/** Passed to the canonical curb request so it does not collect a fresh GPS burst. */
-export const PARKED_LOCATION_CAPTURE_BURST = false;
-
 const SAME_PLACE_METERS = 30;
+
+/**
+ * A measured burst may be sent for this parked place only when it is ready
+ * and centered on that place. A one-sample coordinate is not ready, and a
+ * burst taken somewhere else is not this car.
+ */
+export function burstMatchesParkedPlace(
+  burst: AggregatedLocation | null,
+  parked: { lat: number; lng: number },
+): burst is AggregatedLocation {
+  return !!burst && isCanonicalLocationReady(burst) && sameParkedLocation(burst, parked);
+}
+
+/** Check again resubmits the qualified parked fix. It does not rebuild one from a new GPS reading. */
+export function replayableParkedFix(
+  parked: { lat: number; lng: number },
+  fix: AggregatedLocation | null | undefined,
+): AggregatedLocation | null {
+  if (!burstMatchesParkedPlace(fix ?? null, parked)) return null;
+  return fix ?? null;
+}
 
 export function sameParkedLocation(
   a: { lat: number; lng: number },

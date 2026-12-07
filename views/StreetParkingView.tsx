@@ -27,7 +27,7 @@ import {
     nextArrivalReading,
     type ArrivalLocationReading,
 } from './street-parking/arrivalLocation';
-import { aggregateLocationSamples, collectLocationBurst, readStreetIntelQaBurstTiming, retainedCanonicalLocation, type LocationSample } from '../utils/locationBurst';
+import { aggregateLocationSamples, collectLocationBurst, readStreetIntelQaBurstTiming, retainedCanonicalLocation, type AggregatedLocation, type LocationSample } from '../utils/locationBurst';
 import { streetIntelQaBuild } from '../utils/demoFirebase';
 import { streetIntelClientFeaturesEnabled } from '../utils/streetIntelClientFeatures';
 import { filterAuthoritativeRules, segmentAllowsAuthoritativeRead } from '../utils/canonicalCurbWriteAuthority';
@@ -110,12 +110,14 @@ import { LoadingScreen } from '../components/LoadingScreen';
 import { shouldShowMapPrimaryNavigation } from './street-parking/mobileNavigationVisibility';
 import { getMapContextChip } from './street-parking/mapContextChip';
 import {
+    burstMatchesParkedPlace,
     isLeavingLaterDeparture,
     leavingLaterAttachment,
-    PARKED_LOCATION_CAPTURE_BURST,
     parkedIdentityLines,
     relinkAfterPingReplace,
+    replayableParkedFix,
     resolvingSpotForLeavingLater,
+    sameParkedLocation,
     shouldStartStreetIntel,
 } from './street-parking/unifiedPingSession';
 import { isHandoffRecoveryCardRendered } from './street-parking/handoffRecoveryCard';
@@ -246,6 +248,7 @@ export const MapView: React.FC<MapViewProps> = ({
     const retryStreetIntelInFlightRef = useRef(false);
     const streetIntelRequestRef = useRef(0);
     const inFlightStreetIntelSessionRef = useRef<string | null>(null);
+    const parkedFixRef = useRef(new Map<string, AggregatedLocation>());
 
     // Show first-run tutorial once map is ready and user is authenticated
     useEffect(() => {
@@ -595,6 +598,33 @@ export const MapView: React.FC<MapViewProps> = ({
             },
             candidateToken,
             signal: controller.signal,
+        });
+    }, []);
+
+    // A qualified fix is remembered only for this app session. It is not written
+    // to device storage. Check again resubmits that fix. A new burst is used
+    // only when it is centered on the parked place, so current GPS cannot move the car.
+    const lookupQualifiedParkedCurb = useCallback(async (
+        parked: { lat: number; lng: number },
+        sessionId: string,
+    ): Promise<CanonicalCurbResponse> => {
+        const replay = replayableParkedFix(parked, parkedFixRef.current.get(sessionId));
+        let qualified = replay;
+        if (!qualified) {
+            const observed = lastGpsSampleRef.current;
+            const seed = observed && sameParkedLocation(observed, parked) ? observed : undefined;
+            const burst = await collectLocationBurst({ seed });
+            qualified = burstMatchesParkedPlace(burst, parked) ? burst : null;
+        }
+        if (!qualified) {
+            return { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' };
+        }
+        const fix = qualified;
+        parkedFixRef.current.set(sessionId, fix);
+        const callable = httpsCallable(getFunctions(getApp(), 'us-central1'), 'createSegmentFromSweepNYC');
+        return resolveCanonicalCurbWithLocation({
+            collectLocation: async () => fix,
+            invoke: async request => (await callable(request)).data,
         });
     }, []);
 
@@ -1103,8 +1133,7 @@ export const MapView: React.FC<MapViewProps> = ({
         retryStreetIntelInFlightRef.current = true;
         setRetryingStreetIntel(true);
         try {
-            // Parked coordinates only. captureBurst is false so current GPS cannot replace them.
-            const response = await requestCanonicalCurb(savedSpot.lat, savedSpot.lng, undefined, PARKED_LOCATION_CAPTURE_BURST);
+            const response = await lookupQualifiedParkedCurb({ lat: savedSpot.lat, lng: savedSpot.lng }, sessionId);
             if (requestId !== streetIntelRequestRef.current) return;
             commitSpotIfCurrent(epoch, sessionId, {
                 ...canonicalResponseFields(response),
@@ -1171,6 +1200,7 @@ export const MapView: React.FC<MapViewProps> = ({
         spotEpochRef.current += 1;
         streetIntelRequestRef.current += 1;
         retryStreetIntelInFlightRef.current = false;
+        parkedFixRef.current.clear();
         savedSpotSession.end();
         if (auth.currentUser) {
             setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), { active: false }, { merge: true }).catch(() => {});
@@ -1742,7 +1772,7 @@ export const MapView: React.FC<MapViewProps> = ({
             inFlightStreetIntelSessionRef.current = sessionId;
             retryStreetIntelInFlightRef.current = true;
             try {
-                const response = await requestCanonicalCurb(lat, lng, undefined, PARKED_LOCATION_CAPTURE_BURST);
+                const response = await lookupQualifiedParkedCurb({ lat, lng }, sessionId);
                 if (requestId !== streetIntelRequestRef.current) return;
                 commitSpotIfCurrent(epoch, sessionId, {
                     ...canonicalResponseFields(response),

@@ -55,7 +55,7 @@ describe('StreetParkingView canonical curb save contract', () => {
     const save = between('const saveMySpot = async () =>', '// Used after handoff');
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
     expect(save.match(/requestCanonicalCurb\(lat, lng\)/g)).toHaveLength(1);
-    expect(retry).toContain('requestCanonicalCurb(savedSpot.lat, savedSpot.lng, undefined, PARKED_LOCATION_CAPTURE_BURST)');
+    expect(retry).toContain('lookupQualifiedParkedCurb({ lat: savedSpot.lat, lng: savedSpot.lng }, sessionId)');
     expect(retry).not.toContain('userLocation');
     expect(retry).toContain('if (!savedSpot || retryStreetIntelInFlightRef.current) return');
     expect(retry).toContain('retryStreetIntelInFlightRef.current = true');
