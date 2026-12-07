@@ -13,7 +13,6 @@ interface CoachStep {
 // Step target IDs are stable; titles/bodies are resolved via t() inside the component.
 const STEP_TARGETS = [
     { target: 'share-spot', key: 'ping_your_spot' },
-    { target: 'my-car',     key: 'my_car' },
     { target: 'search',     key: 'search' },
     { target: 'profile',    key: 'profile' },
     { target: 'messages',   key: 'messages' },
