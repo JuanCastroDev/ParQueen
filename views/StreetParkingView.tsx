@@ -111,6 +111,7 @@ import { shouldShowMapPrimaryNavigation } from './street-parking/mobileNavigatio
 import { getMapContextChip } from './street-parking/mapContextChip';
 import {
     acceptNewParkedObservation,
+    observationConsistentWithParkedCapture,
     freshParkedObservation,
     interruptedResolvingShouldSettle,
     isLeavingLaterDeparture,
@@ -659,16 +660,38 @@ export const MapView: React.FC<MapViewProps> = ({
         return () => clearInterval(id);
     }, [savedSpot?.savedAt]);
 
-    const rememberParkedObservation = (sessionId: string, aggregate: AggregatedLocation) => {
+    const rememberParkedObservation = (
+        sessionId: string,
+        aggregate: AggregatedLocation,
+        observedAtMs: number,
+    ) => {
         const ownerUid = userRef.current?.id;
         if (!ownerUid) return;
         parkedFixRef.current.set(sessionId, {
             ownerUid,
             sessionId,
-            observedAtMs: Date.now(),
+            observedAtMs,
             aggregate,
         });
     };
+
+    // Collects a burst and keeps it only when it is this capture. It does not call the backend.
+    const acquireParkedBurst = useCallback(async (
+        parked: { lat: number; lng: number },
+    ): Promise<{ observation: AggregatedLocation; observedAtMs: number } | null> => {
+        const observed = lastGpsSampleRef.current;
+        const seed = observed && observed.lat === parked.lat && observed.lng === parked.lng ? observed : undefined;
+        let burst: AggregatedLocation;
+        try {
+            burst = await collectLocationBurst({ seed });
+        } catch {
+            return null;
+        }
+        const observedAtMs = Date.now();
+        const observation = acceptNewParkedObservation(parked, burst);
+        if (!observation) return null;
+        return { observation, observedAtMs };
+    }, []);
 
     const readFreshParkedObservation = (sessionId: string) => freshParkedObservation(
         parkedFixRef.current.get(sessionId),
@@ -697,32 +720,22 @@ export const MapView: React.FC<MapViewProps> = ({
     const lookupQualifiedParkedCurb = useCallback(async (
         parked: { lat: number; lng: number },
         _sessionId: string,
-    ): Promise<{ response: CanonicalCurbResponse; observation: AggregatedLocation | null }> => {
-        const observed = lastGpsSampleRef.current;
-        const seed = observed && observed.lat === parked.lat && observed.lng === parked.lng ? observed : undefined;
-        let burst: AggregatedLocation;
-        try {
-            burst = await collectLocationBurst({ seed });
-        } catch {
+    ): Promise<{ response: CanonicalCurbResponse; observation: AggregatedLocation | null; observedAtMs: number | null }> => {
+        const acquired = await acquireParkedBurst(parked);
+        if (!acquired) {
             return {
                 response: { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' },
                 observation: null,
-            };
-        }
-        const observation = acceptNewParkedObservation(burst);
-        if (!observation) {
-            return {
-                response: { protocolVersion: 2, status: 'unsupported', reason: 'location_quality' },
-                observation: null,
+                observedAtMs: null,
             };
         }
         const callable = httpsCallable(getFunctions(getApp(), 'us-central1'), 'createSegmentFromSweepNYC');
         const response = await resolveCanonicalCurbWithLocation({
-            collectLocation: async () => observation,
+            collectLocation: async () => acquired.observation,
             invoke: async request => (await callable(request)).data,
         });
-        return { response, observation };
-    }, []);
+        return { response, observation: acquired.observation, observedAtMs: acquired.observedAtMs };
+    }, [acquireParkedBurst]);
 
     const matchNearestSegment = async (userLat: number, userLng: number, simulatedQa = false) => {
         const locationRequest = simulatedQa && streetIntelQaProbe
@@ -1125,16 +1138,27 @@ export const MapView: React.FC<MapViewProps> = ({
     };
 
     const [curbSelectionLoading, setCurbSelectionLoading] = useState(false);
+    const ensureParkedObservation = async (parked: { lat: number; lng: number }, sessionId: string) => {
+        const fresh = readFreshParkedObservation(sessionId);
+        if (fresh && observationConsistentWithParkedCapture(parked, fresh)) return fresh;
+        const acquired = await acquireParkedBurst(parked);
+        if (!acquired) return null;
+        rememberParkedObservation(sessionId, acquired.observation, acquired.observedAtMs);
+        return acquired.observation;
+    };
+
     const handleCanonicalCurbSelection = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'ambiguous'
             || !savedSpot.curbSelector || curbSelectionInFlightRef.current) return;
-        if (!readFreshParkedObservation(savedSpot.sessionId)) {
-            setParkedRefreshNotice(true);
-            return;
-        }
-        setParkedRefreshNotice(false);
+        const parked = { lat: savedSpot.lat, lng: savedSpot.lng };
         setCurbSelectionLoading(true);
         try {
+            const observation = await ensureParkedObservation(parked, savedSpot.sessionId);
+            if (!observation) {
+                setParkedRefreshNotice(true);
+                return;
+            }
+            setParkedRefreshNotice(false);
             await runCurbSelectionAttempt({
                 spot: savedSpot,
                 candidateToken,
@@ -1149,18 +1173,30 @@ export const MapView: React.FC<MapViewProps> = ({
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [invokeParkedSessionCurb, savedSpot]);
+    }, [acquireParkedBurst, invokeParkedSessionCurb, savedSpot]);
 
     const handleSideConfirmation = useCallback(async (candidateToken: string) => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required'
             || !savedSpot.curbSideConfirmation || curbSelectionInFlightRef.current) return;
-        if (!readFreshParkedObservation(savedSpot.sessionId)) {
-            setParkedRefreshNotice(true);
-            return;
-        }
-        setParkedRefreshNotice(false);
+        const parked = { lat: savedSpot.lat, lng: savedSpot.lng };
+        const expired = !!expiredSideConfirmationReplacement(savedSpot, Date.now());
         setCurbSelectionLoading(true);
         try {
+            const observation = await ensureParkedObservation(parked, savedSpot.sessionId);
+            if (!observation) {
+                setParkedRefreshNotice(true);
+                return;
+            }
+            setParkedRefreshNotice(false);
+            if (expired) {
+                const epoch = ++spotEpochRef.current;
+                const response = await invokeParkedSessionCurb(savedSpot.sessionId);
+                commitSpotIfCurrent(epoch, savedSpot.sessionId, {
+                    ...canonicalResponseFields(response),
+                    curbRefreshAttempted: true,
+                });
+                return;
+            }
             await runCurbSelectionAttempt({
                 spot: savedSpot,
                 candidateToken,
@@ -1175,7 +1211,7 @@ export const MapView: React.FC<MapViewProps> = ({
         } finally {
             setCurbSelectionLoading(false);
         }
-    }, [invokeParkedSessionCurb, savedSpot]);
+    }, [acquireParkedBurst, invokeParkedSessionCurb, savedSpot]);
 
     const handleSideConfirmationCancel = useCallback(() => {
         if (!savedSpot || savedSpot.curbResolutionStatus !== 'side_confirmation_required') return;
@@ -1201,17 +1237,25 @@ export const MapView: React.FC<MapViewProps> = ({
     const handleRetryStreetIntel = useCallback(async () => {
         if (!savedSpot || retryStreetIntelInFlightRef.current) return;
         const sessionId = savedSpot.sessionId;
-        if (!readFreshParkedObservation(sessionId)) {
-            setParkedRefreshNotice(true);
-            return;
-        }
-        setParkedRefreshNotice(false);
-        const epoch = ++spotEpochRef.current;
-        const requestId = ++streetIntelRequestRef.current;
+        const parked = { lat: savedSpot.lat, lng: savedSpot.lng };
         inFlightStreetIntelSessionRef.current = sessionId;
         retryStreetIntelInFlightRef.current = true;
         setRetryingStreetIntel(true);
+        let requestId = streetIntelRequestRef.current;
+        let epoch = spotEpochRef.current;
         try {
+            const fresh = readFreshParkedObservation(sessionId);
+            if (!fresh || !observationConsistentWithParkedCapture(parked, fresh)) {
+                const acquired = await acquireParkedBurst(parked);
+                if (!acquired) {
+                    setParkedRefreshNotice(true);
+                    return;
+                }
+                rememberParkedObservation(sessionId, acquired.observation, acquired.observedAtMs);
+            }
+            setParkedRefreshNotice(false);
+            requestId = ++streetIntelRequestRef.current;
+            epoch = ++spotEpochRef.current;
             const response = await invokeParkedSessionCurb(sessionId);
             if (requestId !== streetIntelRequestRef.current) return;
             commitSpotIfCurrent(epoch, sessionId, {
@@ -1237,7 +1281,7 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [invokeParkedSessionCurb, savedSpot]);
+    }, [acquireParkedBurst, invokeParkedSessionCurb, savedSpot]);
 
     const writeCleaningReminder = async (safeUntil: Date | null, enabled: boolean, streetName: string | null) => {
         if (!safeUntil || !enabled || !auth.currentUser || !streetName) return;
@@ -1855,7 +1899,9 @@ export const MapView: React.FC<MapViewProps> = ({
             try {
                 const lookedUp = await lookupQualifiedParkedCurb({ lat, lng }, sessionId);
                 if (requestId !== streetIntelRequestRef.current) return;
-                if (lookedUp.observation) rememberParkedObservation(sessionId, lookedUp.observation);
+                if (lookedUp.observation && lookedUp.observedAtMs != null) {
+                    rememberParkedObservation(sessionId, lookedUp.observation, lookedUp.observedAtMs);
+                }
                 commitSpotIfCurrent(epoch, sessionId, {
                     ...canonicalResponseFields(lookedUp.response),
                     curbRefreshAttempted: true,

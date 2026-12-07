@@ -30,7 +30,9 @@ describe('unified Ping and Street Intelligence wiring', () => {
 
   it('checks again with the parked coordinates and ignores a stale response', () => {
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
+    expect(retry).toContain('acquireParkedBurst(parked)');
     expect(retry).toContain('invokeParkedSessionCurb(sessionId)');
+    expect(retry.indexOf('setParkedRefreshNotice(true)')).toBeLessThan(retry.indexOf('commitSpotIfCurrent(epoch, sessionId,'));
     expect(retry).toContain('setParkedRefreshNotice(true)');
     expect(retry).not.toContain('collectLocationBurst');
     expect(retry).not.toContain('userLocation');

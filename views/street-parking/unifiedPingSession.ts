@@ -45,13 +45,46 @@ export function leavingLaterSessionPlan(input: {
 export interface ParkedObservation {
   ownerUid: string;
   sessionId: string;
+  /** When the GPS burst was collected, not when the street lookup returned. */
   observedAtMs: number;
   aggregate: AggregatedLocation;
 }
 
-/** A new burst is usable only when the existing location-quality gate accepts it. */
-export function acceptNewParkedObservation(burst: AggregatedLocation | null): AggregatedLocation | null {
-  if (!isCanonicalLocationReady(burst)) return null;
+const EARTH_RADIUS_METERS = 6_371_000;
+
+function distanceMeters(
+  a: { lat: number; lng: number },
+  b: { lat: number; lng: number },
+): number {
+  const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+  const deltaLat = toRadians(b.lat - a.lat);
+  const deltaLng = toRadians(b.lng - a.lng);
+  const aLat = toRadians(a.lat);
+  const bLat = toRadians(b.lat);
+  const haversine = Math.sin(deltaLat / 2) ** 2
+    + Math.cos(aLat) * Math.cos(bLat) * Math.sin(deltaLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_METERS * Math.asin(Math.sqrt(haversine));
+}
+
+/**
+ * The burst is the measurement of this capture when it sits inside the existing
+ * canonical consistency limit. That is not curb identity: a nearby second Ping
+ * still starts a new session and does not inherit the previous curb.
+ */
+export function observationConsistentWithParkedCapture(
+  parked: { lat: number; lng: number },
+  burst: AggregatedLocation | null,
+): boolean {
+  if (!isCanonicalLocationReady(burst)) return false;
+  return distanceMeters(parked, burst) <= LOCATION_BURST_POLICY.maximumCanonicalConsistencyMeters;
+}
+
+/** A burst may be sent for this parked capture only when it is qualified and consistent with that capture. */
+export function acceptNewParkedObservation(
+  parked: { lat: number; lng: number },
+  burst: AggregatedLocation | null,
+): AggregatedLocation | null {
+  if (!observationConsistentWithParkedCapture(parked, burst)) return null;
   return burst;
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { LOCATION_BURST_POLICY, type AggregatedLocation } from '../../utils/locationBurst';
 import {
   acceptNewParkedObservation,
+  observationConsistentWithParkedCapture,
   checkAgainLocation,
   freshParkedObservation,
   interruptedResolvingShouldSettle,
@@ -114,20 +115,43 @@ describe('Check again and stale responses', () => {
       observedAtMs: now,
       aggregate: qualified,
     };
-    expect(acceptNewParkedObservation(qualified)).toEqual(qualified);
-    expect(acceptNewParkedObservation({ ...qualified, sampleCount: 1 })).toBeNull();
+    expect(acceptNewParkedObservation(parked, qualified)).toEqual(qualified);
+    expect(acceptNewParkedObservation(parked, { ...qualified, sampleCount: 1 })).toBeNull();
+    expect(observationConsistentWithParkedCapture(parked, qualified)).toBe(true);
+    const besideTheCar = { ...qualified, lat: parked.lat + (5 / 111_320) };
+    const downTheBlock = { ...qualified, lat: parked.lat + (40 / 111_320) };
+    expect(acceptNewParkedObservation(parked, besideTheCar)).toEqual(besideTheCar);
+    expect(acceptNewParkedObservation(parked, downTheBlock)).toBeNull();
     expect(freshParkedObservation(observation, { ownerUid: 'driver-a', sessionId: 'session-1', now })).toEqual(qualified);
-    expect(freshParkedObservation(observation, {
+    const expiredObservation = freshParkedObservation(observation, {
       ownerUid: 'driver-a',
       sessionId: 'session-1',
       now: now + LOCATION_BURST_POLICY.maximumSampleAgeMs + 1,
-    })).toBeNull();
+    });
+    expect(expiredObservation).toBeNull();
+    expect(acceptNewParkedObservation(parked, qualified)).toEqual(qualified);
     expect(freshParkedObservation(observation, { ownerUid: 'driver-b', sessionId: 'session-1', now })).toBeNull();
     expect(freshParkedObservation(observation, { ownerUid: 'driver-a', sessionId: 'session-2', now })).toBeNull();
-    expect(freshParkedObservation(
-      { ...observation, aggregate: { ...qualified, lat: gps.lat, lng: gps.lng } },
-      { ownerUid: 'driver-a', sessionId: 'session-1', now },
-    )).toEqual({ ...qualified, lat: gps.lat, lng: gps.lng });
+    expect(acceptNewParkedObservation(parked, { ...qualified, lat: gps.lat, lng: gps.lng })).toBeNull();
+    expect(leavingLaterSessionPlan({
+      existing: { linkedPingId: 'ping-1' },
+      editedPingId: null,
+    })).toBe('new_session');
+  });
+
+  it('keeps a restarted Check again on the parked capture', () => {
+    const parked = { lat: 40.7308, lng: -73.9975 };
+    const qualified: AggregatedLocation = {
+      lat: parked.lat,
+      lng: parked.lng,
+      accuracyMeters: 8,
+      sampleCount: 3,
+      consistencyMeters: 2,
+    };
+    const restarted = acceptNewParkedObservation(parked, qualified);
+    expect(restarted).toEqual(qualified);
+    expect(acceptNewParkedObservation(parked, { ...qualified, lat: parked.lat + (40 / 111_320) })).toBeNull();
+    expect(pingCancellationEndsParkingSession()).toBe(false);
   });
 
   it('drops a response after the session ends, changes, or a newer request starts', () => {
