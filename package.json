@@ -47,7 +47,7 @@
     "@capacitor/push-notifications": "^8.1.2",
     "@capacitor/share": "8.0.3",
     "@sentry/react": "^10.72.0",
-    "firebase": "^10.8.0",
+    "firebase": "^13.4.0",
     "geofire-common": "^6.0.0",
     "leaflet": "^1.9.4",
     "libphonenumber-js": "^1.13.9",
