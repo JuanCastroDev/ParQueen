@@ -374,7 +374,8 @@ describe('Sign Scanner reminders', () => {
     const r = await mount();
     await scanWith(r, { status: 'YES', explanation: 'ok', restrictionStartsAt: startsAt, actionableAdvice: 'Move by then.' });
     const remind = buttons(r).find(b => b.props.className === 'pq-scan-remind')!;
-    expect(collectText(remind)).toMatch(/^Remind me at /);
+    // Forty-eight minutes can fall after local midnight. The label then says tomorrow; the timer stays 48.
+    expect(collectText(remind)).toMatch(/^Remind me (?:tomorrow )?at /);
     await act(async () => { remind.props.onClick(); });
     expect(startTimer).toHaveBeenCalledTimes(1);
     expect(startTimer).toHaveBeenCalledWith(48, 'parking sign');
