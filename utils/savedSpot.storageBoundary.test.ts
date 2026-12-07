@@ -117,4 +117,10 @@ describe('My Car Ping flow', () => {
     expect(prompt).toContain('savedSpotSession.discardUnverified()');
     expect(prompt).not.toMatch(/savedSpot\.(address|lat|lng)/);
   });
+
+  it('the ownership prompt opens with focus on its title, not on Not mine or Yes', () => {
+    const prompt = section(view, 'savedSpotSession.unverifiedPromptVisible &&', '</AccessibleModal>');
+    expect(prompt).toContain('initialFocusRef={unverifiedTitleRef}');
+    expect(prompt).toMatch(/<p ref=\{unverifiedTitleRef\} tabIndex=\{-1\}[^>]*>\{t\('my_car\.unverified_title'\)\}<\/p>/);
+  });
 });

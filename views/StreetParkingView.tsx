@@ -210,6 +210,7 @@ export const MapView: React.FC<MapViewProps> = ({
     const deletePingInFlightRef = useRef(false);
     const deletePingTargetRef = useRef<any | null>(null);
     const deletePingCancelRef = useRef<HTMLButtonElement>(null);
+    const unverifiedTitleRef = useRef<HTMLParagraphElement>(null);
     const [isSpotModalOpen, setSpotModalOpen] = useState(false);
     const [spotAddress, setSpotAddress] = useState<string>(() => t('my_car.resolving_address'));
 
@@ -3205,13 +3206,16 @@ export const MapView: React.FC<MapViewProps> = ({
                 // the address) is shown until the signed-in user says it is theirs. Dismissing
                 // hides it for this account and spot until the next app start (map remounts
                 // and resumes keep it hidden); the spot itself is left untouched.
+                // Focus starts on the title, not a button: "Not mine" deletes the spot and
+                // "Yes" claims it, so a stray Enter or double-tap must do neither.
                 <AccessibleModal
                     ariaLabel={t('my_car.unverified_title')}
+                    initialFocusRef={unverifiedTitleRef}
                     onDismiss={savedSpotSession.dismissUnverifiedPrompt}
                     overlayClassName="absolute inset-0 z-[200] flex items-end justify-center pb-10 bg-black/50 backdrop-blur-sm"
                     panelClassName="bg-[var(--color-card)] border border-[var(--color-border)] rounded-3xl p-6 mx-4 w-full max-w-sm shadow-2xl"
                 >
-                    <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('my_car.unverified_title')}</p>
+                    <p ref={unverifiedTitleRef} tabIndex={-1} className="text-base font-bold text-[var(--color-text)] text-center mb-1 focus:outline-none">{t('my_car.unverified_title')}</p>
                     <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t('my_car.unverified_body')}</p>
                     <div className="flex gap-3">
                         <button onClick={() => savedSpotSession.discardUnverified()} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">

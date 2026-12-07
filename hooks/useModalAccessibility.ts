@@ -60,13 +60,18 @@ function releaseIsolation(element: HTMLElement, owner: symbol) {
   isolationRegistry.delete(element);
 }
 
-function canFocus(element: HTMLElement | null | undefined): element is HTMLElement {
+/**
+ * `programmatic`: also accept an element that only script can focus
+ * (tabindex="-1"), such as a dialog title named as the initial focus target.
+ */
+function canFocus(element: HTMLElement | null | undefined, programmatic = false): element is HTMLElement {
   if (!element || element.isConnected === false) return false;
   if ((element as HTMLButtonElement).disabled || element.getAttribute?.('aria-disabled') === 'true') return false;
   if ((element as HTMLElement & { inert?: boolean }).inert) return false;
   try {
     if (element.closest?.('[inert]')) return false;
     if (element.matches?.(FOCUSABLE)) return true;
+    if (programmatic && element.getAttribute?.('tabindex') === '-1') return true;
   } catch {
     return false;
   }
@@ -75,11 +80,11 @@ function canFocus(element: HTMLElement | null | undefined): element is HTMLEleme
 
 function focusableWithin(container: HTMLElement | null): HTMLElement[] {
   if (!container) return [];
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(canFocus);
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(element => canFocus(element));
 }
 
-function focusSafely(element: HTMLElement | null | undefined): boolean {
-  if (!canFocus(element)) return false;
+function focusSafely(element: HTMLElement | null | undefined, programmatic = false): boolean {
+  if (!canFocus(element, programmatic)) return false;
   try {
     // preventScroll: focusing an element scrolls every scrollable ancestor to
     // reveal it — including the overflow:hidden .sp-page map shell, which then
@@ -92,7 +97,9 @@ function focusSafely(element: HTMLElement | null | undefined): boolean {
 }
 
 function focusInsideDialog(dialog: HTMLElement, preferred?: HTMLElement | null) {
-  if (focusSafely(preferred) || focusSafely(focusableWithin(dialog)[0])) return;
+  // The preferred target may be a title (tabindex="-1"): a dialog whose only
+  // buttons both act should not start with either one focused.
+  if (focusSafely(preferred, true) || focusSafely(focusableWithin(dialog)[0])) return;
   dialog.tabIndex = -1;
   try { dialog.focus({ preventScroll: true }); } catch { /* no focus target available */ }
 }
@@ -179,7 +186,9 @@ export function useModalAccessibility({
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
       const active = document.activeElement;
-      if (!dialog.contains(active)) {
+      // Focus outside the dialog, or on something Tab cannot reach (a focused
+      // title or the dialog itself): Tab enters at the first control, Shift+Tab at the last.
+      if (!focusable.includes(active as HTMLElement)) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus({ preventScroll: true });
       } else if (event.shiftKey && active === first) {
@@ -238,7 +247,7 @@ export function useModalAccessibility({
     const modalRoot = dialog.parentElement;
     if (modalRootIsSuspended(modalRoot)) return;
     const active = document.activeElement as HTMLElement | null;
-    if (active && dialog.contains(active) && canFocus(active)) return;
+    if (active && dialog.contains(active) && canFocus(active, active === initialFocusRef?.current)) return;
     focusInsideDialog(dialog, initialFocusRef?.current);
   });
 }

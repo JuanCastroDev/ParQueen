@@ -357,3 +357,62 @@ describe('BottomSheet shared modal accessibility contract', () => {
     act(() => renderer!.unmount());
   });
 });
+
+describe('AccessibleModal with a title as the initial focus target', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  /** The legacy saved-spot prompt: both buttons act (delete / claim), so focus starts on the title. */
+  function renderWithTitleFocus() {
+    const harness = modalHarness();
+    const title = new FakeElement('title');
+    title.attributes.set('tabindex', '-1');
+    title.parentElement = harness.dialog;
+    harness.dialog.children = [title];
+    const Prompt = () => {
+      const titleRef = React.useRef<HTMLParagraphElement>(null);
+      return (
+        <AccessibleModal ariaLabel="Is this parked car yours?" initialFocusRef={titleRef} onDismiss={vi.fn()} overlayClassName="overlay" panelClassName="panel">
+          <p ref={titleRef} tabIndex={-1}>Is this parked car yours?</p>
+          <button>Not mine, remove it</button><button>Yes, it's mine</button>
+        </AccessibleModal>
+      );
+    };
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<Prompt />, {
+        createNodeMock: element => element.props.role === 'dialog' ? harness.dialog : element.type === 'p' ? title : null,
+      });
+    });
+    return { ...harness, title, renderer, Prompt };
+  }
+
+  it('focuses the title, not either action button, when it opens', () => {
+    const h = renderWithTitleFocus();
+    expect((globalThis.document as any).activeElement).toBe(h.title);
+    expect(h.first.focus).not.toHaveBeenCalled();
+    expect(h.last.focus).not.toHaveBeenCalled();
+    act(() => h.renderer.unmount());
+  });
+
+  it('keeps focus on the title across re-renders', () => {
+    const h = renderWithTitleFocus();
+    act(() => h.renderer.update(<h.Prompt />));
+    expect((globalThis.document as any).activeElement).toBe(h.title);
+    expect(h.title.focus).toHaveBeenCalledTimes(1);
+    expect(h.first.focus).not.toHaveBeenCalled();
+    act(() => h.renderer.unmount());
+  });
+
+  it('Tab from the title enters at the first button and Shift+Tab at the last', () => {
+    const h = renderWithTitleFocus();
+    const tab = h.dispatchKey('Tab');
+    expect(tab.preventDefault).toHaveBeenCalled();
+    expect((globalThis.document as any).activeElement).toBe(h.first);
+
+    (globalThis.document as any).activeElement = h.title;
+    const back = h.dispatchKey('Tab', true);
+    expect(back.preventDefault).toHaveBeenCalled();
+    expect((globalThis.document as any).activeElement).toBe(h.last);
+    act(() => h.renderer.unmount());
+  });
+});
