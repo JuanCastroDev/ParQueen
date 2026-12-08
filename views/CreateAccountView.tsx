@@ -181,7 +181,8 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
                 </p>
 
                 {/* Headline */}
-                <h1 className="text-[26px] font-bold text-[var(--color-text)] leading-tight mb-2">
+                {/* Focus target after the onboarding hand-off (App moves focus here; not focusable by Tab). */}
+                <h1 id="create-account-heading" tabIndex={-1} className="text-[26px] font-bold text-[var(--color-text)] leading-tight mb-2 outline-none">
                     {t('create_account.headline')}
                 </h1>
 

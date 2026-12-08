@@ -1,518 +1,316 @@
-// Onboarding 2.0: original ParQueen welcome -> Get Started dissolves into the street and the example plays
-// by itself (~8.3 s from its start) -> three intentions.
-// Faithful React port of the approved prototype gateb-freeze-v1.1. The prototype's simulated phone screen is
-// replaced by the real sign-up: choosing an intention or "Already have an account?" hands off to the app.
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+// Onboarding 2.0 (Guided Final): the original ParQueen welcome -> Get Started dissolves into the street -> a guided,
+// user-paced story in three moments, ending on Get Started:
+//
+//   welcome -> 1 · opportunity -> 2 · signal -> 3 · connection ("Less circling. More helping." + disclosure + Get Started)
+//
+// Faithful port of the approved prototype (docs/previews/onboarding-concepts, "Guided Final").
+// - Skip example lands on the story-complete frame (the disclosure and Get Started).
+// - Replay example replaces Skip once the story is complete.
+// - Back returns to the welcome; on the welcome, the app minimizes.
+// - Get Started reports where the final Ping is on screen; App plays the branded transition (BrandTransition) and opens
+//   Create account.
+// No intention is chosen, stored or implied anywhere in this flow.
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './onboardingV2.css';
+import './onboardingGuided.css';
 import Logo from '../../assets/Parqueen_Logo.png';
 import { setLang, translateIn, useLang, type Lang } from '../../i18n';
-import type { OnboardingIntent } from '../../utils/onboardingIntent';
-import { NeighborhoodScene, LeaveIntentIcon } from './NeighborhoodScene';
-import { baseLayout, computeLayout, placeOverlays, type OnboardingLayout } from './onboardingV2Layout';
-import { STORY_STEPS, STORY_TIMELINE, type StoryCaption } from './onboardingV2Timeline';
 import { WelcomeScreen } from './WelcomeScreen';
-import { diag } from '../../utils/obv2Diag';
-
-export type StoryState = 'arrive' | 'demo' | 'choose';
+import { baseLayout } from './onboardingV2Layout';
+import { STORY_BEATS, STORY_MESSAGE, storyCssVars, type BeatId, type ShotId } from './guidedStoryTimeline';
+import { SHOTS, cameraTransform, fitShot, project, type Region } from './guidedCamera';
+import { useGuidedStory, STORY_FOCUS, type StoryStart } from './useGuidedStory';
+import { GuidedScene, LeaveIntentIcon, RF_POINTS } from './GuidedScene';
+import type { ScreenPoint } from './BrandTransition';
+import { prefersReducedMotion } from './useOnboardingHandoff';
 
 export type OnboardingV2AndroidBackHandle = { handleAndroidBack: () => 'handled' | 'minimize' };
 
 type Props = {
-  onChooseIntent: (intent: OnboardingIntent) => void;
+  /** Get Started on the completed story. `from` = the final Ping on screen (viewport px), where the pulse starts. */
+  onGetStarted: (from: ScreenPoint) => void;
+  /** The welcome's existing-account route. */
   onAccount: () => void;
   androidBackRef?: React.MutableRefObject<OnboardingV2AndroidBackHandle | null>;
-  /** Where to start: the welcome screen (default), or 'choose' when returning from Create account. */
-  initialState?: 'welcome' | 'arrive' | 'choose';
+  /** 'end' = back from Create account: the story shown complete, nothing replays. */
+  initialState?: StoryStart;
+  /** The hand-off to Create account is running: the view is inert and its words have stepped back. */
+  leaving?: boolean;
 };
 
-type Tr = (key: string) => string;
-
-const CAPTION_KEY: Record<StoryCaption, string> = {
-  cap1: 'onboarding_v2.caption_1', cap2: 'onboarding_v2.caption_2', cap3: 'onboarding_v2.caption_3',
+const STAGE_VARS = storyCssVars();
+const LIGHTS: Record<string, { shot: ShotId; at: readonly [number, number]; rx: number; ry: number }> = {
+  driver: { shot: 'r-opportunity', at: [126, 428], rx: 118, ry: 92 },
+  ping: { shot: 'r-signal', at: [110, 404], rx: 124, ry: 112 },
+  phone: { shot: 'r-follow', at: [254, 264], rx: 70, ry: 92 },
 };
-const ALT_KEY: Record<StoryState, string> = {
-  arrive: 'onboarding_v2.alt_arrive', demo: 'onboarding_v2.alt_demo', choose: 'onboarding_v2.alt_choose',
-};
+const TAGS = { leaving: { at: [194, 436] as const, align: 'left' as const }, looking: { at: [229, 318] as const, align: 'right' as const } };
 
-export function prefersReducedMotion(): boolean {
-  try {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  } catch {
-    return false;
-  }
-}
+/** The final Ping: the mini Ping on the searching driver's map, where it sits once their car has eased forward
+ *  (the .rf-drive end transform: translate(1.5px, 7px) scale(1.025) around RF_POINTS.redCar). */
+const FINAL_PING = (() => {
+  const [cx, cy] = RF_POINTS.redCar;
+  const [x, y] = [RF_POINTS.phoneMap[0], RF_POINTS.phoneMap[1] - 10];
+  return [cx + (x - cx) * 1.025 + 1.5, cy + (y - cy) * 1.025 + 7] as const;
+})();
+
+const inert = (on: boolean) => (on ? ({ inert: '', 'aria-hidden': true, 'data-inactive': '' } as Record<string, unknown>) : {});
+const IDS: BeatId[] = STORY_BEATS.map(b => b.id);
 
 const InfoIcon = () => (
   <svg width={15} height={15} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#38bdf8" strokeWidth={2.2} strokeLinecap="round">
     <circle cx="12" cy="12" r="9" /><path d="M12 11v5" /><path d="M12 7.5v.5" />
   </svg>
 );
-const Chevron = () => (
-  <svg width={18} height={18} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
-    <polyline points="9 6 15 12 9 18" />
-  </svg>
+
+type Moment = { h: string; sub: string; cta: string; note: string };
+const momentCopy = (lang: Lang, beat: BeatId): Moment => {
+  const tr = (k: string) => translateIn(lang, k);
+  const n = IDS.indexOf(beat) + 1;
+  if (beat === 'found') return { h: tr('onboarding_v2.m3_title'), sub: tr('onboarding_v2.m3_body'), cta: tr('onboarding.get_started'), note: '' };
+  return { h: tr(`onboarding_v2.m${n}_title`), sub: tr(`onboarding_v2.m${n}_body`), cta: tr(`onboarding_v2.m${n}_action`), note: tr(`onboarding_v2.m${n}_note`) };
+};
+/** {braces} mark the word drawn as the Ping. */
+const plain = (s: string) => s.replace(/[{}]/g, '');
+const Rich = ({ text }: { text: string }) => (
+  <>{text.split(/(\{[^}]+\})/).map((p, i) => (p.startsWith('{')
+    ? <em key={i} className="rf-pw"><span className="rf-pw-pin" aria-hidden="true"><LeaveIntentIcon /></span>{p.slice(1, -1)}</em>
+    : <React.Fragment key={i}>{p}</React.Fragment>))}</>
 );
 
-const inertProps = (inactive: boolean) => (inactive ? ({ inert: '', 'aria-hidden': true, 'data-inactive': '' } as Record<string, unknown>) : {});
-
-// ---------------------------------------------------------------- panels (shared by the live UI and the hidden measuring copies)
-type ArriveProps = { measuring?: boolean; tr: Tr; onPlay?: () => void; onSkip?: () => void; onAccount?: () => void; className?: string; panelRef?: React.Ref<HTMLElement>; onScroll?: React.UIEventHandler; extra?: Record<string, unknown> };
-const ArrivePanel = ({ measuring, tr, onPlay, onSkip, onAccount, className = '', panelRef, onScroll, extra }: ArriveProps) => (
-  <section className={`panel p-arrive ${className}`} aria-labelledby={measuring ? undefined : 'obv2-h-arrive'} ref={panelRef as React.Ref<HTMLElement>} onScroll={onScroll} {...extra}>
-    <span className="sr-only">ParQueen</span>
-    <h1 id={measuring ? undefined : 'obv2-h-arrive'} tabIndex={-1}>{tr('onboarding_v2.headline_1')}<br />{tr('onboarding_v2.headline_2')}</h1>
-    <p className="sub">{tr('onboarding_v2.supporting')}</p>
-    <button type="button" className="btn btn-primary" style={{ marginTop: 22 }} onClick={onPlay}>{tr('onboarding_v2.primary')}</button>
-    <div className="row2">
-      <button type="button" className="text-btn" onClick={onSkip}>{tr('onboarding_v2.skip')}</button>
-      <button type="button" className="link-btn" onClick={onAccount}>{tr('onboarding_v2.account')}</button>
-    </div>
-  </section>
-);
-
-type DemoProps = { measuring?: boolean; tr: Tr; caption: React.ReactNode; onSkip?: () => void; className?: string; panelRef?: React.Ref<HTMLElement>; onScroll?: React.UIEventHandler; extra?: Record<string, unknown>; captionRef?: React.Ref<HTMLHeadingElement> };
-const DemoPanel = ({ measuring, tr, caption, onSkip, className = '', panelRef, onScroll, extra, captionRef }: DemoProps) => (
-  <section className={`panel p-demo ${className}`} aria-labelledby={measuring ? undefined : 'obv2-cap'} ref={panelRef as React.Ref<HTMLElement>} onScroll={onScroll} {...extra}>
-    <h1 className="caption" id={measuring ? undefined : 'obv2-cap'} tabIndex={-1} ref={captionRef}>{caption}</h1>
-    <p className="trust"><InfoIcon /><span>{tr('onboarding_v2.disclosure')}</span></p>
-    <button type="button" className="text-btn skip-demo" onClick={onSkip}>{tr('onboarding_v2.skip_to_choices')}</button>
-  </section>
-);
-
-type ChooseProps = { measuring?: boolean; tr: Tr; picked?: OnboardingIntent | null; onIntent?: (i: OnboardingIntent) => void; onAccount?: () => void; className?: string; panelRef?: React.Ref<HTMLElement>; onScroll?: React.UIEventHandler; extra?: Record<string, unknown> };
-const INTENTS: { id: OnboardingIntent; key: string; icon: React.ReactNode }[] = [
-  { id: 'find', key: 'onboarding_v2.intent_find', icon: (
-    <svg width={17} height={17} viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>) },
-  { id: 'leave', key: 'onboarding_v2.intent_leave', icon: <LeaveIntentIcon /> },
-  { id: 'explore', key: 'onboarding_v2.intent_explore', icon: (
-    <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9" /><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5" fill="#60a5fa" /></svg>) },
-];
-const ChoosePanel = ({ measuring, tr, picked, onIntent, onAccount, className = '', panelRef, onScroll, extra }: ChooseProps) => (
-  <section className={`panel p-choose ${className}`} aria-labelledby={measuring ? undefined : 'obv2-h-choose'} ref={panelRef as React.Ref<HTMLElement>} onScroll={onScroll} {...extra}>
-    <p className="kicker">{tr('onboarding_v2.kicker')}</p>
-    <h1 id={measuring ? undefined : 'obv2-h-choose'} tabIndex={-1}>{tr('onboarding_v2.choose_heading')}</h1>
-    <div className="opts" role="group" aria-label={tr('onboarding_v2.intent_group')}>
-      {INTENTS.map((it, i) => (
-        <button
-          key={it.id}
-          type="button"
-          className={`opt${picked === it.id ? ' picked' : ''}`}
-          style={{ '--i': i } as React.CSSProperties}
-          data-intent={it.id}
-          onClick={() => onIntent?.(it.id)}
-        >
-          <span className="ic" aria-hidden="true">{it.icon}</span>
-          <span className="lbl">{tr(it.key)}</span>
-          <Chevron />
+type PanelProps = {
+  beat: BeatId | null; lang: Lang; complete: boolean;
+  onAdvance?: () => void; onSkip?: () => void; onReplay?: () => void;
+  measureRef?: React.Ref<HTMLDivElement>; measuring?: boolean;
+};
+const Panel = ({ beat, lang, complete, onAdvance, onSkip, onReplay, measureRef, measuring }: PanelProps) => {
+  const tr = (k: string) => translateIn(lang, k);
+  const idx = beat ? IDS.indexOf(beat) : 0;
+  const m = momentCopy(lang, beat ?? 'leave');
+  const last = beat === 'found';
+  return (
+    <div className="rf-panel" ref={measureRef}>
+      <div className="rf-eyebrow">
+        <span className="rf-ex">{tr('onboarding_v2.story_eyebrow')}</span>
+        <span className="rf-ticks" role="img" aria-label={tr('onboarding_v2.story_step').replace('{n}', String(idx + 1))}>
+          {[0, 1, 2].map(i => <span key={i} className={i <= idx ? 'on' : ''} />)}
+        </span>
+        {complete
+          ? (
+            <button type="button" className="text-btn rf-skip gf-replay" onClick={onReplay} data-testid="obv2-replay">
+              <svg width={14} height={14} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7" /><polyline points="3 3 3 9 9 9" /></svg>
+              {tr('onboarding_v2.replay')}
+            </button>
+          )
+          : <button type="button" className="text-btn rf-skip" onClick={onSkip} data-testid="obv2-skip">{tr('onboarding_v2.skip')}</button>}
+      </div>
+      <div className="rf-msg" id={measuring ? undefined : STORY_FOCUS.message} tabIndex={-1}>
+        <h2 className="rf-h">{beat && <Rich text={m.h} />}</h2>
+        <p className="rf-sub">{beat && m.sub}</p>
+      </div>
+      <div className="rf-actions">
+        <button type="button" className="btn btn-primary rf-cta" onClick={onAdvance} data-testid="obv2-story-action">
+          {(beat ?? 'leave') === 'leave' && <span className="rf-cta-pin" aria-hidden="true"><LeaveIntentIcon /></span>}
+          <span>{m.cta}</span>
         </button>
-      ))}
+        {last
+          ? <p className="trust-line gf-disclosure"><InfoIcon /><span>{tr('onboarding_v2.disclosure')}</span></p>
+          : <p className="rf-note">{m.note}</p>}
+      </div>
     </div>
-    <p className="trust-line"><InfoIcon /><span>{tr('onboarding_v2.disclosure')}</span></p>
-    <div className="row1"><button type="button" className="link-btn" onClick={onAccount}>{tr('onboarding_v2.account')}</button></div>
-  </section>
-);
+  );
+};
 
-const BrandMini = ({ measureRef }: { measureRef?: React.Ref<HTMLDivElement> }) => (
-  <div className="brand-mini" aria-hidden="true" ref={measureRef}>
-    <img src={Logo} alt="" draggable={false} /><span className="wm">ParQueen</span>
-  </div>
-);
-const BrandHero = ({ measureRef }: { measureRef?: React.Ref<HTMLDivElement> }) => (
-  <div className="brand-hero" aria-hidden="true" ref={measureRef}>
-    <img src={Logo} alt="" draggable={false} /><span className="wm">ParQueen</span>
-  </div>
-);
+/** Hidden copies of every moment's panel in both languages: the camera is fitted above the tallest, so it never moves
+ *  when the moment or the language changes. */
+const MeasureCopies = React.memo(({ refs }: { refs: React.MutableRefObject<Array<HTMLDivElement | null>> }) => (
+  <>{(['en', 'es'] as const).flatMap((l, li) => IDS.map((b, bi) => (
+    <Panel key={`${l}-${b}`} measuring beat={b} lang={l} complete={b === 'found'} measureRef={el => { refs.current[li * 3 + bi] = el; }} />
+  )))}</>
+));
 
-// ---------------------------------------------------------------- view
-export const OnboardingV2View = ({ onChooseIntent, onAccount, androidBackRef, initialState = 'welcome' }: Props) => {
+export const OnboardingV2View = ({ onGetStarted, onAccount, androidBackRef, initialState = 'welcome', leaving = false }: Props) => {
   const lang = useLang();
-  const tr: Tr = useCallback(key => translateIn(lang, key), [lang]);
+  const tr = (k: string) => translateIn(lang, k);
   const reduce = prefersReducedMotion();
+  const { s, getStarted, advance, toEnd, replay, androidBack, later } = useGuidedStory({ reduce, initial: initialState });
 
-  const [state, setStateRaw] = useState<StoryState>(initialState === 'choose' ? 'choose' : 'arrive');
-  const [welcome, setWelcome] = useState<'shown' | 'leaving' | 'hidden'>(initialState === 'welcome' ? 'shown' : 'hidden');
-  const welcomeHeadingRef = useRef<HTMLHeadingElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [replaying, setReplaying] = useState(false);
-  const [intro, setIntro] = useState(() => initialState === 'arrive' && !prefersReducedMotion());
-  const [caption, setCaption] = useState<{ key: StoryCaption; animate: boolean } | null>(null);
-  const [picked, setPicked] = useState<OnboardingIntent | null>(null);
-  const [announcement, setAnnouncement] = useState('');
-  const [atEnd, setAtEnd] = useState<Record<StoryState, boolean>>({ arrive: true, demo: true, choose: true });
-  const [size, setSize] = useState<{ w: number; h: number }>({ w: 360, h: 712 });
-  const [layout, setLayout] = useState<OnboardingLayout | null>(null);
-  const [overlays, setOverlays] = useState<{ scrimTop: number; replayTop: number }>({ scrimTop: 0, replayTop: 0 });
-  const [fontsReady, setFontsReady] = useState(0);
-  // story panel height (tallest of example/choices, EN+ES) and longest caption height: the example's caption sits where
-  // the choices will appear, directly under the street, and never moves when the caption changes
-  const [storyMetrics, setStoryMetrics] = useState<{ storyH: number; capH: number }>({ storyH: 0, capH: 0 });
+  const inStory = s.phase === 'story';
+  const complete = inStory && s.beat === IDS.length - 1 && s.stage === 'message';
 
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // ---- the action accepts a tap only once it is fully in, and only once per moment
+  const [ready, setReady] = useState<string | null>(null);
+  const momentKey = `${s.run}:${s.beat}`;
+  useEffect(() => {
+    if (s.phase !== 'story' || s.stage !== 'message') { setReady(null); return; }
+    // the story-complete frame shown directly (Skip, Back from Create account) has nothing to wait for
+    const direct = s.settledBefore >= IDS.length;
+    later(reduce || direct ? 0 : STORY_MESSAGE.cta + STORY_MESSAGE.ctaIn, () => setReady(momentKey));
+  }, [s.phase, s.stage, momentKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canAct = ready === momentKey && s.stage === 'message' && !leaving;
+
+  // mounted directly on the completed story (Back from Create account): focus its message, as Skip does
+  useEffect(() => {
+    if (initialState !== 'end') return undefined;
+    const t = setTimeout(() => document.getElementById(STORY_FOCUS.message)?.focus({ preventScroll: true }), 0);
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- size + measurements
   const stageRef = useRef<HTMLDivElement>(null);
   const hdrRef = useRef<HTMLDivElement>(null);
-  const langRef = useRef<HTMLDivElement>(null);
-  const panelRefs = { arrive: useRef<HTMLElement>(null), demo: useRef<HTMLElement>(null), choose: useRef<HTMLElement>(null) };
-  const replayRef = useRef<HTMLButtonElement>(null);
-  const measure = {
-    story: useRef<Array<HTMLElement | null>>([]),
-    arrive: useRef<HTMLElement>(null),
-    arriveTight: useRef<HTMLElement>(null),
-    hero: useRef<HTMLDivElement>(null),
-    mini: useRef<HTMLDivElement>(null),
-  };
-  const pendingFocus = useRef<StoryState | null>(null);
-  const replayAfterReset = useRef(false);
-
-  // Every story timer belongs to a generation; clearing timers starts a new generation, so a callback that was already
-  // queued (for example while the app was in the background) can never advance a restarted story.
-  const generation = useRef(0);
-  const clearTimers = () => { generation.current += 1; timers.current.forEach(clearTimeout); timers.current = []; };
-  const later = (ms: number, fn: () => void) => {
-    const g = generation.current;
-    timers.current.push(setTimeout(() => { if (g === generation.current) fn(); }, ms));
-  };
-
-  const setStoryState = (next: StoryState, focus = true) => {
-    setStateRaw(next);
-    pendingFocus.current = focus ? next : null;
-  };
-
-  // ---- size tracking
+  const measureRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [size, setSize] = useState({ w: 390, h: 844 });
+  const [m, setM] = useState({ hdrBottom: 56, capH: 0 });
+  const [fontsReady, setFontsReady] = useState(false);
+  useEffect(() => {
+    let on = true;
+    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
+    fonts?.ready?.then(() => { if (on) setFontsReady(true); }).catch(() => {});
+    return () => { on = false; };
+  }, []);
   useLayoutEffect(() => {
     const el = stageRef.current;
-    if (!el) return;
-    const read = () => setSize(prev => (prev.w === el.clientWidth && prev.h === el.clientHeight) ? prev : { w: el.clientWidth, h: el.clientHeight });
+    if (!el) return undefined;
+    const read = () => setSize(p => (p.w === el.clientWidth && p.h === el.clientHeight ? p : { w: el.clientWidth, h: el.clientHeight }));
     read();
     const RO = (window as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
     const ro = RO ? new RO(read) : null;
     ro?.observe(el);
-    window.addEventListener('resize', read);
-    return () => { ro?.disconnect(); window.removeEventListener('resize', read); };
+    return () => ro?.disconnect();
   }, []);
-  useEffect(() => {
-    const fonts = (document as Document & { fonts?: FontFaceSet }).fonts;
-    fonts?.ready?.then(() => setFontsReady(n => n + 1)).catch(() => {});
-  }, []);
-
-  const base = baseLayout(size.w, size.h);
-
-  // ---- camera + panel layout (one camera per size, shared by every state and both languages)
   useLayoutEffect(() => {
-    const stage = stageRef.current, hdr = hdrRef.current, langEl = langRef.current;
-    if (!stage || !hdr || !langEl) return;
-    const storyHeights = measure.story.current.filter(Boolean).map(el => (el as HTMLElement).offsetHeight);
-    const hero = measure.hero.current;
-    const next = computeLayout(base, {
-      insetTop: hdr.offsetTop,
-      storyPanelHeight: storyHeights.length ? Math.max(...storyHeights) : 0,
-      arrivalHeight: measure.arrive.current?.offsetHeight ?? 0,
-      arrivalTightHeight: measure.arriveTight.current?.offsetHeight ?? 0,
-      heroBottom: hero ? hero.offsetTop + hero.offsetHeight : 0,
-      heroHeight: hero?.offsetHeight ?? 0,
-      headerSpace: langEl.getBoundingClientRect().left - hdr.getBoundingClientRect().left,
-      brandMiniWidth: measure.mini.current?.offsetWidth ?? 0,
-    });
-    setLayout(prev => (prev && JSON.stringify(prev) === JSON.stringify(next)) ? prev : next);
-    const caps = measure.story.current.filter(Boolean).map(el => (typeof (el as HTMLElement).querySelector === 'function' ? (el as HTMLElement).querySelector('.caption') : null) as HTMLElement | null).filter(Boolean).map(c => (c as HTMLElement).offsetHeight);
-    const metrics = { storyH: storyHeights.length ? Math.max(...storyHeights) : 0, capH: caps.length ? Math.max(...caps) : 0 };
-    setStoryMetrics(prev => (prev.storyH === metrics.storyH && prev.capH === metrics.capH) ? prev : metrics);
-  }, [size.w, size.h, lang, fontsReady]); // eslint-disable-line react-hooks/exhaustive-deps
+    const hdr = hdrRef.current;
+    const caps = measureRefs.current.filter(Boolean).map(e => (e as HTMLDivElement).offsetHeight);
+    const next = { hdrBottom: hdr ? hdr.offsetTop + hdr.offsetHeight : 56, capH: caps.length ? Math.max(...caps) : 0 };
+    setM(p => (p.hdrBottom === next.hdrBottom && p.capH === next.capH ? p : next));
+  }, [size.w, size.h, lang, fontsReady]);
 
-  // ---- scrim and Replay placement follow the live panel heights
-  const overlayKey = useRef('');
+  const W = size.w, H = size.h;
+  const base = baseLayout(W, H);
+  const land = base.land;
+  const colW = land ? Math.min(380, W * 0.48) : 0;
+  // every shot, the last one included, frames above the story panel
+  const region: Region = land
+    ? { top: m.hdrBottom - 4, bottom: H, left: 0, right: W - colW + 28 }
+    : { top: m.hdrBottom + 6, bottom: H - m.capH, left: 0, right: W };
+  const camFor = (shot: ShotId) => fitShot(SHOTS[shot], H, region);
+  const cam = camFor(s.shot);
+  const finalCam = camFor('r-connect');
+
   useLayoutEffect(() => {
-    if (!layout || layout.land) return;
-    // under the welcome the street is already in its first story frame, so the dissolve reveals a finished picture
-    const overlayState: StoryState = welcome !== 'hidden' ? 'demo' : state;
-    // the welcome -> story switch keeps the same overlay state: skip the measurement, so the commit that starts the
-    // story does not force a synchronous style + layout pass (part of the first-run hitch on the S20)
-    const key = JSON.stringify([overlayState, lang, storyMetrics, layout.width, layout.height, layout.k, layout.ty]);
-    if (key !== overlayKey.current) {
-      overlayKey.current = key;
-      const active = panelRefs[overlayState].current, choose = panelRefs.choose.current;
-      const next = placeOverlays(layout, overlayState, active?.offsetHeight ?? 0, choose?.offsetHeight ?? 0, replayRef.current?.offsetHeight ?? 40);
-      setOverlays(prev => (prev.scrimTop === next.scrimTop && prev.replayTop === next.replayTop) ? prev : next);
-    }
-    const p = panelRefs[state].current;
-    if (!p) return;
-    // after the panel's entrance (it only drives the bottom fade of scrollable panels): never in the first story frames
-    const id = setTimeout(() => {
-      p.scrollTop = 0;
-      const end = p.scrollHeight <= p.clientHeight + 4;
-      setAtEnd(prev => (prev[state] === end ? prev : { ...prev, [state]: end }));
-    }, 450);
-    return () => clearTimeout(id);
-  }, [layout, state, lang, welcome, storyMetrics]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!androidBackRef) return undefined;
+    androidBackRef.current = { handleAndroidBack: androidBack };
+    return () => { androidBackRef.current = null; };
+  });
 
-  // ---- focus the new heading after a state change
-  useEffect(() => {
-    const target = pendingFocus.current;
-    if (!target) return;
-    pendingFocus.current = null;
-    const id = { arrive: 'obv2-h-arrive', demo: 'obv2-cap', choose: 'obv2-h-choose' }[target];
-    const t = setTimeout(() => document.getElementById(id)?.focus({ preventScroll: true }), STORY_TIMELINE.focusDelay);
-    return () => clearTimeout(t);
-  }, [state]);
-
-  // ---- opening: logo first, then the street
-  useEffect(() => {
-    if (!intro) return;
-    const t = setTimeout(() => setIntro(false), STORY_TIMELINE.introDuration);
-    return () => clearTimeout(t);
-  }, [intro]);
-
-  useEffect(() => () => clearTimers(), []);
-
-  // ---- story
-  const toChoose = useCallback(() => {
-    clearTimers();
-    setStoryState('choose');
-    setAnnouncement('');
-    later(STORY_TIMELINE.announceDelay, () => setAnnouncement(translateIn(lang, 'onboarding_v2.done')));
-  }, [lang]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const startPlay = useCallback(() => {
-    clearTimers();
-    setIntro(false);
-    if (prefersReducedMotion()) { setPlaying(false); toChoose(); return; }
-    setCaption({ key: 'cap1', animate: true });
-    setStoryState('demo');
-    setPlaying(true);
-    for (const step of STORY_STEPS) {
-      later(step.at, () => {
-        if (step.action === 'caption') setCaption({ key: step.caption, animate: true });
-        else toChoose();
-      });
-    }
-  }, [toChoose]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const play = () => {
-    if (welcome !== 'hidden' || playing || state === 'demo') return;
-    startPlay();
+  const act = () => {
+    if (!canAct) return;
+    // advancing consumes this moment's action; Get Started does not: while the hand-off runs `leaving` already blocks
+    // the action (and the hand-off ignores a second call), and if Back cancels the hand-off the action is live again
+    if (!complete) { setReady(null); advance(); return; }
+    const [px, py] = project(finalCam, FINAL_PING[0], FINAL_PING[1]);
+    const r = stageRef.current?.getBoundingClientRect?.();
+    onGetStarted({ x: (r?.left ?? 0) + px, y: (r?.top ?? 0) + py });
   };
 
-  // Replay: drop back to the arrival pose without transitions, then run the story again.
-  const replay = () => {
-    clearTimers();
-    setPlaying(false);
-    setReplaying(true);
-    setStateRaw('arrive');
-    replayAfterReset.current = true;
-  };
-  useLayoutEffect(() => {
-    if (!replaying || !replayAfterReset.current) return;
-    replayAfterReset.current = false;
-    void stageRef.current?.offsetWidth;   // commit the reset pose before the animations restart
-    setReplaying(false);
-    startPlay();
-  }, [replaying, startPlay]);
+  const beatId: BeatId | null = s.beat >= 0 ? IDS[s.beat] : null;
+  const underWelcome = s.phase === 'welcome' || s.phase === 'dissolve';
+  const light = underWelcome ? 'driver' : s.light;
 
-  const skip = () => { setPlaying(false); toChoose(); };
+  const beatClasses: string[] = [];
+  // a moment restarted after the app was backgrounded keeps the earlier moments complete during its first idle frame too
+  const reached = inStory ? Math.max(s.beat + 1, s.settledBefore) : 0;
+  for (let i = 0; i < reached; i++) beatClasses.push(`b${i + 1}`);
+  for (let i = 0; i < Math.min(s.settledBefore, reached); i++) beatClasses.push(`done-${i + 1}`);
 
-  // Welcome -> Get Started: a short dissolve into the street, then the example starts by itself.
-  const getStarted = () => {
-    if (welcome !== 'shown') return;
-    clearTimers();
-    if (prefersReducedMotion()) { setWelcome('hidden'); startPlay(); return; }
-    setWelcome('leaving');
-    later(STORY_TIMELINE.welcomeFade, () => { setWelcome('hidden'); startPlay(); });
-  };
-  // Back from the example or the choices returns to the welcome screen.
-  const toWelcome = () => {
-    clearTimers(); setPlaying(false); setCaption(null); setPicked(null); setAnnouncement('');
-    pendingFocus.current = null;
-    setStateRaw('arrive');
-    setWelcome('shown');
-  };
-  useEffect(() => {
-    if (welcome !== 'shown') return;
-    const t = setTimeout(() => welcomeHeadingRef.current?.focus({ preventScroll: true }), STORY_TIMELINE.focusDelay);
-    return () => clearTimeout(t);
-  }, [welcome]);
-
-  // ---- lifecycle: the device pauses CSS animation in the background but keeps (throttled) timers running, so the
-  // captions would run ahead of the picture. Policy, decided when the page is hidden and applied when it is visible:
-  //  - during the welcome dissolve -> finish the dissolve and start the story from its first frame
-  //  - during the story            -> restart the story cleanly from its first frame
-  //  - on the welcome or choices   -> nothing (the selected intention and everything else is untouched)
-  const live = useRef({ welcome, state });
-  live.current = { welcome, state };
-  const onResume = useRef<null | 'finish-dissolve' | 'restart-story'>(null);
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
-    const onVisibility = () => {
-      const { welcome: w, state: s } = live.current;
-      if (document.visibilityState === 'hidden') {
-        if (w === 'leaving') { clearTimers(); onResume.current = 'finish-dissolve'; }
-        else if (w === 'hidden' && s === 'demo') { clearTimers(); onResume.current = 'restart-story'; }
-        else onResume.current = null;
-        diag('story:hidden', { welcome: w, state: s, plan: onResume.current });
-      } else if (document.visibilityState === 'visible') {
-        const plan = onResume.current;
-        onResume.current = null;
-        diag('story:visible', { plan });
-        if (plan === 'finish-dissolve') { setWelcome('hidden'); startPlay(); }
-        else if (plan === 'restart-story') replay();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [startPlay]); // eslint-disable-line react-hooks/exhaustive-deps
-
-
-  // ---- GPU warm-up (cold-start traces on the S20: ~80 ms of first-time raster when the caption panel, Ping and story
-  // layers first appear). While the welcome is up, those layers are drawn once at near-zero opacity under it and kept
-  // through the dissolve, so the story's first frames reuse them. They take their real values when the story starts.
-  const [warm, setWarm] = useState(false);
-  useEffect(() => {
-    if (welcome !== 'shown' || warm) return;
-    const t = setTimeout(() => setWarm(true), 300);
-    return () => clearTimeout(t);
-  }, [welcome, warm]);
-
-  const chooseIntent = (intent: OnboardingIntent) => {
-    if (picked) return;
-    if (prefersReducedMotion()) { onChooseIntent(intent); return; }
-    setPicked(intent);
-    later(STORY_TIMELINE.pickDelay, () => { setPicked(null); onChooseIntent(intent); });
-  };
-
-  const switchLang = (next: Lang) => { if (next !== lang) setLang(next); };
-
-  // Android system Back: the story steps back to arrival; on arrival the app minimizes.
-  useEffect(() => {
-    if (!androidBackRef) return;
-    androidBackRef.current = {
-      handleAndroidBack: () => {
-        if (welcome === 'shown') return 'minimize';
-        if (welcome === 'hidden' && state === 'arrive' && initialState === 'arrive') return 'minimize';
-        toWelcome();
-        return 'handled';
-      },
-    };
-    return () => { if (androidBackRef.current) androidBackRef.current = null; };
-  }); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const onPanelScroll = (name: StoryState) => (e: React.UIEvent<HTMLElement>) => {
-    const p = e.currentTarget;
-    const end = p.scrollTop + p.clientHeight >= p.scrollHeight - 4;
-    setAtEnd(prev => (prev[name] === end ? prev : { ...prev, [name]: end }));
-  };
-
-  const L = layout;
   const classes = [
-    'pq-obv2', `s-${state}`,
-    playing && 'play', intro && 'intro', replaying && 'replaying', picked && 'leaving',
-    base.land && 'land', base.short && 'short', base.tiny && 'tiny',
-    L?.scrollPanel && 'scroll-panel', L?.arriveUnder && 'arrive-under', L?.arriveTight && 'arrive-tight',
-    L?.arriveCompact && 'arrive-compact', L?.arriveScroll && 'arrive-scroll', L?.logoOnly && 'logo-only',
-    !L && 'obv2-measuring',
-    welcome !== 'hidden' && 'from-welcome',
-    welcome !== 'hidden' && warm && 'obv2-warm',
+    'pq-obv2', 'rf', 'gf', `ph-${s.phase}`, `st-${s.stage}`, ...beatClasses,
+    canAct && 'cta-ready', complete && 'complete', leaving && 'gf-leaving',
+    reduce && 'rm', land && 'land', base.short && 'short', base.tiny && 'tiny', underWelcome && 'from-welcome',
   ].filter(Boolean).join(' ');
-  const stageStyle = {
-    ...(L?.panelMax != null ? { '--pmax': `${L.panelMax}px` } : {}),
-    ...(storyMetrics.capH ? { '--cap-h': `${storyMetrics.capH}px` } : {}),
-    ...(L?.arriveMax != null ? { '--amax': `${L.arriveMax}px` } : {}),
-    ...(L?.arriveTop != null ? { '--arrive-top': `${L.arriveTop}px` } : {}),
-  } as React.CSSProperties;
-  const transform = L ? `translate(${L.tx}px, ${L.ty}px) scale(${L.k})` : `scale(${size.w / 390})`;
-  const captionNode = caption
-    ? <span className={caption.animate && !reduce ? 'cap-new' : ''} key={`${caption.key}-${lang}`}>{tr(CAPTION_KEY[caption.key])}</span>
-    : null;
+
+  const stageStyle = { ...STAGE_VARS, '--cam-dur': `${reduce ? 0 : s.camDur}ms`, '--cap-h': `${m.capH}px` } as React.CSSProperties;
+  const scrimTop = land ? H : H - m.capH - 92;
+
+  const liveText = s.announce ? plain(`${momentCopy(lang, s.announce.beat).h} ${momentCopy(lang, s.announce.beat).sub}`) : '';
+
+  const [hx, hy] = project(cam, ...RF_POINTS.hand);
+  const hotspot = inStory && beatId === 'leave' && canAct;
+
+  const vignette = (id: string) => {
+    const L = LIGHTS[id];
+    const c = camFor(L.shot);
+    const [x, y] = project(c, ...L.at);
+    const rx = L.rx * c.k, ry = L.ry * c.k;
+    return `radial-gradient(${rx.toFixed(0)}px ${ry.toFixed(0)}px at ${x.toFixed(0)}px ${y.toFixed(0)}px, rgba(5,13,28,0) 0%, rgba(5,13,28,0) 42%, rgba(5,13,28,0.5) 100%, rgba(5,13,28,0.7) 165%, rgba(5,13,28,0.78) 260%)`;
+  };
+
+  const switchLang = (l: Lang) => { if (l !== lang) setLang(l); };
+  const returning = initialState === 'end' && !reduce;
 
   return (
-    <div className="pq-obv2-host">
-      <div className={classes} ref={stageRef} lang={lang} style={stageStyle} data-testid="obv2-stage" data-state={state} {...(welcome !== 'hidden' ? inertProps(true) : {})}>
-        <NeighborhoodScene
-          altText={tr(ALT_KEY[state])}
-          carLabel={tr('onboarding_v2.car_label')}
-          carTappable={state === 'arrive'}
-          onCarTap={play}
-          transform={transform}
+    <div className={`pq-obv2-host${returning ? ' gf-returning' : ''}`}>
+      <div className={classes} ref={stageRef} lang={lang} style={stageStyle} data-testid="obv2-stage" data-phase={s.phase} data-beat={beatId ?? ''} data-stage={s.stage}
+        {...(underWelcome || leaving ? inert(true) : {})}>
+        <GuidedScene
+          key={s.run}
+          altText={tr(complete ? 'onboarding_v2.alt_choose' : inStory ? 'onboarding_v2.alt_demo' : 'onboarding_v2.alt_arrive')}
+          transform={cameraTransform(cam)}
         />
+        {Object.keys(LIGHTS).map(id => (
+          <div key={id} className={`rf-light${light === id ? ' on' : ''}`} aria-hidden="true" style={{ background: vignette(id) }} data-light={id} />
+        ))}
         <div className="scrim-top" aria-hidden="true" />
-        <div className="scrim-bottom" aria-hidden="true" style={{ transform: `translateY(${overlays.scrimTop}px)` }} />
-        <button
-          type="button"
-          className="replay-pill"
-          ref={replayRef}
-          hidden={state !== 'choose'}
-          onClick={replay}
-          style={L && !L.land ? { top: overlays.replayTop } : undefined}
-        >
-          <svg width={15} height={15} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7" /><polyline points="3 3 3 9 9 9" /></svg>
-          <span>{tr('onboarding_v2.replay')}</span>
-        </button>
+        <div className="rf-scrim" aria-hidden="true" style={{ transform: `translateY(${Math.round(scrimTop)}px)` }} />
+        <div className="rf-scrim-deep" aria-hidden="true" style={{ transform: `translateY(${Math.round(scrimTop)}px)` }} />
 
-        <BrandHero />
+        <div className="rf-tags" aria-hidden="true">
+          {(['leaving', 'looking'] as const).map(k => {
+            const [x, y] = project(finalCam, TAGS[k].at[0], TAGS[k].at[1]);
+            return (
+              <span key={k} className={`rf-tag rf-tag-${TAGS[k].align}`}
+                style={TAGS[k].align === 'left' ? { left: x, top: y } : { right: W - x, top: y }}>{tr(`onboarding_v2.tag_${k}`)}</span>
+            );
+          })}
+        </div>
+
+        {hotspot && (
+          <button type="button" className="rf-hot" aria-hidden="true" tabIndex={-1} title={tr('onboarding_v2.hotspot')}
+            style={{ left: hx, top: hy }} onClick={act} data-testid="obv2-hotspot" />
+        )}
+
         <div className="hdr" ref={hdrRef}>
           <div className="hdr-left">
-            <button type="button" className="icon-btn" aria-label={tr('onboarding_v2.back')} hidden={state === 'arrive' && welcome === 'hidden'} onClick={toWelcome}>
+            <button type="button" className="icon-btn" aria-label={tr('onboarding_v2.back')} onClick={() => androidBack()}>
               <svg width={22} height={22} viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="#fff" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><polyline points="15 6 9 12 15 18" /></svg>
             </button>
-            <BrandMini />
+            <div className="brand-mini" aria-hidden="true"><img src={Logo} alt="" draggable={false} /><span className="wm">ParQueen</span></div>
           </div>
-          <div className="lang" role="group" aria-label={tr('onboarding_v2.lang_label')} ref={langRef}>
+          <div className="lang" role="group" aria-label={tr('onboarding_v2.lang_label')}>
             <button type="button" aria-pressed={lang === 'en'} lang="en" aria-label="English" onClick={() => switchLang('en')}>EN</button>
             <button type="button" aria-pressed={lang === 'es'} lang="es" aria-label="Español" onClick={() => switchLang('es')}>ES</button>
           </div>
         </div>
 
-        <ArrivePanel
-          tr={tr}
-          onPlay={play}
-          onSkip={skip}
-          onAccount={onAccount}
-          className={atEnd.arrive ? 'at-end' : ''}
-          panelRef={panelRefs.arrive}
-          onScroll={onPanelScroll('arrive')}
-          extra={state === 'arrive' ? undefined : inertProps(true)}
-        />
-        <DemoPanel
-          tr={tr}
-          caption={captionNode}
-          onSkip={skip}
-          className={atEnd.demo ? 'at-end' : ''}
-          panelRef={panelRefs.demo}
-          onScroll={onPanelScroll('demo')}
-          extra={state === 'demo' ? undefined : inertProps(true)}
-        />
-        <ChoosePanel
-          tr={tr}
-          picked={picked}
-          onIntent={chooseIntent}
-          onAccount={onAccount}
-          className={atEnd.choose ? 'at-end' : ''}
-          panelRef={panelRefs.choose}
-          onScroll={onPanelScroll('choose')}
-          extra={state === 'choose' ? undefined : inertProps(true)}
-        />
+        <section className="rf-story" aria-label={tr('onboarding_v2.story_label')} id={STORY_FOCUS.story} tabIndex={-1} {...inert(!inStory)}>
+          <Panel beat={beatId} lang={lang} complete={complete} onAdvance={act} onSkip={toEnd} onReplay={replay} />
+        </section>
 
-        {/* Hidden copies used only to measure: both languages, so the camera never moves when the language changes. */}
-        <div className="obv2-measure" aria-hidden="true" {...({ inert: '' } as Record<string, string>)}>
-          {(['en', 'es'] as const).flatMap((l, li) => [
-            <DemoPanel measuring key={`d-${l}`} tr={k => translateIn(l, k)} caption={<span>{[translateIn(l, CAPTION_KEY.cap1), translateIn(l, CAPTION_KEY.cap2), translateIn(l, CAPTION_KEY.cap3)].sort((a, b) => b.length - a.length)[0]}</span>} panelRef={el => { measure.story.current[li * 2] = el; }} />,
-            <ChoosePanel measuring key={`c-${l}`} tr={k => translateIn(l, k)} panelRef={el => { measure.story.current[li * 2 + 1] = el; }} />,
-          ])}
-          <ArrivePanel measuring tr={tr} panelRef={measure.arrive} />
-          <ArrivePanel measuring tr={tr} className="measure-tight" panelRef={measure.arriveTight} />
-          <BrandHero measureRef={measure.hero} />
-          <BrandMini measureRef={measure.mini} />
+        <div className="obv2-measure rf-measure" aria-hidden="true" {...({ inert: '' } as Record<string, string>)}>
+          <MeasureCopies refs={measureRefs} />
         </div>
 
-        <div className="sr-only" aria-live="polite" data-testid="obv2-live">{announcement}</div>
+        <div className="sr-only" aria-live="polite" data-testid="obv2-live">{liveText}</div>
       </div>
-      {welcome !== 'hidden' && (
+      {underWelcome && (
         <WelcomeScreen
           tr={tr}
           reduce={reduce}
-          leaving={welcome === 'leaving'}
+          leaving={s.phase === 'dissolve'}
           onGetStarted={getStarted}
           onAccount={onAccount}
-          headingRef={welcomeHeadingRef}
-          extra={{ lang, ...(welcome === 'leaving' ? { 'aria-hidden': true } : {}) }}
+          extra={{ lang, ...(s.phase === 'dissolve' ? { 'aria-hidden': true } : {}) }}
         />
       )}
     </div>

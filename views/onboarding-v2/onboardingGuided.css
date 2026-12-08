@@ -1,0 +1,210 @@
+/* Onboarding 2.0 (Guided Final): the guided street story. Ported unchanged from the approved prototype
+   (docs/previews/onboarding-concepts, Guided Refined + Guided Final), minus the removed intention choices.
+   Layered on onboardingV2.css (root keeps .pq-obv2), scoped to .rf (story) and .gf (its Get Started ending). Every
+   story animation reads its delay and duration from --rf-<moment>-<cue>-at/-dur, which guidedStoryTimeline.ts writes
+   on the stage; the story engine's timers use the same numbers.
+
+   Pattern: each element is hidden by default; a static rule under the moment's class (b1/b2/b3) holds its final
+   picture; the animation (only while the moment is live, never under done-N) plays from hidden to that picture with
+   fill `both`. A restarted moment, Skip, Back from Create account and reduced motion therefore all show the same
+   final frames. */
+
+/* ------------------------------------------------------------ camera
+   One ease for every move: unhurried start, soft landing. The street's raster stays pinned (shipping rule on
+   img[data-layer^="environment"]): the scene is mounted at its closest shot and later shots only zoom out. */
+.pq-obv2.rf .scene { transition: transform var(--cam-dur, 0ms) cubic-bezier(.55,0,.22,1); will-change: transform; }
+.pq-obv2.rf.from-welcome .scene { transition: none; }
+
+/* ------------------------------------------------------------ light: pre-lit vignettes that only fade */
+.pq-obv2.rf .rf-light { position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity 650ms ease; will-change: opacity; }
+.pq-obv2.rf .rf-light.on { opacity: 1; }
+.pq-obv2.rf.from-welcome .rf-light { transition: none; }
+
+/* ------------------------------------------------------------ scene layers */
+.pq-obv2.rf .rf-drive > * { position: absolute; inset: 0; width: 390px; height: 600px; }
+.pq-obv2.rf .rf-search { -webkit-mask-image: linear-gradient(180deg, #000 0, #000 430px, transparent 492px); mask-image: linear-gradient(180deg, #000 0, #000 430px, transparent 492px); }
+.pq-obv2.rf :is(.rf-beam, .rf-wake, .rf-blink, .rf-spotline, .rf-spotfill, .rf-hand, .rf-tap, .rf-pool, .rf-ripple, .rf-ripple2,
+  .rf-trail-line, .rf-link-line, .rf-trail-dot, .rf-sync, .rf-rx, .rf-redlight, .rf-redbeam, .rf-disc, .rf-found, .rf-minipin,
+  .rf-spark, .rf-comet, .rf-return, .rf-tag) { opacity: 0; }
+.pq-obv2.rf :is(.rf-hand, .rf-tap, .rf-ripple, .rf-ripple2, .rf-pool, .rf-trail-dot, .rf-sync, .rf-rx, .rf-found, .rf-minipin, .rf-wake, .rf-redlight) { transform-box: fill-box; transform-origin: center; }
+.pq-obv2.rf .rf-disc { transform-box: fill-box; transform-origin: 0% 100%; }
+.pq-obv2.rf .rf-minipin { transform-origin: 50% 100%; }
+.pq-obv2.rf .rf-spotline { stroke-dasharray: 1 1; stroke-dashoffset: 1; }
+.pq-obv2.rf .rf-movers > span { position: absolute; left: 0; top: 0; width: 16px; height: 16px; border-radius: 50%; offset-rotate: 0deg; offset-anchor: 50% 50%; offset-distance: 0%; pointer-events: none; }
+.pq-obv2.rf .rf-spark, .pq-obv2.rf .rf-return { background: radial-gradient(circle, #fff 0, #e0f2fe 22%, rgba(56,189,248,0.55) 48%, rgba(56,189,248,0) 70%); }
+.pq-obv2.rf .rf-comet { width: 22px !important; height: 22px !important; background: radial-gradient(circle, #fff 0, #bae6fd 20%, rgba(56,189,248,0.6) 44%, rgba(56,189,248,0) 70%); }
+.pq-obv2.rf .rf-ping .pulse { opacity: 0; }
+
+@keyframes rf-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rf-blink2 { 0%, 100% { opacity: 0; } 12%, 30% { opacity: 1; } 44% { opacity: 0; } 58%, 76% { opacity: 1; } 92% { opacity: 0; } }
+@keyframes rf-walk { from { transform: none; } to { transform: translate(-5px, 1.5px); } }
+@keyframes rf-draw { 0% { opacity: 0; stroke-dashoffset: 1; } 15% { opacity: 1; } 100% { opacity: 1; stroke-dashoffset: 0; } }
+@keyframes rf-glow-in { 0% { opacity: 0; transform: scale(0.4); } 60% { opacity: 1; transform: scale(1.15); } 100% { opacity: 1; transform: none; } }
+@keyframes rf-tap { 0% { opacity: 0.95; transform: scale(0.5); } 100% { opacity: 0; transform: scale(2.4); } }
+@keyframes rf-travel { 0% { offset-distance: 0%; opacity: 0; } 10% { opacity: 1; } 88% { opacity: 1; } 100% { offset-distance: 100%; opacity: 0; } }
+@keyframes rf-ripple { 0% { opacity: 0.9; transform: scale(0.75); } 100% { opacity: 0; transform: scale(2.05); } }
+@keyframes rf-pool { 0% { opacity: 0; } 30% { opacity: 1; } 100% { opacity: 0.42; } }
+@keyframes rf-ring { 0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0; } 15% { opacity: 0.75; } 100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; } }
+@keyframes rf-lights { 0% { opacity: 0; } 35% { opacity: 1; } 100% { opacity: 0.72; } }
+@keyframes rf-drive { from { transform: none; } to { transform: translate(1.5px, 7px) scale(1.025); } }
+@keyframes rf-link { 0% { opacity: 0; } 30% { opacity: 0.9; } 100% { opacity: 0; } }
+@keyframes rf-sync { 0% { opacity: 0; transform: scale(0.7); } 25% { opacity: 1; } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes rf-pop { from { opacity: 0; transform: scale(0.3); } to { opacity: 1; transform: none; } }
+@keyframes rf-tag-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 0.92; transform: none; } }
+
+/* ------------------------------------------------------------ Moment 1 · the opportunity */
+.pq-obv2.rf.b1 :is(.rf-beam, .rf-wake, .rf-spotline, .rf-spotfill, .rf-hand) { opacity: 1; }
+.pq-obv2.rf.b1 .rf-spotline { stroke-dashoffset: 0; }
+.pq-obv2.rf.b1 .rf-driver { transform: translate(-5px, 1.5px); }
+.pq-obv2.rf.b1:not(.done-1) :is(.rf-beam, .rf-wake) { animation: rf-in var(--rf-leave-wake-dur) ease-out var(--rf-leave-wake-at) both; }
+.pq-obv2.rf.b1:not(.done-1) .rf-blink { animation: rf-blink2 var(--rf-leave-blink-dur) linear var(--rf-leave-blink-at) both; }
+.pq-obv2.rf.b1:not(.done-1) .rf-driver { animation: rf-walk var(--rf-leave-walk-dur) cubic-bezier(.3,.7,.3,1) var(--rf-leave-walk-at) both; }
+.pq-obv2.rf.b1:not(.done-1) .rf-spotline { animation: rf-draw var(--rf-leave-spot-dur) cubic-bezier(.45,0,.25,1) var(--rf-leave-spot-at) both; }
+.pq-obv2.rf.b1:not(.done-1) .rf-spotfill { animation: rf-in var(--rf-leave-spot-dur) ease-out var(--rf-leave-spot-at) both; }
+.pq-obv2.rf.b1:not(.done-1) .rf-hand { animation: rf-glow-in var(--rf-leave-phone-dur) cubic-bezier(.2,.9,.3,1.2) var(--rf-leave-phone-at) both; }
+/* the invitation: once the words have been read, the phone and the button breathe together, twice, then rest */
+@keyframes rf-invite-glow { 0%, 100% { transform: none; } 50% { transform: scale(1.45); } }
+@keyframes rf-invite-btn { 0% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 22px rgba(11,99,230,0.30), 0 0 0 0 rgba(96,165,250,0.5); }
+  100% { box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 22px rgba(11,99,230,0.30), 0 0 0 12px rgba(96,165,250,0); } }
+.pq-obv2.rf.b1:not(.b2).st-message .rf-hand { animation: rf-invite-glow var(--rf-msg-inviteDur) ease-in-out var(--rf-msg-invite) 2; }
+.pq-obv2.rf.b1:not(.b2).st-message .rf-cta { animation: rf-invite-btn var(--rf-msg-inviteDur) ease-out var(--rf-msg-invite) 2; }
+
+/* ------------------------------------------------------------ Moment 2 · the signal */
+.pq-obv2.rf.b2 .rf-hand { opacity: 0.5; }
+@keyframes rf-hand-dim { from { opacity: 1; } to { opacity: 0.5; } }
+@keyframes rf-hand-dim2 { from { opacity: 0.5; } to { opacity: 0.35; } }
+/* the light has left the phone: it steps back (an animation, so it replaces Moment 1's) */
+.pq-obv2.rf.b2:not(.done-2) .rf-hand { animation: rf-hand-dim 600ms ease var(--rf-ping-spark-at) both; }
+.pq-obv2.rf.b2 .rf-ping { opacity: 1; }
+.pq-obv2.rf.b2 .rf-pool { opacity: 0.42; }
+.pq-obv2.rf.b2:not(.done-2) .rf-tap { animation: rf-tap var(--rf-ping-tap-dur) ease-out var(--rf-ping-tap-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-spark { animation: rf-travel var(--rf-ping-spark-dur) cubic-bezier(.45,0,.25,1) var(--rf-ping-spark-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-ping { animation: obv2-drop var(--rf-ping-drop-dur) cubic-bezier(.2,.9,.3,1.25) var(--rf-ping-drop-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-ripple { animation: rf-ripple var(--rf-ping-ripple-dur) cubic-bezier(.2,.6,.3,1) var(--rf-ping-ripple-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-ripple2 { animation: rf-ripple var(--rf-ping-ripple2-dur) cubic-bezier(.2,.6,.3,1) var(--rf-ping-ripple2-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-pool { animation: rf-pool var(--rf-ping-pool-dur) ease-out var(--rf-ping-pool-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-r1 { animation: rf-ring var(--rf-ping-rings-dur) ease-out var(--rf-ping-rings-at) both; }
+.pq-obv2.rf.b2:not(.done-2) .rf-r2 { animation: rf-ring var(--rf-ping-rings2-dur) ease-out var(--rf-ping-rings2-at) both; }
+
+/* ------------------------------------------------------------ Moment 3 · the connection */
+.pq-obv2.rf.b3 :is(.rf-trail-line, .rf-trail-dot, .rf-disc, .rf-minipin) { opacity: 1; }
+.pq-obv2.rf.b3 .rf-rx { opacity: 0.8; }
+.pq-obv2.rf.b3 :is(.rf-redlight, .rf-redbeam) { opacity: 0.72; }
+.pq-obv2.rf.b3 .rf-drive { transform: translate(1.5px, 7px) scale(1.025); }
+.pq-obv2.rf.b3 .rf-tag { opacity: 0.92; }
+.pq-obv2.rf.b3 .rf-hand { opacity: 0.35; }
+/* the spot outline has told its part: it steps back for the connection */
+.pq-obv2.rf.b3 :is(.rf-spotline, .rf-spotfill) { opacity: 0.45; }
+@keyframes rf-step-back { from { opacity: 1; } to { opacity: 0.45; } }
+.pq-obv2.rf.b3:not(.done-3) :is(.rf-spotline, .rf-spotfill) { animation: rf-step-back 700ms ease both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-comet { animation: rf-travel var(--rf-found-comet-dur) var(--rf-comet-ease) var(--rf-found-comet-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-trail-line { animation: rf-in var(--rf-found-comet-dur) linear var(--rf-found-comet-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-trail-dot { animation: rf-pop 300ms ease-out var(--t) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-rx { animation: obv2-rx var(--rf-found-rx-dur) ease-out var(--rf-found-rx-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-disc { animation: obv2-phone-in var(--rf-found-phone-dur) cubic-bezier(.2,.9,.3,1.15) var(--rf-found-phone-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-minipin { animation: obv2-drop-mini var(--rf-found-pin-dur) cubic-bezier(.2,.9,.3,1.3) var(--rf-found-pin-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-found { animation: obv2-halo-pulse var(--rf-found-found-dur) ease-out var(--rf-found-found-at) both; }
+.pq-obv2.rf.b3:not(.done-3) :is(.rf-redlight, .rf-redbeam) { animation: rf-lights var(--rf-found-lights-dur) ease-out var(--rf-found-lights-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-drive { animation: rf-drive var(--rf-found-drive-dur) cubic-bezier(.45,0,.3,1) var(--rf-found-drive-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-return { animation: rf-travel var(--rf-found-link-dur) cubic-bezier(.45,0,.4,1) var(--rf-found-link-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-link-line { animation: rf-link var(--rf-found-link-dur) ease-in-out var(--rf-found-link-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-sync { animation: rf-sync var(--rf-found-sync-dur) ease-out var(--rf-found-sync-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-tag { animation: rf-tag-in var(--rf-found-tags-dur) cubic-bezier(.2,.7,.2,1) var(--rf-found-tags-at) both; }
+.pq-obv2.rf.b3:not(.done-3) .rf-hand { animation: rf-hand-dim2 600ms ease both; }
+
+/* ------------------------------------------------------------ tags (once the story is complete) */
+.pq-obv2.rf .rf-tags { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.pq-obv2.rf .rf-tag { position: absolute; white-space: nowrap; font-size: calc(11px * var(--ts, 1)); line-height: 1; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase;
+  color: #cfeaff; text-shadow: 0 1px 2px rgba(5,13,28,1), 0 0 10px rgba(5,13,28,0.95); transform: translateY(-50%); }
+.pq-obv2.rf .rf-tag::before { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 6px 1px 0; border-radius: 50%; background: #38bdf8; }
+.pq-obv2.rf .rf-tag-right::before { display: none; }
+.pq-obv2.rf .rf-tag-right::after { content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 0 1px 6px; border-radius: 50%; background: #38bdf8; }
+.pq-obv2.rf.land .rf-tags { display: none; }
+
+/* ------------------------------------------------------------ scrims */
+/* While the picture moves, the street carries on (dimmed) under the panel: the frame stays full-bleed. When the words
+   arrive the panel deepens to solid (a light change with the headline, never a movement), and lifts again with them. */
+.pq-obv2.rf :is(.rf-scrim, .rf-scrim-deep) { position: absolute; left: 0; right: 0; top: 0; height: 100%; z-index: 2; pointer-events: none; will-change: transform; transition: transform 700ms cubic-bezier(.4,0,.2,1); }
+.pq-obv2.rf .rf-scrim { background: linear-gradient(180deg, rgba(5,13,28,0) 0, rgba(5,13,28,0.34) 40px, rgba(5,13,28,0.6) 96px, rgba(5,13,28,0.7) 180px, rgba(5,13,28,0.74) 100%); }
+.pq-obv2.rf .rf-scrim-deep { background: linear-gradient(180deg, rgba(5,13,28,0) 0, rgba(5,13,28,0.38) 34px, rgba(5,13,28,0.8) 68px, var(--color-bg) 96px, var(--color-bg) 100%);
+  opacity: 0; transition: transform 700ms cubic-bezier(.4,0,.2,1), opacity 220ms ease; }
+.pq-obv2.rf.st-message .rf-scrim-deep { opacity: 1; transition: transform 700ms cubic-bezier(.4,0,.2,1), opacity 520ms ease; }
+.pq-obv2.rf.from-welcome :is(.rf-scrim, .rf-scrim-deep) { transition: none; }
+.pq-obv2.rf .rf-eyebrow { text-shadow: 0 1px 2px rgba(5,13,28,0.9); }
+.pq-obv2.rf.ph-welcome .icon-btn, .pq-obv2.rf.ph-dissolve .icon-btn { visibility: hidden; }
+
+/* ------------------------------------------------------------ the story panel */
+.pq-obv2.rf .rf-story { position: absolute; inset: 0; z-index: 4; pointer-events: none; outline: none; }
+.pq-obv2.rf .rf-story > * { pointer-events: auto; }
+.pq-obv2.rf .rf-story[data-inactive] { visibility: hidden; }
+.pq-obv2.rf .rf-panel { position: absolute; left: 0; right: 0; bottom: 0; min-height: var(--cap-h, 0px); display: flex; flex-direction: column; padding: 4px 24px calc(var(--ib) + 6px); }
+.pq-obv2.rf .rf-eyebrow { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 0; min-height: 44px; margin-right: -8px; }
+.pq-obv2.rf .rf-ex { font-size: calc(12px * var(--ts, 1)); line-height: 1.2; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: #7dd3fc; white-space: nowrap; }
+.pq-obv2.rf .rf-ticks { display: flex; gap: 3px; }
+.pq-obv2.rf .rf-ticks span { width: 12px; height: 3px; border-radius: 2px; background: rgba(255,255,255,0.2); transition: background 400ms ease; }
+.pq-obv2.rf .rf-ticks span.on { background: #60a5fa; }
+.pq-obv2.rf .rf-skip { margin-left: auto; padding: 0 6px; font-size: calc(14px * var(--ts, 1)); white-space: nowrap; }
+/* words: hidden while the picture moves; headline, then the supporting line, then the action */
+.pq-obv2.rf .rf-msg { outline: none; margin-top: 4px; }
+.pq-obv2.rf :is(.rf-h, .rf-sub, .rf-cta, .rf-note) { opacity: 0; transform: translateY(8px); transition: opacity 220ms ease, transform 220ms ease; }
+.pq-obv2.rf.st-message :is(.rf-h, .rf-sub, .rf-cta, .rf-note) { opacity: 1; transform: none; }
+.pq-obv2.rf.st-message .rf-h { transition: opacity 560ms cubic-bezier(.2,.7,.2,1), transform 700ms cubic-bezier(.2,.7,.2,1); }
+.pq-obv2.rf.st-message .rf-sub { transition: opacity 560ms cubic-bezier(.2,.7,.2,1) var(--rf-msg-sub), transform 700ms cubic-bezier(.2,.7,.2,1) var(--rf-msg-sub); }
+.pq-obv2.rf.st-message :is(.rf-cta, .rf-note) { transition: opacity var(--rf-msg-ctaIn) ease var(--rf-msg-cta), transform var(--rf-msg-ctaIn) cubic-bezier(.2,.7,.2,1) var(--rf-msg-cta); }
+.pq-obv2.rf .rf-h { margin: 0; font-size: calc(30px * var(--ts, 1)); line-height: calc(35px * var(--ts, 1)); font-weight: 800; letter-spacing: -0.025em; color: #fff; text-wrap: balance; overflow-wrap: anywhere; }
+.pq-obv2.rf .rf-sub { margin: 10px 0 0; font-size: calc(17px * var(--ts, 1)); line-height: calc(24px * var(--ts, 1)); color: var(--hero-tagline); text-wrap: pretty; overflow-wrap: anywhere; }
+.pq-obv2.rf .rf-actions { display: flex; flex-direction: column; margin-top: auto; padding-top: 22px; }
+.pq-obv2.rf .rf-cta { width: 100%; pointer-events: none; }
+.pq-obv2.rf.cta-ready .rf-cta { pointer-events: auto; }
+.pq-obv2.rf .rf-cta-pin { display: inline-flex; width: 18px; height: 21px; }
+.pq-obv2.rf .rf-cta-pin svg { width: 100%; height: 100%; }
+.pq-obv2.rf .rf-cta-pin svg > path { fill: #fff; }
+.pq-obv2.rf .rf-cta-pin svg g path { fill: #0a4fc4; }
+.pq-obv2.rf .rf-note { margin: 10px 0 0; text-align: center; font-size: calc(13px * var(--ts, 1)); line-height: calc(18px * var(--ts, 1)); font-weight: 500; color: rgba(255,255,255,0.56); overflow-wrap: anywhere; }
+/* the Ping word, drawn as the Ping */
+.pq-obv2.rf .rf-pw { font-style: normal; color: #6aa9ff; white-space: nowrap; }
+.pq-obv2.rf .rf-pw-pin { display: inline-block; vertical-align: -0.08em; margin: 0 0.16em 0 0.04em; width: 0.62em; height: 0.72em; }
+.pq-obv2.rf .rf-pw-pin svg { width: 100%; height: 100%; display: block; }
+/* the second, exact way in: the phone in the departing driver's hand (never the whole picture) */
+.pq-obv2.rf .rf-hot { position: absolute; z-index: 3; width: 48px; height: 48px; margin: -24px 0 0 -24px; border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+
+/* smaller screens */
+.pq-obv2.rf.short .rf-h { font-size: calc(27px * var(--ts, 1)); line-height: calc(32px * var(--ts, 1)); }
+.pq-obv2.rf.short .rf-actions { padding-top: 16px; }
+.pq-obv2.rf.tiny .rf-h { font-size: calc(24px * var(--ts, 1)); line-height: calc(29px * var(--ts, 1)); }
+.pq-obv2.rf.tiny .rf-sub { font-size: calc(15px * var(--ts, 1)); line-height: calc(21px * var(--ts, 1)); margin-top: 6px; }
+.pq-obv2.rf.tiny .rf-actions { padding-top: 12px; }
+.pq-obv2.rf.tiny .rf-cta { min-height: 50px; }
+.pq-obv2.rf.tiny .rf-note { margin-top: 6px; }
+.pq-obv2.rf.tiny .rf-ex { display: none; }
+
+/* ------------------------------------------------------------ landscape: picture left, words right (as shipping) */
+.pq-obv2.rf.land .rf-panel { left: auto; width: min(380px, 48%); top: 0; justify-content: center; padding: calc(var(--it) + 56px) max(24px, env(safe-area-inset-right, 0px)) calc(var(--ib) + 8px) 32px;
+  background: linear-gradient(90deg, rgba(5,13,28,0), var(--color-bg) 28px); overflow-y: auto; scrollbar-width: none; }
+.pq-obv2.rf.land .rf-actions { margin-top: 0; }
+
+/* ------------------------------------------------------------ reduced motion: still frames, cuts, words appear */
+.pq-obv2.rf.rm :is(.rf-h, .rf-sub, .rf-cta, .rf-note) { transform: none !important; }
+
+/* measuring copies */
+.pq-obv2.rf .obv2-measure.rf-measure .rf-panel { position: absolute; top: 0; bottom: auto; min-height: 0; }
+
+/* ------------------------------------------------------------ the story's last moment: disclosure + Get Started */
+.pq-obv2.gf .gf-disclosure { margin: 12px 0 0; opacity: 0; transform: translateY(8px); transition: opacity 220ms ease, transform 220ms ease; }
+.pq-obv2.gf.st-message .gf-disclosure { opacity: 1; transform: none; transition: opacity var(--rf-msg-ctaIn) ease var(--rf-msg-cta), transform var(--rf-msg-ctaIn) cubic-bezier(.2,.7,.2,1) var(--rf-msg-cta); }
+.pq-obv2.gf .gf-replay { display: inline-flex; align-items: center; gap: 6px; }
+.pq-obv2.gf.tiny .gf-disclosure { margin-top: 8px; font-size: calc(13px * var(--ts, 1)); line-height: calc(18px * var(--ts, 1)); }
+.pq-obv2.gf.rm .gf-disclosure { transform: none !important; }
+/* shown complete directly (Skip, Back from Create account): no staged reveal, it is simply there */
+.pq-obv2.gf.done-3.st-message :is(.rf-h, .rf-sub, .rf-cta, .gf-disclosure) { transition: none; }
+.pq-obv2.gf .obv2-measure.rf-measure .gf-disclosure { opacity: 1; }
+
+/* the hand-off has started: the words step back under the tap (the pulse and the midnight take over) */
+.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg, .rf-actions) { opacity: 0; transition: opacity 160ms ease; }
+/* once the story is complete the step ticks have done their job; dropping them keeps Replay on the label's line */
+.pq-obv2.gf.complete .rf-ticks { display: none; }
+.pq-obv2.gf.gf-leaving .rf-cta { transform: scale(0.985); }
+
+/* Back from Create account: the completed story fades in over the account screen's background (RETURN_FADE_MS) */
+.pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }
+@keyframes gf-return { from { opacity: 0; } to { opacity: 1; } }

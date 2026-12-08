@@ -58,13 +58,31 @@ describe('authenticated Android-only founder preview', () => {
     expect(settings).toContain('data-testid="settings-preview-onboarding"');
   });
 
-  it('exits instead of calling signup, saving an intention, or publishing a Ping', () => {
-    const preview = between(app, 'if (previewOnboarding && ONBOARDING_V2_ANDROID_PREVIEW_ENABLED', '// MAP and MESSAGES share the same MapView');
-    expect(preview).toContain('onChooseIntent={() => setPreviewOnboarding(false)}');
+  it('plays the real story and transition, then shows Create account inert: no signup, intention, storage or Ping', () => {
+    const preview = between(app, 'if (previewOnboarding && ONBOARDING_V2_ANDROID_PREVIEW_ENABLED', '// Visual-only location QA.');
+    expect(preview).toContain('<OnboardingV2View');
+    expect(preview).toContain("onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {");
+    expect(preview).toContain('setPreviewOnboardingAccount(true)');
+    // the real Create account screen, inert and with no-op callbacks: nothing can be typed, sent or navigated
+    const account = between(preview, '{previewOnboardingAccount ? (', ') : (');
+    expect(account).toContain("{...({ inert: '' } as Record<string, string>)} aria-hidden=\"true\"");
+    expect(account).toContain('<CreateAccountView onContinue={() => {}} onBack={() => {}} />');
+    expect(account).not.toContain('handleCreateAccount');
     expect(preview).toContain('onAccount={() => setPreviewOnboarding(false)}');
     expect(preview).toContain("onClick={() => setPreviewOnboarding(false)}");
-    expect(preview).not.toMatch(/savePendingIntent|localStorage|setCurrentView|addDoc|setDoc|httpsCallable|publish/i);
+    expect(preview).not.toMatch(/PendingIntent|localStorage|setCurrentView|setOnboardingReturn|addDoc|setDoc|httpsCallable|publish/i);
     expect(app).toContain('if (state.previewOnboarding && state.currentView === AppView.SETTINGS)');
+  });
+
+  it('Back in the preview mirrors the real flow, and leaving the preview resets it', () => {
+    const back = between(app, 'if (state.previewOnboarding && state.currentView === AppView.SETTINGS) {', 'diag(\'back:press\'');
+    expect(back).toContain("if (handoff === 'before-swap') return;");
+    expect(back).toContain("if (handoff === 'after-swap' || state.previewOnboardingAccount) {");
+    expect(back).toContain("if (onboardingAndroidBackRef.current?.handleAndroidBack() === 'handled') return;");
+    expect(back).toContain('setPreviewOnboarding(false);');
+    const reset = between(app, '// Leaving the founder preview resets it', '}, [previewOnboarding]);');
+    expect(reset).toContain('onboardingHandoff.cancel();');
+    expect(reset).toContain('setPreviewOnboardingAccount(false);');
   });
 });
 
@@ -77,20 +95,60 @@ describe('signup with Onboarding 2.0', () => {
     expect(nameComplete.indexOf("'claimUsername'")).toBeLessThan(nameComplete.indexOf('ONBOARDING_V2_ENABLED'));
   });
 
-  it('a chosen intention is saved locally then routes to the existing phone sign-up', () => {
+  it('Get Started plays the branded transition and opens the existing phone sign-up at its swap, with no intention', () => {
     const v2 = between(app, 'return <OnboardingV2View', '/>;');
-    expect(v2).toContain("initialState={onboardingReturn === 'choose' ? 'choose' : 'welcome'}");
-    expect(v2).toContain('savePendingIntent(intent)');
-    expect(v2).toContain("localStorage.setItem('hasSeenOnboarding', '1')");
-    expect(v2).toContain('setCurrentView(AppView.CREATE_ACCOUNT)');
-    const account = between(v2, 'onAccount={() => {', '}}');
-    expect(account).toContain('clearPendingIntent()');
+    expect(v2).toContain("initialState={onboardingReturn === 'story' ? 'end' : 'welcome'}");
+    expect(v2).toContain('leaving={!!onboardingHandoff.tx}');
+    const started = between(v2, 'onGetStarted={from => {', 'onAccount={() => {');
+    expect(started).toContain("onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {");
+    // a stale intention (e.g. from an older build) is cleared before Create account, so the map opens plainly
+    expect(started).toContain('clearPendingIntent();');
+    expect(started.indexOf('clearPendingIntent()')).toBeLessThan(started.indexOf('setCurrentView(AppView.CREATE_ACCOUNT)'));
+    expect(started).toContain("localStorage.setItem('hasSeenOnboarding', '1');");
+    expect(started).toContain("setOnboardingReturn('story');");
+    expect(started).toContain('setFocusCreateAccount(true);');
+    // no intention is ever chosen or defaulted anywhere in the app
+    expect(app).not.toContain('savePendingIntent');
+    expect(app).not.toMatch(/onChooseIntent|setOnboardingReturn\('choose'\)/);
   });
 
-  it('Create account offers Back to the choices only when it was reached from them', () => {
+  it('the existing-account route crossfades to the same sign-up, clears any stale intention and offers no Back to the story', () => {
+    const v2 = between(app, 'return <OnboardingV2View', '/>;');
+    const account = between(v2, 'onAccount={() => {', 'androidBackRef=');
+    expect(account).toContain("onboardingHandoff.start('fade', null, () => {");
+    expect(account).toContain('clearPendingIntent();');
+    expect(account).toContain("localStorage.setItem('hasSeenOnboarding', '1');");
+    expect(account).toContain('setOnboardingReturn(null);');
+    expect(account).toContain('setCurrentView(AppView.CREATE_ACCOUNT);');
+  });
+
+  it('the transition lives at the app navigation level, above every view, and outside the lazy story bundle', () => {
+    expect(app).toContain("import { BrandTransition } from './views/onboarding-v2/BrandTransition';");
+    expect(app.indexOf('<BrandTransition')).toBeGreaterThan(app.indexOf('</main>'));
+    expect(app).toContain('{onboardingHandoff.tx && (');
+    const transition = read('views/onboarding-v2/BrandTransition.tsx');
+    expect(transition).not.toMatch(/OnboardingV2View|GuidedScene|useGuidedStory/);
+    const handoff = read('views/onboarding-v2/useOnboardingHandoff.ts');
+    expect(handoff).not.toMatch(/OnboardingV2View|GuidedScene|useGuidedStory|PendingIntent|localStorage/);
+  });
+
+  it('Create account is preloaded before the swap and receives focus once it is shown', () => {
+    expect(app).toContain("if (ONBOARDING_V2_ENABLED && (currentView === AppView.ONBOARDING || previewOnboarding)) void import('./views/CreateAccountView');");
+    expect(app).toContain("document.getElementById('create-account-heading')");
+    expect(read('views/CreateAccountView.tsx')).toMatch(/<h1[^>]*id="create-account-heading"[^>]*tabIndex=\{-1\}/);
+  });
+
+  it('Android Back stops a running transition: before the swap nothing moved; after it, back to the completed story', () => {
+    const back = between(app, '// Onboarding 2.0 hand-off running: Back stops it.', 'diag(\'back:press\'');
+    expect(back).toContain('if (state.currentView === AppView.ONBOARDING || state.currentView === AppView.CREATE_ACCOUNT) {');
+    expect(back).toContain("if (handoff === 'before-swap') return;");
+    expect(back).toMatch(/if \(handoff === 'after-swap' && state\.onboardingReturn === 'story'\) \{\s+setCurrentView\(AppView\.ONBOARDING\);/);
+  });
+
+  it('Create account offers Back to the story only when it was reached from it', () => {
     const create = between(app, 'case AppView.CREATE_ACCOUNT:', 'case AppView.VERIFY_PHONE:');
-    expect(create).toContain("onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'choose' ? () => setCurrentView(AppView.ONBOARDING) : undefined}");
-    expect(app).toContain("returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'choose'");
+    expect(create).toContain("onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'story' ? () => setCurrentView(AppView.ONBOARDING) : undefined}");
+    expect(app).toContain("returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story'");
   });
 });
 
@@ -160,50 +218,50 @@ describe('D22 vehicle-details suggestion', () => {
   });
 });
 
-describe('founder S20 QA fixes (welcome dots, transition, lower composition)', () => {
-  const css = read('views/onboarding-v2/onboardingV2.css');
+describe('Guided Final design fidelity (approved prototype, docs/previews/onboarding-concepts)', () => {
   const view = read('views/onboarding-v2/OnboardingV2View.tsx');
+  const css = read('views/onboarding-v2/onboardingV2.css');
+  const guidedCss = read('views/onboarding-v2/onboardingGuided.css');
   const welcome = read('views/onboarding-v2/WelcomeScreen.tsx');
-  const scene = read('views/onboarding-v2/NeighborhoodScene.tsx');
+  const scene = read('views/onboarding-v2/GuidedScene.tsx');
+  const transitionCss = read('views/onboarding-v2/brandTransition.css');
 
-  it('the welcome has no leftover carousel progress dots', () => {
+  it('the welcome has no leftover carousel progress dots and keeps the existing-account route', () => {
     expect(welcome).not.toContain('h-[8px] w-8'); expect(welcome).not.toContain('[0, 1, 2].map');
     expect(welcome).toContain('obv2-get-started');
     expect(welcome).toContain('obv2-welcome-account');
   });
 
-  it('under the welcome the street already shows its first story frame, so nothing pops in after the dissolve', () => {
-    expect(css).toContain('.pq-obv2.from-welcome .p-arrive, .pq-obv2.from-welcome .brand-hero { display: none; }');
-    expect(css).not.toContain('.pq-obv2.from-welcome .p-arrive, .pq-obv2.from-welcome .brand-hero { visibility: hidden; }');
-    expect(css).toContain('.pq-obv2.from-welcome .brand-mini { visibility: visible; opacity: 1; transition: none; }');
-    expect(css).toContain('.pq-obv2.from-welcome.s-arrive .scrim-top');
-    expect(css).toContain('.obv2-welcome.leaving > * { opacity: 0 !important; animation: none !important;');
-    expect(view).toContain("const overlayState: StoryState = welcome !== 'hidden' ? 'demo' : state;");
-    expect(view).toContain("hidden={state === 'arrive' && welcome === 'hidden'}");
+  it('the guided styles layer on the shared onboarding styles; the intention chooser is gone', () => {
+    expect(view).toContain("import './onboardingV2.css';");
+    expect(view).toContain("import './onboardingGuided.css';");
+    expect(guidedCss).not.toMatch(/ph-choose|p-choose|\.opt\b/);
+    expect(view).not.toMatch(/intent_|onChooseIntent|choose_heading/);
   });
 
-  it('the street continues below its frame (same camera, nothing stretched) and the scrim covers the real art edge', () => {
+  it('the welcome dissolves into the first story frame, and the story words step back under Get Started', () => {
+    expect(css).toContain('.pq-obv2-host > .obv2-welcome.leaving > * { opacity: 0 !important; animation: none !important;');
+    expect(guidedCss).toContain('.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg, .rf-actions) { opacity: 0; transition: opacity 160ms ease; }');
+    expect(guidedCss).toContain('.pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }');
+  });
+
+  it('the story panel keeps the tallest moment height in both languages, so nothing jumps', () => {
+    expect(guidedCss).toContain('min-height: var(--cap-h, 0px)');
+    expect(view).toContain("'--cap-h'");
+    expect(view).toContain("(['en', 'es'] as const).flatMap");
+  });
+
+  it('the street continues below its frame and the camera never shows past the art', () => {
     expect(scene).toContain("import envForeSvg from '../../assets/onboarding-v2/env-fore.svg';");
     expect(css).toContain('.pq-obv2 .art > .layer-fore { top: 600px; bottom: auto; height: 300px; }');
-    const layout = read('views/onboarding-v2/onboardingV2Layout.ts');
-    expect(layout).toContain('export const ART_BOTTOM = SCENE_HEIGHT + 300;');
+    expect(read('views/onboarding-v2/onboardingV2Layout.ts')).toContain('export const ART_BOTTOM = SCENE_HEIGHT + 300;');
+    expect(read('views/onboarding-v2/guidedCamera.ts')).toContain('const ty = clamp(want, H - ART_BOTTOM * k, 0);');
     const fore = read('assets/onboarding-v2/env-fore.svg');
     expect(fore.startsWith('<svg')).toBe(true); expect(fore).toContain('viewBox="0 600 390 300"');
   });
 
-  it('tiny portrait screens compact the chooser so all three intentions fit, with 44px touch targets', () => {
-    const tiny = css.slice(css.indexOf('/* tiny portrait (e.g. 320x568)'), css.indexOf('.pq-obv2.arrive-tight'));
-    expect(tiny).toContain('.pq-obv2.tiny .p-choose .kicker { display: none; }');
-    expect(tiny).toContain('.pq-obv2.tiny .opt { min-height: 44px;');
-    expect(tiny).toContain('.pq-obv2.tiny .trust-line {');
-    // only the tiny class changes: short (e.g. 360x726) and full-size screens keep the approved chooser
-    expect(tiny.match(/^\.pq-obv2[^{]*\{/gm)?.every(sel => sel.startsWith('.pq-obv2.tiny '))).toBe(true);
-    expect(css).toContain('.pq-obv2.short .opt { min-height: 50px; padding-block: 6px; }');
-  });
-
-  it('the caption block keeps the longest caption height, so nothing jumps when captions change', () => {
-    expect(css).toContain('.pq-obv2 > .p-demo .caption { min-height: max(calc(62px * var(--ts, 1)), var(--cap-h, 0px)); }');
-    expect(view).toContain("'--cap-h'");
+  it('the transition pulse and glow are drawn inside their boxes (closest-side), so the ring is never clipped', () => {
+    expect(transitionCss.match(/radial-gradient\(circle closest-side/g)).toHaveLength(2);
   });
 });
 

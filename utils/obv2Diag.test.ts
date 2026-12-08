@@ -19,7 +19,7 @@ describe('Onboarding 2.0 device diagnostics', () => {
   });
 
   it('only log navigation/lifecycle enums, never user data', () => {
-    const calls = [read('App.tsx'), read('views/onboarding-v2/OnboardingV2View.tsx')].join('\n')
+    const calls = ['App.tsx', 'views/onboarding-v2/useGuidedStory.ts', 'views/onboarding-v2/useOnboardingHandoff.ts'].map(f => read(f)).join('\n')
       .split('\n').filter(l => /\bdiag\(/.test(l) && !/import/.test(l));
     expect(calls.length).toBeGreaterThan(5);
     for (const l of calls) expect(l).not.toMatch(/phone|otp|code|token|uid|user\.|email|username|confirmation|credential/i);
