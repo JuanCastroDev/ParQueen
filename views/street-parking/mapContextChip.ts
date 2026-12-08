@@ -8,22 +8,29 @@ export const ARRIVED_DISTANCE_LABEL = "You're here";
 
 export interface MapContextChipInput {
     signedIn: boolean;
-    hasSavedSpot: boolean;
+    /** leaving_later: the parking session belongs to the active Ping. legacy: a private saved location with no linked Ping. */
+    sessionRole: 'leaving_later' | 'legacy' | null;
     /** myCarDistanceLabel from StreetParkingView: "You're here" | "N ft away" | "N.N mi away" | null */
     distanceLabel: string | null;
     hasActivePing: boolean;
-    labels: { parkedCar: string; arrived: string; myPing: string };
+    labels: { parkedCar: string; arrived: string; myPing: string; savedParking: string };
 }
 
-export type MapContextChip = { kind: 'car' | 'ping'; text: string; arrived: boolean } | null;
+export type MapContextChip = { kind: 'saved' | 'ping'; text: string; arrived: boolean } | null;
 
-export function getMapContextChip({ signedIn, hasSavedSpot, distanceLabel, hasActivePing, labels }: MapContextChipInput): MapContextChip {
+export function getMapContextChip({ signedIn, sessionRole, distanceLabel, hasActivePing, labels }: MapContextChipInput): MapContextChip {
     if (!signedIn) return null;
-    // Same precedence as the old CTA: a My Car session wins over an active Ping.
-    if (hasSavedSpot) {
-        if (distanceLabel === ARRIVED_DISTANCE_LABEL) return { kind: 'car', text: labels.arrived, arrived: true };
-        return { kind: 'car', text: distanceLabel ? `${labels.parkedCar} · ${distanceLabel}` : labels.parkedCar, arrived: false };
-    }
+    // Ping is the primary parking experience. A Leaving later session opens as that Ping.
+    if (sessionRole === 'leaving_later') return { kind: 'ping', text: labels.myPing, arrived: false };
     if (hasActivePing) return { kind: 'ping', text: labels.myPing, arrived: false };
+    // A saved location with no Ping stays private and is only a recovery path.
+    if (sessionRole === 'legacy') {
+        if (distanceLabel === ARRIVED_DISTANCE_LABEL) return { kind: 'saved', text: labels.arrived, arrived: true };
+        return {
+            kind: 'saved',
+            text: distanceLabel ? `${labels.savedParking} · ${distanceLabel}` : labels.savedParking,
+            arrived: false,
+        };
+    }
     return null;
 }

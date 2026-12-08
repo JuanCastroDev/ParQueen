@@ -62,6 +62,6 @@ describe('responsive app-tour targets', () => {
     expect(start).toBeDefined();
     act(() => start!.props.onClick());
 
-    expect(renderer!.root.findByProps({ role: 'dialog' }).props['aria-label']).toBe('App tour, step 1 of 7');
+    expect(renderer!.root.findByProps({ role: 'dialog' }).props['aria-label']).toBe('App tour, step 1 of 6');
   });
 });

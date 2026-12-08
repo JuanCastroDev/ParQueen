@@ -55,7 +55,10 @@ describe('StreetParkingView canonical curb save contract', () => {
     const save = between('const saveMySpot = async () =>', '// Used after handoff');
     const retry = between('const handleRetryStreetIntel = useCallback', 'const writeCleaningReminder');
     expect(save.match(/requestCanonicalCurb\(lat, lng\)/g)).toHaveLength(1);
-    expect(retry.match(/requestCanonicalCurb\(savedSpot\.lat, savedSpot\.lng\)/g)).toHaveLength(1);
+    expect(retry).toContain('invokeParkedSessionCurb(sessionId)');
+    expect(retry).toContain('setParkedRefreshNotice(true)');
+    expect(retry).not.toContain('collectLocationBurst');
+    expect(retry).not.toContain('userLocation');
     expect(retry).toContain('if (!savedSpot || retryStreetIntelInFlightRef.current) return');
     expect(retry).toContain('retryStreetIntelInFlightRef.current = true');
     expect(retry).toContain('setRetryingStreetIntel(true)');
@@ -98,7 +101,8 @@ describe('StreetParkingView canonical curb save contract', () => {
 
   it('allows ambiguity to produce only one token-bearing selection request', () => {
     const selection = between('const handleCanonicalCurbSelection', 'const handleSideConfirmation');
-    expect(selection.match(/requestCanonicalCurb\(savedSpot\.lat, savedSpot\.lng, candidateToken\)/g)).toHaveLength(1);
+    expect(selection.match(/invokeParkedSessionCurb\(savedSpot\.sessionId, candidateToken\)/g)).toHaveLength(1);
+    expect(selection).not.toContain('requestCanonicalCurb');
     expect(selection).toContain("savedSpot.curbResolutionStatus !== 'ambiguous'");
     expect(selection).toContain('curbSelectionInFlightRef.current');
     expect(selection).toContain('setCurbSelectionLoading(true)');
@@ -106,7 +110,8 @@ describe('StreetParkingView canonical curb save contract', () => {
     expect(source).toContain('<VisualCurbSelector');
     expect(source).toContain('onSelect={handleCanonicalCurbSelection}');
     const confirmation = between('const handleSideConfirmation', 'const handleConfirmSide');
-    expect(confirmation.match(/requestCanonicalCurb\(savedSpot\.lat, savedSpot\.lng, candidateToken\)/g)).toHaveLength(1);
+    expect(confirmation.match(/invokeParkedSessionCurb\(savedSpot\.sessionId, candidateToken\)/g)).toHaveLength(1);
+    expect(confirmation).not.toContain('requestCanonicalCurb');
     expect(confirmation).toContain("curbResolutionStatus !== 'side_confirmation_required'");
     const sheetStart = source.indexOf('<CurbSideCrossSection');
     const sheet = source.slice(sheetStart, source.indexOf('/>', sheetStart));
@@ -186,7 +191,7 @@ describe('StreetParkingView canonical curb save contract', () => {
   });
 
   it('keeps the QA field test off the saved-car write path', () => {
-    const fieldTest = between('{streetIntelQaProbe && userLocation && (', '{userLocation && (');
+    const fieldTest = between('{streetIntelQaProbe && userLocation && (', 'title="Locate Me"');
     expect(fieldTest).toContain('<QaCurbFieldTest');
     expect(fieldTest).toContain('requestCanonicalCurb(userLocation[1], userLocation[0], candidateToken, true, onStage)');
     expect(fieldTest).not.toContain('saveMySpot');

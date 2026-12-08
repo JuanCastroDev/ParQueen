@@ -666,7 +666,7 @@ export const OnboardingView = ({
                                                 <circle cx="6.5" cy="14.5" r="2.8" fill="#061030"/>
                                                 <circle cx="21.5" cy="14.5" r="2.8" fill="#061030"/>
                                             </svg>
-                                            <span style={{ fontSize: 11, fontWeight: 800, color: '#38bdf8', letterSpacing: '0.14em', textTransform: 'uppercase' }}>My Car</span>
+                                            <span style={{ fontSize: 11, fontWeight: 800, color: '#38bdf8', letterSpacing: '0.14em', textTransform: 'uppercase' }}>Your Ping</span>
                                         </div>
                                         {/* SAVED badge */}
                                         <div style={{
@@ -682,7 +682,7 @@ export const OnboardingView = ({
 
                                     {/* Primary — universal, aspirational */}
                                     <div style={{ fontSize: 'clamp(18px,2.4dvh,21px)', fontWeight: 700, color: 'white', letterSpacing: '-0.02em', lineHeight: 1.2, marginBottom: 4 }}>
-                                        Your parked car
+                                        Leaving later
                                     </div>
 
                                     {/* Walking distance */}
@@ -700,12 +700,12 @@ export const OnboardingView = ({
 
                                     {/* Safe Until — amber, visually prominent */}
                                     <div style={{ fontSize: 'clamp(15px,2dvh,17px)', fontWeight: 700, color: '#f59e0b', letterSpacing: '-0.01em', marginBottom: 4 }}>
-                                        Safe until 8:30 AM
+                                        Street information on your Ping
                                     </div>
 
                                     {/* Schedule */}
                                     <div style={{ fontSize: 'clamp(11px,1.5dvh,13px)', color: 'rgba(203,213,225,0.76)', lineHeight: 1.4, marginBottom: 2 }}>
-                                        Street cleaning Tue · 8:30–10:00 AM
+                                        Shown only when street data can be verified
                                     </div>
 
                                     {/* Disclaimer */}
