@@ -98,7 +98,8 @@ describe('signup with Onboarding 2.0', () => {
   it('Get Started plays the branded transition and opens the existing phone sign-up at its swap, with no intention', () => {
     const v2 = between(app, 'return <OnboardingV2View', '/>;');
     expect(v2).toContain("initialState={onboardingReturn === 'story' ? 'end' : 'welcome'}");
-    expect(v2).toContain('leaving={!!onboardingHandoff.tx}');
+    // a cancelled hand-off (fading away) gives the story back at once
+    expect(v2).toContain('leaving={!!onboardingHandoff.tx && !onboardingHandoff.tx.cancelling}');
     const started = between(v2, 'onGetStarted={from => {', 'onAccount={() => {');
     expect(started).toContain("onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {");
     // a stale intention (e.g. from an older build) is cleared before Create account, so the map opens plainly
@@ -239,9 +240,13 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
     expect(view).not.toMatch(/intent_|onChooseIntent|choose_heading/);
   });
 
-  it('the welcome dissolves into the first story frame, and the story words step back under Get Started', () => {
+  it('the welcome dissolves into the first story frame; under Get Started the words step back, the button gives and the street drifts towards the Ping', () => {
     expect(css).toContain('.pq-obv2-host > .obv2-welcome.leaving > * { opacity: 0 !important; animation: none !important;');
-    expect(guidedCss).toContain('.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg, .rf-actions) { opacity: 0; transition: opacity 160ms ease; }');
+    expect(guidedCss).toContain('.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg) { opacity: 0; transition: opacity var(--tx-press-dur, 160ms)');
+    expect(guidedCss).toContain('.pq-obv2.gf.gf-leaving .rf-cta { transform: none; animation: gf-press');
+    expect(guidedCss).toContain('.pq-obv2.gf.complete.gf-leaving:not(.rm) {');
+    expect(guidedCss).toContain('transform-origin: var(--gf-drift-x, 50%) var(--gf-drift-y, 40%);');
+    expect(view).toContain('...STORY_TX_VARS');
     expect(guidedCss).toContain('.pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }');
   });
 
@@ -260,8 +265,8 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
     expect(fore.startsWith('<svg')).toBe(true); expect(fore).toContain('viewBox="0 600 390 300"');
   });
 
-  it('the transition pulse and glow are drawn inside their boxes (closest-side), so the ring is never clipped', () => {
-    expect(transitionCss.match(/radial-gradient\(circle closest-side/g)).toHaveLength(2);
+  it('the transition bloom, wave and glow are drawn inside their boxes (closest-side), so no light is ever clipped', () => {
+    expect(transitionCss.match(/radial-gradient\(circle closest-side/g)).toHaveLength(3);
   });
 });
 

@@ -23,6 +23,7 @@ import { useGuidedStory, STORY_FOCUS, type StoryStart } from './useGuidedStory';
 import { GuidedScene, LeaveIntentIcon, RF_POINTS } from './GuidedScene';
 import type { ScreenPoint } from './BrandTransition';
 import { prefersReducedMotion } from './useOnboardingHandoff';
+import { STORY_TX_VARS } from './brandTransitionTimeline';
 
 export type OnboardingV2AndroidBackHandle = { handleAndroidBack: () => 'handled' | 'minimize' };
 
@@ -158,6 +159,8 @@ export const OnboardingV2View = ({ onGetStarted, onAccount, androidBackRef, init
 
   // ---- size + measurements
   const stageRef = useRef<HTMLDivElement>(null);
+  // where the street drifts towards when Get Started hands off: the final Ping, in the stage's own px
+  const [drift, setDrift] = useState<{ x: number; y: number } | null>(null);
   const hdrRef = useRef<HTMLDivElement>(null);
   const measureRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [size, setSize] = useState({ w: 390, h: 844 });
@@ -211,6 +214,7 @@ export const OnboardingV2View = ({ onGetStarted, onAccount, androidBackRef, init
     if (!complete) { setReady(null); advance(); return; }
     const [px, py] = project(finalCam, FINAL_PING[0], FINAL_PING[1]);
     const r = stageRef.current?.getBoundingClientRect?.();
+    setDrift({ x: px, y: py });
     onGetStarted({ x: (r?.left ?? 0) + px, y: (r?.top ?? 0) + py });
   };
 
@@ -230,7 +234,7 @@ export const OnboardingV2View = ({ onGetStarted, onAccount, androidBackRef, init
     reduce && 'rm', land && 'land', base.short && 'short', base.tiny && 'tiny', underWelcome && 'from-welcome',
   ].filter(Boolean).join(' ');
 
-  const stageStyle = { ...STAGE_VARS, '--cam-dur': `${reduce ? 0 : s.camDur}ms`, '--cap-h': `${m.capH}px` } as React.CSSProperties;
+  const stageStyle = { ...STAGE_VARS, ...STORY_TX_VARS, ...(drift ? { '--gf-drift-x': `${Math.round(drift.x)}px`, '--gf-drift-y': `${Math.round(drift.y)}px` } : {}), '--cam-dur': `${reduce ? 0 : s.camDur}ms`, '--cap-h': `${m.capH}px` } as React.CSSProperties;
   const scrimTop = land ? H : H - m.capH - 92;
 
   const liveText = s.announce ? plain(`${momentCopy(lang, s.announce.beat).h} ${momentCopy(lang, s.announce.beat).sub}`) : '';

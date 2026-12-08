@@ -1,32 +1,101 @@
-/* Onboarding 2.0 (Guided Final): the branded hand-off (BrandTransition.tsx). Reads --tx-<cue>-at/-dur from
-   brandTransitionTimeline.ts. Only opacity and transform animate. Ported unchanged from the approved prototype. */
+/* Onboarding 2.0 (Guided Final): the signature hand-off overlay (BrandTransition.tsx). Reads --tx-<cue>-at/-dur from
+   brandTransitionTimeline.ts. Only opacity and transform animate. Ported from the founder-approved Guided Premium
+   prototype. Curves:
+     --pq-out     decelerate, no overshoot   cubic-bezier(.16,1,.3,1)     arrivals (emblem, wordmark, midnight light)
+     --pq-inout   soft start, soft landing   cubic-bezier(.45,0,.2,1)     dissolves, drift, sweep
+     --pq-lift    gentle departure           cubic-bezier(.4,0,.25,1)     brand and midnight leaving */
+.bt {
+  --pq-out: cubic-bezier(.16,1,.3,1);
+  --pq-inout: cubic-bezier(.45,0,.2,1);
+  --pq-lift: cubic-bezier(.4,0,.25,1);
+}
 
-.bt { position: fixed; inset: 0; z-index: 40; pointer-events: none; overflow: hidden; }
-.bt-pulse { position: absolute; border-radius: 50%; will-change: transform, opacity; opacity: 0;
-  background: radial-gradient(circle closest-side, rgba(30,117,255,0) 0, rgba(30,117,255,0) 70%, rgba(30,117,255,0.06) 88%, rgba(96,165,250,0.70) 97.4%, rgba(147,197,253,0.85) 98.6%, rgba(96,165,250,0) 100%); }
-.bt-veil { position: absolute; inset: 0; opacity: 0; will-change: opacity; }
-.bt-atmos { position: absolute; inset: 0;
-  background:
-    radial-gradient(ellipse 95% 90% at 50% 48%, transparent 32%, rgba(3,8,20,0.80) 100%),
-    radial-gradient(ellipse 38% 28% at 50% 40%, rgba(56,189,248,0.14) 0%, rgba(37,99,235,0.08) 55%, transparent 80%),
-    radial-gradient(ellipse 70% 55% at 50% 40%, rgba(29,78,216,0.16) 0%, rgba(15,23,42,0) 72%); }
-.bt-mark { position: absolute; left: 50%; top: 40%; width: min(168px, 24vh); height: min(168px, 24vh); transform: translate(-50%, -50%); }
-.bt-glow { position: absolute; inset: -60%; border-radius: 50%; opacity: 0; will-change: transform, opacity;
-  background: radial-gradient(circle closest-side, rgba(96,165,250,0.24) 0%, rgba(56,189,248,0.10) 42%, rgba(30,117,255,0) 100%); }
-.bt-logo { position: relative; display: block; width: 100%; height: 100%; object-fit: contain; opacity: 0; will-change: transform, opacity; user-select: none; -webkit-user-drag: none; }
-
-@keyframes bt-pulse { 0% { opacity: 0; transform: scale(0.08); } 12% { opacity: 1; } 70% { opacity: 0.55; } 100% { opacity: 0; transform: scale(1.7); } }
+.bt { position: fixed; inset: 0; z-index: 40; pointer-events: none; overflow: hidden; contain: strict; }
+.bt-cancel { animation: bt-cancel 260ms ease-out forwards; }
+@keyframes bt-cancel { to { opacity: 0; } }
 @keyframes bt-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes bt-out { from { opacity: 1; } to { opacity: 0; } }
-@keyframes bt-glow { 0% { opacity: 0; transform: scale(0.7); } 60% { opacity: 1; } 100% { opacity: 0.85; transform: none; } }
-/* emerges and settles: rises a few px with a whisper of overshoot, like the welcome's logo */
-@keyframes bt-logo { 0% { opacity: 0; transform: translateY(10px) scale(0.92); } 70% { opacity: 1; transform: translateY(-1px) scale(1.008); } 100% { opacity: 1; transform: none; } }
-@keyframes bt-logo-out { from { transform: none; } to { transform: translateY(-8px) scale(0.98); } }
 
-.bt-brand .bt-pulse { animation: bt-pulse var(--tx-pulse-dur) cubic-bezier(.3,.45,.35,1) var(--tx-pulse-at) both; }
-/* in, then out: the out animation has no backwards fill, so it only takes over once it starts */
-.bt .bt-veil { animation: bt-in var(--tx-veil-dur) cubic-bezier(.4,0,.2,1) var(--tx-veil-at) both, bt-out var(--tx-reveal-dur) cubic-bezier(.4,0,.2,1) var(--tx-reveal-at) forwards; }
-.bt-brand .bt-glow { animation: bt-glow var(--tx-glow-dur) ease-out var(--tx-glow-at) both; }
-.bt-brand .bt-logo { animation: bt-logo var(--tx-logo-dur) cubic-bezier(.22,1,.36,1) var(--tx-logo-at) both, bt-logo-out var(--tx-reveal-dur) cubic-bezier(.4,0,.6,1) var(--tx-reveal-at) forwards; }
+/* phase 1: the Ping flares, then one wave of its light travels out over the street */
+.bt-bloom { position: absolute; border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(circle closest-side, rgba(147,197,253,0.55) 0%, rgba(59,130,246,0.32) 34%, rgba(30,117,255,0.10) 62%, rgba(30,117,255,0) 100%);
+  animation: bt-bloom var(--tx-bloom-dur) linear var(--tx-bloom-at) both; }
+@keyframes bt-bloom {
+  0% { opacity: 0; transform: scale(0.35); animation-timing-function: cubic-bezier(.3,0,.3,1); }
+  30% { opacity: 0.9; animation-timing-function: cubic-bezier(.33,0,.4,1); }
+  100% { opacity: 0; transform: scale(1.25); } }
+/* the wave travels on an ease-out-cubic: its whole crossing of the street stays visible */
+.bt-pulse { position: absolute; will-change: transform; transform: scale(0.06);
+  animation: bt-wave var(--tx-pulse-dur) cubic-bezier(.25,.6,.35,1) var(--tx-pulse-at) both; }
+@keyframes bt-wave { from { transform: scale(0.06); } to { transform: scale(1.6); } }
+/* the ring: a bright edge with a faint wake inside it, so it reads as light, not as a drawn circle */
+.bt-pulse-ring { position: absolute; inset: 0; border-radius: 50%; opacity: 0; will-change: opacity;
+  background: radial-gradient(circle closest-side, rgba(30,117,255,0) 0, rgba(30,117,255,0) 58%, rgba(30,117,255,0.05) 80%, rgba(59,130,246,0.22) 92%, rgba(147,197,253,0.78) 97.6%, rgba(186,230,253,0.9) 98.8%, rgba(96,165,250,0) 100%);
+  animation: bt-wave-light var(--tx-pulse-dur) linear var(--tx-pulse-at) both; }
+/* the wave's motion owns the easing; its light eases in over ~220 ms (no flash) and then decays evenly */
+@keyframes bt-wave-light {
+  0% { opacity: 0; animation-timing-function: cubic-bezier(.33,0,.25,1); }
+  21% { opacity: 0.86; animation-timing-function: cubic-bezier(.3,0,.6,1); }
+  100% { opacity: 0; } }
 
-@media (orientation: landscape) and (max-height: 500px) { .bt-mark { top: 50%; width: 120px; height: 120px; } }
+/* phase 2: ParQueen midnight arrives; its own light settles in place as it comes. In, then out: the out animation has
+   no backwards fill, so it only takes over once it starts; its end is the hand-off's end (onDone) */
+.bt-veil { position: absolute; inset: 0; opacity: 0; will-change: opacity; }
+.bt-brand .bt-veil { animation: bt-in var(--tx-veil-dur) var(--pq-inout) var(--tx-veil-at) both,
+                                bt-out var(--tx-unveil-dur) var(--pq-lift) var(--tx-unveil-at) forwards; }
+.bt-fade .bt-veil { animation: bt-in var(--tx-veil-dur) cubic-bezier(.4,0,.2,1) var(--tx-veil-at) both,
+                               bt-out var(--tx-unveil-dur) cubic-bezier(.4,0,.2,1) var(--tx-unveil-at) forwards; }
+.bt-atmos { position: absolute; inset: -6%;
+  background:
+    radial-gradient(ellipse 95% 90% at 50% 46%, transparent 34%, rgba(3,8,20,0.82) 100%),
+    radial-gradient(ellipse 42% 30% at 50% 41%, rgba(56,189,248,0.13) 0%, rgba(37,99,235,0.07) 55%, transparent 80%),
+    radial-gradient(ellipse 72% 56% at 50% 41%, rgba(29,78,216,0.17) 0%, rgba(15,23,42,0) 72%); }
+.bt-brand .bt-atmos { will-change: transform; animation: bt-settle var(--tx-atmos-dur) var(--pq-out) var(--tx-atmos-at) both; }
+@keyframes bt-settle { from { transform: scale(1.12); } to { transform: none; } }
+
+/* phase 3 + 4: the lockup. Emblem and wordmark are one centred column; the light sits behind the emblem */
+.bt-lockup { position: absolute; left: 0; right: 0; top: 41%; display: flex; flex-direction: column; align-items: center;
+  transform: translateY(-50%); will-change: transform, opacity;
+  animation: bt-lift var(--tx-lift-dur) var(--pq-lift) var(--tx-lift-at) forwards; }
+@keyframes bt-lift { from { opacity: 1; transform: translateY(-50%); } to { opacity: 0; transform: translateY(calc(-50% - 16px)) scale(0.985); } }
+.bt-mark { position: relative; width: min(150px, 21vh); height: min(150px, 21vh); }
+.bt-glow { position: absolute; inset: -70%; opacity: 0; will-change: transform, opacity;
+  animation: bt-glow-in var(--tx-glow-dur) cubic-bezier(.35,0,.25,1) var(--tx-glow-at) both; }
+@keyframes bt-glow-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: none; } }
+.bt-glow-breathe { position: absolute; inset: 0; border-radius: 50%; will-change: transform, opacity;
+  background: radial-gradient(circle closest-side, rgba(96,165,250,0.26) 0%, rgba(56,189,248,0.11) 40%, rgba(30,117,255,0.03) 70%, rgba(30,117,255,0) 100%);
+  animation: bt-breathe var(--tx-breathe-dur) cubic-bezier(.45,0,.55,1) var(--tx-breathe-at) both; }
+@keyframes bt-breathe { 0%, 100% { transform: none; opacity: 1; } 50% { transform: scale(1.045); opacity: 0.86; } }
+/* arrivals are two layers: the rise decelerates (--pq-out); the light-up follows a softer curve, so nothing pops */
+.bt-emblem { position: absolute; inset: 0; will-change: transform;
+  animation: bt-rise-emblem var(--tx-emblem-dur) var(--pq-out) var(--tx-emblem-at) both; }
+@keyframes bt-rise-emblem { from { transform: translateY(14px) scale(0.94); } to { transform: none; } }
+.bt-emblem-fade { position: absolute; inset: 0; opacity: 0; will-change: opacity;
+  animation: bt-in var(--tx-emblem-dur) cubic-bezier(.35,0,.25,1) var(--tx-emblem-at) both; }
+.bt-emblem img { display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+/* one controlled light sweep, clipped to the emblem's own shape */
+.bt-sheen { position: absolute; inset: 0; overflow: hidden;
+  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-position: center; mask-position: center; }
+.bt-sheen-band { position: absolute; top: -10%; bottom: -10%; left: 0; width: 46%; will-change: transform;
+  background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.16) 38%, rgba(255,255,255,0.42) 50%, rgba(255,255,255,0.16) 62%, rgba(255,255,255,0) 100%);
+  transform: translateX(-120%);
+  animation: bt-sheen var(--tx-sheen-dur) var(--pq-inout) var(--tx-sheen-at) both; }
+@keyframes bt-sheen { from { transform: translateX(-120%); } to { transform: translateX(240%); } }
+/* the real ParQueen wordmark, as on the welcome (weight, tracking, blue-to-ice gradient), here at rest */
+.bt-wordmark { font-size: 38px; font-weight: 900; line-height: 0.95; letter-spacing: -0.025em; white-space: nowrap;
+  background: linear-gradient(90deg, #2563eb 0%, #3b82f6 20%, #93c5fd 38%, #e0f2fe 50%, #93c5fd 62%, #3b82f6 80%, #2563eb 100%);
+  background-size: 200% auto; background-position: 50% center;
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: transparent;
+  opacity: 0; will-change: opacity;
+  animation: bt-in var(--tx-wordmark-dur) cubic-bezier(.35,0,.25,1) var(--tx-wordmark-at) both; }
+.bt-word { margin-top: 16px; will-change: transform;
+  animation: bt-rise-word var(--tx-wordmark-dur) var(--pq-out) var(--tx-wordmark-at) both; }
+@keyframes bt-rise-word { from { transform: translateY(10px); } to { transform: none; } }
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .bt-lockup { top: 50%; }
+  .bt-mark { width: 104px; height: 104px; }
+  .bt-wordmark { font-size: 30px; }
+  .bt-word { margin-top: 10px; }
+}

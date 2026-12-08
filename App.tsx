@@ -1145,7 +1145,7 @@ export default function App() {
           ) : (
             <OnboardingV2View
               initialState={previewStoryStart}
-              leaving={!!onboardingHandoff.tx}
+              leaving={!!onboardingHandoff.tx && !onboardingHandoff.tx.cancelling}
               onGetStarted={from => {
                 onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {
                   setPreviewStoryStart('end');
@@ -1251,7 +1251,7 @@ export default function App() {
         if (ONBOARDING_V2_ENABLED) {
           return <OnboardingV2View
             initialState={onboardingReturn === 'story' ? 'end' : 'welcome'}
-            leaving={!!onboardingHandoff.tx}
+            leaving={!!onboardingHandoff.tx && !onboardingHandoff.tx.cancelling}
             onGetStarted={from => {
               // The branded transition; the navigation happens at its swap, under full cover. No intention is chosen
               // in this flow, so none is saved, and any stale one is cleared: the map opens plainly after sign-up.
@@ -1390,7 +1390,8 @@ export default function App() {
       </main>
 
       {onboardingHandoff.tx && (
-        <BrandTransition mode={onboardingHandoff.tx.mode} from={onboardingHandoff.tx.from} run={onboardingHandoff.tx.run} />
+        <BrandTransition mode={onboardingHandoff.tx.mode} from={onboardingHandoff.tx.from} run={onboardingHandoff.tx.run}
+          cancelling={onboardingHandoff.tx.cancelling} onDone={onboardingHandoff.done} />
       )}
 
       {pushToast && (

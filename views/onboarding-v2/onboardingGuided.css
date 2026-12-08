@@ -199,11 +199,25 @@
 .pq-obv2.gf.done-3.st-message :is(.rf-h, .rf-sub, .rf-cta, .gf-disclosure) { transition: none; }
 .pq-obv2.gf .obv2-measure.rf-measure .gf-disclosure { opacity: 1; }
 
-/* the hand-off has started: the words step back under the tap (the pulse and the midnight take over) */
-.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg, .rf-actions) { opacity: 0; transition: opacity 160ms ease; }
 /* once the story is complete the step ticks have done their job; dropping them keeps Replay on the label's line */
 .pq-obv2.gf.complete .rf-ticks { display: none; }
-.pq-obv2.gf.gf-leaving .rf-cta { transform: scale(0.985); }
+
+/* The signature hand-off's phases 1 + 2 on the story itself (numbers: brandTransitionTimeline STORY_TX_VARS).
+   If Back cancels the hand-off, the words and the street return softly instead of snapping back. */
+.pq-obv2.gf.complete :is(.rf-eyebrow, .rf-msg, .rf-actions) { transition: opacity 260ms ease-out; }
+.pq-obv2.gf.complete { transition: transform 260ms ease-out; }
+/* press: the words step back; the button gives under the finger, then rests */
+.pq-obv2.gf.gf-leaving :is(.rf-eyebrow, .rf-msg) { opacity: 0; transition: opacity var(--tx-press-dur, 160ms) cubic-bezier(.45,0,.2,1); }
+.pq-obv2.gf.gf-leaving .rf-actions { opacity: 0; transition: opacity 300ms cubic-bezier(.45,0,.2,1) 90ms; }
+.pq-obv2.gf.gf-leaving .rf-cta { transform: none; animation: gf-press var(--tx-press-dur, 160ms) cubic-bezier(.16,1,.3,1) both; }
+@keyframes gf-press { 0% { transform: none; } 45% { transform: scale(0.968); } 100% { transform: scale(0.984); } }
+/* drift: the street eases towards the final Ping as it dissolves (the camera follows the energy) */
+.pq-obv2.gf.complete.gf-leaving:not(.rm) {
+  transform: scale(1.04); transform-origin: var(--gf-drift-x, 50%) var(--gf-drift-y, 40%);
+  transition: transform var(--tx-drift-dur) cubic-bezier(.45,0,.2,1) var(--tx-drift-at);
+  will-change: transform;
+}
+.pq-obv2.gf.rm.gf-leaving .rf-cta { animation: none; }
 
 /* Back from Create account: the completed story fades in over the account screen's background (RETURN_FADE_MS) */
 .pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }

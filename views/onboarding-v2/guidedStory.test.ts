@@ -44,23 +44,29 @@ describe('guided story timeline (Guided Final)', () => {
 });
 
 describe('branded hand-off timeline', () => {
-  it('keeps the approved 1140 ms hand-off, switching screens at 600 ms under full cover', () => {
-    expect(BRAND.total).toBe(1140);
-    expect(BRAND.swap).toBe(600);
-    expect(BRAND.cues.veil.at + BRAND.cues.veil.dur).toBeLessThanOrEqual(BRAND.swap);
-    expect(BRAND.cues.reveal.at - BRAND.swap).toBeGreaterThanOrEqual(200);
-    expect(BRAND.cues.logo.at + BRAND.cues.logo.dur).toBeLessThanOrEqual(BRAND.cues.reveal.at);
+  it('keeps the approved 2400 ms signature hand-off, switching screens at 1460 ms under full, still cover', () => {
+    const c = BRAND.cues;
+    const end = (k: string) => c[k].at + c[k].dur;
+    expect(BRAND.total).toBe(2400);
+    expect(BRAND.total).toBeLessThanOrEqual(2500);
+    expect(BRAND.swap).toBe(1460);
+    expect(end('veil')).toBeLessThanOrEqual(BRAND.swap);
+    expect(Math.max(end('emblem'), end('wordmark'), end('sheen'))).toBeLessThanOrEqual(BRAND.swap);
+    expect(c.lift.at - BRAND.swap).toBeGreaterThanOrEqual(180);
+    expect(end('unveil')).toBe(BRAND.total);
+    expect(end('content')).toBe(BRAND.total);
+    expect(c.content.at).toBeGreaterThanOrEqual(BRAND.swap);
   });
 
-  it('reduced motion: a 340 ms crossfade with no pulse and no logo', () => {
+  it('reduced motion: a 340 ms crossfade with no pulse and no brand', () => {
     expect(FADE.total).toBe(340);
     expect(FADE.swap).toBe(170);
-    expect(FADE.cues.pulse.dur).toBe(0);
-    expect(FADE.cues.logo.dur).toBe(0);
+    expect(Object.keys(FADE.cues).sort()).toEqual(['unveil', 'veil']);
   });
 
   it('every cue reaches the CSS', () => {
-    expect(txVars(BRAND)).toMatchObject({ '--tx-pulse-at': '0ms', '--tx-pulse-dur': '650ms', '--tx-reveal-at': '820ms', '--tx-reveal-dur': '320ms' });
+    expect(txVars(BRAND)).toMatchObject({ '--tx-pulse-at': '70ms', '--tx-pulse-dur': '1050ms', '--tx-unveil-at': '1760ms', '--tx-unveil-dur': '640ms' });
+    for (const k of Object.keys(BRAND.cues)) expect(txVars(BRAND)).toHaveProperty(`--tx-${k}-dur`);
   });
 });
 
