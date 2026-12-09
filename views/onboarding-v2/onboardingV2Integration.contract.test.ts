@@ -259,12 +259,30 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
   });
 
   it('the street continues below its frame and the camera never shows past the art', () => {
-    expect(scene).toContain("import envForeSvg from '../../assets/onboarding-v2/env-fore.svg';");
+    expect(scene).toContain("import envForeArt from '../../assets/onboarding-v2/env-fore.webp';");
     expect(css).toContain('.pq-obv2 .art > .layer-fore { top: 600px; bottom: auto; height: 300px; }');
     expect(read('views/onboarding-v2/onboardingV2Layout.ts')).toContain('export const ART_BOTTOM = SCENE_HEIGHT + 300;');
     expect(read('views/onboarding-v2/guidedCamera.ts')).toContain('const ty = clamp(want, H - ART_BOTTOM * k, 0);');
     const fore = read('assets/onboarding-v2/env-fore.svg');
     expect(fore.startsWith('<svg')).toBe(true); expect(fore).toContain('viewBox="0 600 390 300"');
+  });
+
+  it('the street is shown as bitmaps of the source art, sized for the closest shot, so zooming never re-rasterises it', () => {
+    expect(scene).toContain("import envArt from '../../assets/onboarding-v2/env.webp';");
+    // VP8L/VP8 canvas size from the RIFF header: width x height must keep the 390 x 600 and 390 x 300 aspect of the SVGs
+    const size = (file: string) => {
+      const b = readFileSync(join(root, 'assets/onboarding-v2', file));
+      expect(b.toString('ascii', 0, 4) + b.toString('ascii', 8, 12)).toBe('RIFFWEBP');
+      const chunk = b.toString('ascii', 12, 16);
+      if (chunk === 'VP8X') return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
+      if (chunk === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+      const bits = b.readUInt32LE(21); return [1 + (bits & 0x3fff), 1 + ((bits >> 14) & 0x3fff)];
+    };
+    expect(size('env.webp')).toEqual([2520, 3877]);
+    expect(size('env-fore.webp')).toEqual([2520, 1938]);
+    // opportunity is the closest shot (1.75x of the phone-width fit), and 2520 px covers it on a 360 px wide DPR-4 phone
+    expect(read('views/onboarding-v2/guidedCamera.ts')).toContain("'r-opportunity': { rect: [40, 350, 214, 496], maxZoom: 1.75");
+    expect(read('scripts/render-onboarding-street.mjs')).toContain('const STREET_BITMAP_WIDTH = 2520;');
   });
 
   it('the transition bloom, wave and glow are drawn inside their boxes (closest-side), so no light is ever clipped', () => {

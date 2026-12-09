@@ -7,8 +7,10 @@
 //   movers:                    small lights that travel along paths (CSS offset-path in scene px)
 // Every animation is a class on the stage (b1..b3, done-N) reading its timing from guidedStoryTimeline.ts.
 import React, { type CSSProperties } from 'react';
-import envSvg from '../../assets/onboarding-v2/env.svg';
-import envForeSvg from '../../assets/onboarding-v2/env-fore.svg';
+// The street is shown as bitmaps rendered from env.svg / env-fore.svg (scripts/render-onboarding-street.mjs): as SVG,
+// every camera zoom re-rasterised ~2,000 polygons, which dropped frames on the S20.
+import envArt from '../../assets/onboarding-v2/env.webp';
+import envForeArt from '../../assets/onboarding-v2/env-fore.webp';
 import departCarSvg from '../../assets/onboarding-v2/depart-car.svg';
 import driverSvg from '../../assets/onboarding-v2/driver.svg';
 import departDoorSvg from '../../assets/onboarding-v2/depart-door.svg';
@@ -183,8 +185,8 @@ type Props = { altText: string; transform: string };
 export const GuidedScene = ({ altText, transform }: Props) => (
   <div className="scene" style={{ transform }} data-testid="rf-scene">
     <div className="art" role="img" aria-label={altText}>
-      <img src={envSvg} alt="" aria-hidden="true" data-layer="environment" draggable={false} decoding="async" />
-      <img className="layer-fore" src={envForeSvg} alt="" aria-hidden="true" data-layer="environment-foreground" draggable={false} decoding="async" />
+      <img src={envArt} alt="" aria-hidden="true" data-layer="environment" draggable={false} decoding="async" />
+      <img className="layer-fore" src={envForeArt} alt="" aria-hidden="true" data-layer="environment-foreground" draggable={false} decoding="async" />
       <Ground />
       <img src={departCarSvg} alt="" aria-hidden="true" data-layer="departing-car" draggable={false} />
       <img className="rf-driver" src={driverSvg} alt="" aria-hidden="true" data-layer="driver" draggable={false} />

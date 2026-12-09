@@ -1,8 +1,9 @@
 // Onboarding 2.0 (Guided Final): a camera over the unchanged 390 x 600 neighborhood art.
 // A shot is a rectangle of the scene that must be in view, plus how far the camera may push in. The camera fits the
 // rectangle into the free screen region (above the story panel, below the header) and never shows past the art's edges.
-// No shot zooms in past the opening shot (opportunity), where the scene is mounted: the street layer keeps
-// the raster it got at mount, so every later shot only scales it down (crisp, no re-raster).
+// No shot zooms in past the opening shot (opportunity), where the scene is mounted. The street is a bitmap sized for that
+// shot (scripts/render-onboarding-street.mjs), so every later shot only resamples it down. Chrome still re-rasterised the
+// street as an SVG when the scale changed, which cost 60-120 ms of GPU work per change on a Galaxy S20.
 import { SCENE_WIDTH } from './sceneGeometry';
 import { ART_BOTTOM } from './onboardingV2Layout';
 import type { ShotId } from './guidedStoryTimeline';
