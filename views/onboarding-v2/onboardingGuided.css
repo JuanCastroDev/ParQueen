@@ -218,6 +218,10 @@
   will-change: transform;
 }
 .pq-obv2.gf.rm.gf-leaving .rf-cta { animation: none; }
+/* The hidden measuring copy (one panel per moment) matches these rules too, but its invisible transitions cannot run
+   on the compositor. On the S20 they forced a main-thread update on every frame of the drift, and each one re-recorded
+   and re-rasterised the street (the dropped frames as the midnight arrives). It shows nothing, so it never animates. */
+.pq-obv2.gf.complete .obv2-measure :is(.rf-eyebrow, .rf-msg, .rf-actions, .rf-cta) { transition: none; animation: none; }
 
 /* Back from Create account: the completed story fades in over the account screen's background (RETURN_FADE_MS) */
 .pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }

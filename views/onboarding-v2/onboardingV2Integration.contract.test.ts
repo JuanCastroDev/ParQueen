@@ -247,6 +247,8 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
     expect(guidedCss).toContain('.pq-obv2.gf.complete.gf-leaving:not(.rm) {');
     expect(guidedCss).toContain('transform-origin: var(--gf-drift-x, 50%) var(--gf-drift-y, 40%);');
     expect(view).toContain('...STORY_TX_VARS');
+    // the invisible measuring copy never animates the hand-off (its uncomposited transitions re-rasterised the street on the S20)
+    expect(guidedCss).toContain('.pq-obv2.gf.complete .obv2-measure :is(.rf-eyebrow, .rf-msg, .rf-actions, .rf-cta) { transition: none; animation: none; }');
     expect(guidedCss).toContain('.pq-obv2-host.gf-returning { animation: gf-return 220ms ease both; }');
   });
 
