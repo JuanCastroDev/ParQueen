@@ -4,8 +4,6 @@
 
 export const SCENE_WIDTH = 390;
 export const SCENE_HEIGHT = 600;
-/** Approved scene raise at 390 x 844: the top of the art is hidden behind the header. */
-export const SCENE_SHIFT = 48;
 
 export type Point = readonly [number, number];
 
