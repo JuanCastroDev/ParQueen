@@ -2807,6 +2807,7 @@ export const MapView: React.FC<MapViewProps> = ({
                         ) : savedSpot.segmentId && savedSpot.segmentStreetName ? (
                             <>
                             <StreetIntelligenceCard
+                                key={savedSpot.sessionId}
                                 segmentId={savedSpot.segmentId}
                                 parkingSide={savedSpot.parkingSide}
                                 streetName={savedSpot.segmentStreetName}

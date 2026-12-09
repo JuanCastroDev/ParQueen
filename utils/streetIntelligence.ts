@@ -330,6 +330,30 @@ function uniqueNYCInstant(dateKey: string, timeStr: string): Date {
   return matches[0];
 }
 
+/** All window edges matter, including severity changes hidden by the final end. */
+export function nextStreetGuidanceBoundary(schedules: CleaningSchedule[], side: string, now: Date): number {
+  const today = toNYCDateKey(now);
+  let next = uniqueNYCInstant(addNYCDateKeyDays(today, 1), '00:00').getTime();
+  for (const schedule of schedules) {
+    if (schedule.side !== side || !schedule.startTime || !schedule.endTime) continue;
+    const overnight = parseMinutes(schedule.endTime) < parseMinutes(schedule.startTime);
+    for (const offset of [-1, 0, 1]) {
+      const startKey = addNYCDateKeyDays(today, offset);
+      if (!schedule.days.includes(weekdayOfNYCDateKey(startKey))) continue;
+      for (const [key, time] of [
+        [startKey, schedule.startTime],
+        [addNYCDateKeyDays(startKey, overnight ? 1 : 0), schedule.endTime],
+      ]) {
+        try {
+          const instant = uniqueNYCInstant(key, time).getTime();
+          if (instant > now.getTime()) next = Math.min(next, instant);
+        } catch { /* The evaluator withholds guidance for unresolved endpoints. */ }
+      }
+    }
+  }
+  return next;
+}
+
 // The furthest-ahead NYC civil day computeSafeUntil's forward search can ever
 // inspect (today + this many days, inclusive). Exported so a suspension-fetch
 // query can be bounded to exactly this horizon and no further — the two must

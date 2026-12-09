@@ -19,6 +19,13 @@ vi.mock('../../firebase', () => ({ db: {} }));
 
 interface SuspensionRow { id: string; data: any }
 let suspensionRows: SuspensionRow[] = [];
+let suspensionFailure = false;
+let deferredSuspensions: Promise<any> | null = null;
+const nativeResumes = vi.hoisted(() => new Set<() => void>());
+vi.mock('../../utils/savedSpotLifecycle', () => ({ addNativeResumeListener: (listener: () => void) => {
+    nativeResumes.add(listener);
+    return () => nativeResumes.delete(listener);
+} }));
 let segmentExists = true;
 let holdReads = false;
 let releaseReads: Array<() => void> = [];
@@ -45,6 +52,8 @@ vi.mock('firebase/firestore', () => ({
     getDocs: (q: any) => {
         if (Array.isArray(q.__col) && q.__col[0] === 'suspensions') {
             suspensionsQueryCalls.push({ constraints: q.__constraints });
+            if (suspensionFailure) return Promise.reject(new Error('test unavailable'));
+            if (deferredSuspensions) return deferredSuspensions;
             // Mimic Firestore's actual range-filter behavior for date >= / <=
             // so tests can seed docs across the boundary and assert only the
             // correctly-bounded subset comes back — this exercises the
@@ -774,5 +783,236 @@ describe('T922 NYC display', () => {
         expect(renderedText(renderer)).toContain('Until 8:00 AM');
         expect(renderedText(renderer)).not.toContain('Until 6:00 AM');
         await act(async () => renderer.unmount());
+    });
+});
+
+describe('T923 mounted guidance lifecycle', () => {
+    let originalWindow: typeof window;
+    let originalDocument: typeof document;
+    let events: EventTarget;
+    let docEvents: EventTarget;
+    const views: TestRenderer.ReactTestRenderer[] = [];
+    const nightRules = [{ ...MELVILLE_RULE, type: 'noStanding', schedules: [
+        { type: 'noStanding', side: 'West', days: ['Mon'], startTime: '22:00', endTime: '06:00' },
+    ] }];
+    const props = { resolvedRegulationStatus: 'verified' as const, resolvedPublicRules: nightRules };
+    const flush = async (fn: () => void = () => {}) => {
+        await act(async () => { fn(); await Promise.resolve(); await Promise.resolve(); });
+    };
+    const mount = async (overrides = {}) => {
+        const view = await renderCard({ ...props, ...overrides });
+        views.push(view.renderer);
+        return view;
+    };
+    beforeEach(() => {
+        nativeResumes.clear();
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-07T21:59:00-05:00'));
+        suspensionRows = [];
+        suspensionsQueryCalls = [];
+        suspensionFailure = false;
+        deferredSuspensions = null;
+        originalWindow = globalThis.window;
+        originalDocument = globalThis.document;
+        events = new EventTarget();
+        docEvents = new EventTarget();
+        Object.assign(events, { location: { search: '' } });
+        Object.assign(docEvents, { visibilityState: 'visible' });
+        (globalThis as any).window = events;
+        (globalThis as any).document = docEvents;
+    });
+    afterEach(async () => {
+        for (const renderer of views.splice(0)) await act(async () => renderer.unmount());
+        (globalThis as any).window = originalWindow;
+        (globalThis as any).document = originalDocument;
+        suspensionFailure = false;
+        deferredSuspensions = null;
+        vi.useRealTimers();
+    });
+
+    it('original T922 reproduction crosses start and recovers on foreground', async () => {
+        const view = await mount();
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+        await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+        const boundaryRecovered = view.getResult().movementResult.activeNow;
+        await flush(() => {
+            events.dispatchEvent(new Event('focus'));
+            docEvents.dispatchEvent(new Event('visibilitychange'));
+        });
+        expect({ boundaryRecovered, foregroundRecovered: view.getResult().movementResult.activeNow })
+            .toEqual({ boundaryRecovered: true, foregroundRecovered: true });
+        expect(renderedText(view.renderer)).toContain('Parking restricted now');
+    });
+
+    it('crosses the exact start without refetching remote data', async () => {
+        const view = await mount();
+        const reads = suspensionsQueryCalls.length;
+        await act(async () => { await vi.advanceTimersByTimeAsync(59999); });
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        expect(suspensionsQueryCalls).toHaveLength(reads);
+    });
+
+    it('refreshes NYC midnight coverage and remains restricted until the exact end', async () => {
+        vi.setSystemTime(new Date('2026-12-07T23:59:00-05:00'));
+        const view = await mount();
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        expect(suspensionsQueryCalls).toHaveLength(2);
+        await act(async () => { await vi.advanceTimersByTimeAsync(6 * 3600000); });
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+        expect(view.getResult().movementResult.safeUntil.toISOString()).toBe('2026-12-15T03:00:00.000Z');
+        expect(suspensionsQueryCalls).toHaveLength(2);
+    });
+
+    it('recalculates severity at individual edges rather than only at the displayed final end', async () => {
+        vi.setSystemTime(new Date('2026-12-08T05:59:00-05:00'));
+        const view = await mount({ resolvedPublicRules: [
+            { ...nightRules[0], type: 'noStopping', schedules: [{ ...nightRules[0].schedules[0], type: 'noStopping' }] },
+            { ...nightRules[0], schedules: [{ type: 'noStanding', side: 'West', days: ['Tue'], startTime: '00:00', endTime: '08:00' }] },
+        ] });
+        expect(view.getResult().movementResult.restrictionKind).toBe('noStopping');
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.restrictionKind).toBe('noStanding');
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3600000); });
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+    });
+
+    it.each(['focus', 'visibility', 'native', 'pageshow'])('recovers after backgrounding using %s', async event => {
+        const view = await mount();
+        await flush(() => {
+            Object.assign(docEvents, { visibilityState: 'hidden' });
+            docEvents.dispatchEvent(new Event('visibilitychange'));
+        });
+        vi.setSystemTime(new Date('2026-12-08T01:00:00-05:00'));
+        await flush(() => {
+            Object.assign(docEvents, { visibilityState: 'visible' });
+            if (event === 'native') nativeResumes.forEach(listener => listener());
+            else if (event === 'visibility') docEvents.dispatchEvent(new Event('visibilitychange'));
+            else events.dispatchEvent(new Event(event));
+        });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        expect(renderedText(view.renderer)).not.toContain('Safe Until');
+    });
+
+    it('uses actual time after multiple missed boundaries', async () => {
+        const view = await mount();
+        vi.setSystemTime(new Date('2026-12-08T09:00:00-05:00'));
+        await flush(() => events.dispatchEvent(new Event('focus')));
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+        expect(view.getResult().movementResult.safeUntil.toISOString()).toBe('2026-12-15T03:00:00.000Z');
+    });
+
+    it('detects device clock changes without a foreground event', async () => {
+        const view = await mount();
+        vi.setSystemTime(new Date('2026-12-07T23:00:00-05:00'));
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        vi.setSystemTime(new Date('2026-12-07T21:00:00-05:00'));
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+    });
+
+    it('does not show stale green or stale parent results when suspension refresh fails', async () => {
+        const view = await mount();
+        suspensionFailure = true;
+        vi.setSystemTime(new Date('2026-12-08T01:00:00-05:00'));
+        await flush(() => events.dispatchEvent(new Event('focus')));
+        expect(view.getResult().movementResult).toBeNull();
+        expect(renderedText(view.renderer)).toContain('Parking information unavailable');
+        expect(renderedText(view.renderer)).not.toContain('Safe Until');
+        suspensionFailure = false;
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+    });
+
+    it('hides green while refreshing and deduplicates repeated foreground events', async () => {
+        const view = await mount();
+        let resolve!: (value: any) => void;
+        deferredSuspensions = new Promise(done => { resolve = done; });
+        vi.setSystemTime(new Date('2026-12-08T01:00:00-05:00'));
+        await flush(() => {
+            events.dispatchEvent(new Event('focus'));
+            docEvents.dispatchEvent(new Event('visibilitychange'));
+            nativeResumes.forEach(listener => listener());
+        });
+        expect(suspensionsQueryCalls).toHaveLength(2);
+        expect(view.getResult().movementResult).toBeNull();
+        expect(renderedText(view.renderer)).not.toContain('Safe Until');
+        await flush(() => resolve({ docs: [] }));
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+    });
+
+    it('invalidates obsolete async results when curb and regulation identities change', async () => {
+        let resolve!: (value: any) => void;
+        deferredSuspensions = new Promise(done => { resolve = done; });
+        const view = await mount();
+        deferredSuspensions = null;
+        let latest: any;
+        await act(async () => view.renderer.update(<StreetIntelligenceCard
+            {...props} segmentId="replacement" streetName="Replacement" parkingSide="West"
+            sideConfidence="high" confirmedParkingSide={null} onConfirmSide={() => {}}
+            resolvedRegulationStatus="unknown" onResult={result => { latest = result; }} />));
+        expect(latest.movementResult).toBeNull();
+        await flush(() => resolve({ docs: [] }));
+        expect(latest.movementResult).toBeNull();
+        expect(renderedText(view.renderer)).not.toContain('Safe Until');
+    });
+
+    it('discards an old session request even when the replacement has the same curb and rules', async () => {
+        let resolve!: (value: any) => void;
+        deferredSuspensions = new Promise(done => { resolve = done; });
+        const view = await mount();
+        deferredSuspensions = null;
+        let latest: any;
+        await act(async () => view.renderer.update(<StreetIntelligenceCard
+            key="new-session" {...props} segmentId="seg1" streetName="Melville St" parkingSide="West"
+            sideConfidence="high" confirmedParkingSide={null} onConfirmSide={() => {}}
+            onResult={result => { latest = result; }} />));
+        expect(latest.movementResult.activeNow).toBe(false);
+        await flush(() => resolve({ docs: [] }));
+        expect(view.getResult().movementResult).toBeNull();
+        expect(latest.movementResult.activeNow).toBe(false);
+    });
+
+    it.each([
+        ['2026-03-07T23:59:59-05:00', 5],
+        ['2026-10-31T23:59:59-04:00', 7],
+    ])('crosses midnight and the DST night correctly from %s', async (instant, hours) => {
+        vi.setSystemTime(new Date(instant));
+        const view = await mount({ resolvedPublicRules: [{
+            ...nightRules[0], schedules: [{ ...nightRules[0].schedules[0], days: ['Sat'] }],
+        }] });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(Number(hours) * 3600000 + 999); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+        await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+    });
+
+    it('recovers conservatively from initial remote acquisition failure', async () => {
+        suspensionFailure = true;
+        const view = await mount();
+        expect(view.getResult().movementResult).toBeNull();
+        suspensionFailure = false;
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(view.getResult().movementResult.activeNow).toBe(true);
+    });
+    it('cleans up timers and web/native listeners when unmounted', async () => {
+        const removeWindow = vi.spyOn(events, 'removeEventListener');
+        const removeDocument = vi.spyOn(docEvents, 'removeEventListener');
+        const view = await mount();
+        const nativeCount = nativeResumes.size;
+        expect(nativeCount).toBe(1);
+        const beforeTimers = vi.getTimerCount();
+        await act(async () => view.renderer.unmount());
+        views.splice(views.indexOf(view.renderer), 1);
+        expect(vi.getTimerCount()).toBeLessThan(beforeTimers);
+        expect(removeWindow).toHaveBeenCalledWith('focus', expect.any(Function));
+        expect(removeWindow).toHaveBeenCalledWith('pageshow', expect.any(Function));
+        expect(removeDocument).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+        expect(nativeResumes.size).toBe(nativeCount - 1);
     });
 });
