@@ -37,10 +37,14 @@ export interface StreetIntelligenceCardResult {
 }
 
 const fmtSafeUntil = (d: Date) => {
-  const day = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
+  const time = fmtNYCTime(d);
   return `${day} at ${time}`;
 };
+
+const fmtNYCTime = (d: Date) => d.toLocaleTimeString('en-US', {
+  timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
+});
 
 export const StreetIntelligenceUnavailableCard = () => (
   <div className="pq-mycar-intel-unavailable">
@@ -514,7 +518,7 @@ export const StreetIntelligenceCard = ({
               {result.restrictionKind && result.restrictionKind !== 'streetCleaning'
                   ? (result.anytime
                     ? `${kindTitle(result.restrictionKind)} · ${t('street_intel.anytime')}`
-                    : t('street_intel.until', { time: result.safeUntil ? result.safeUntil.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '' }))
+                    : t('street_intel.until', { time: result.safeUntil ? fmtNYCTime(result.safeUntil) : '' }))
                   : t('street_intel.active_now_body')}
             </p>
           </div>

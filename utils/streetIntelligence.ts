@@ -432,7 +432,9 @@ export function computeSafeUntil(
     )).at(-1) || rankedActive[0];
     return {
       activeNow: true,
-      safeUntil: active.end,
+      // The most severe rule supplies the label, but all active prohibitions
+      // must have ended before the displayed restriction end is reached.
+      safeUntil: new Date(Math.max(...rankedActive.map(occurrence => occurrence.end.getTime()))),
       nextDay: null,
       nextTime: null,
       scheduleDescription: describeSchedule(active.sched),

@@ -584,6 +584,12 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
 
 
 describe('StreetIntelligenceCard — A1 response-provided rules', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-08-27T07:00:00-04:00')); // Thu 7 AM NYC, before the Mon/Thu 8:30–10 AM window
+    });
+    afterEach(() => vi.useRealTimers());
+
     it('renders schedules from the callable payload when Firestore has no segment', async () => {
         segmentExists = false;
         streetRuleRows = [];
@@ -722,6 +728,51 @@ describe('SI-01 unavailable DST guidance and previous-day suspensions', () => {
         });
         expect(getResult().movementResult.activeNow).toBe(false);
         expect(getResult().movementResult.safeUntil.toISOString()).toBe('2026-12-15T03:00:00.000Z');
+        await act(async () => renderer.unmount());
+    });
+});
+
+describe('T922 NYC display', () => {
+    afterEach(() => vi.useRealTimers());
+    const cases = ['UTC', 'America/Los_Angeles', 'Asia/Tokyo'].flatMap(tz => [
+        [tz, '2026-12-07T21:59:00-05:00', 'Mon, Dec 7 at 10:00 PM'],
+        [tz, '2026-12-07T23:00:00-05:00', 'Until 6:00 AM'],
+    ]);
+    it.each(cases)('uses NYC time on a %s device at %s', async (tz, instant, expected) => {
+        const previousTZ = process.env.TZ;
+        process.env.TZ = tz;
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(instant));
+        suspensionRows = [];
+        try {
+            const { renderer } = await renderCard({
+                resolvedRegulationStatus: 'verified',
+                resolvedPublicRules: [{ ...MELVILLE_RULE, type: 'noStanding', schedules: [{
+                    type: 'noStanding', side: 'West', days: ['Mon'], startTime: '22:00', endTime: '06:00',
+                }] }],
+            });
+            expect(renderedText(renderer)).toContain(expected);
+            await act(async () => renderer.unmount());
+        } finally {
+            if (previousTZ === undefined) delete process.env.TZ;
+            else process.env.TZ = previousTZ;
+        }
+    });
+
+    it('shows the latest active restriction end even when the stricter rule ends sooner', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-08T01:00:00-05:00'));
+        suspensionRows = [];
+        const { renderer } = await renderCard({
+            resolvedRegulationStatus: 'verified',
+            resolvedPublicRules: [
+                { ...MELVILLE_RULE, type: 'noStanding', schedules: [{ type: 'noStanding', side: 'West', days: ['Tue'], startTime: '00:00', endTime: '08:00' }] },
+                { ...MELVILLE_RULE, type: 'noStopping', schedules: [{ type: 'noStopping', side: 'West', days: ['Mon'], startTime: '22:00', endTime: '06:00' }] },
+            ],
+        });
+        expect(renderedText(renderer)).toContain('Parking restricted now');
+        expect(renderedText(renderer)).toContain('Until 8:00 AM');
+        expect(renderedText(renderer)).not.toContain('Until 6:00 AM');
         await act(async () => renderer.unmount());
     });
 });

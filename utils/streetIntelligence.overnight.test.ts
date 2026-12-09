@@ -81,3 +81,16 @@ describe('SI-01 NYC overnight intervals', () => {
     expect(result.safeUntil?.toISOString()).toBe('2026-03-08T10:00:00.000Z');
   });
 });
+
+describe('T922 overlapping active restriction ends', () => {
+  it.each(['noStanding', 'noStopping'] as const)('uses the last active end with a %s rule, independent of order', type => {
+    const longer: CleaningSchedule = { ...night, days: ['Tue'], startTime: '00:00', endTime: '08:00' };
+    const shorter: CleaningSchedule = { ...night, type };
+    for (const rules of [[longer, shorter], [shorter, longer]]) {
+      const result = evaluate('2026-12-08T01:00:00-05:00', rules);
+      expect(result.activeNow).toBe(true);
+      expect(result.restrictionKind).toBe(type);
+      expect(result.safeUntil?.toISOString()).toBe('2026-12-08T13:00:00.000Z');
+    }
+  });
+});
