@@ -111,9 +111,9 @@ export const StreetIntelligenceCard = ({
     const load = async () => {
       cdbg(`load — sideConfidence:${sideConfidence} hasEffectiveSide:${Boolean(effectiveSide)}`);
       try {
-        // Suspension matching (computeSafeUntil) only ever inspects today
-        // through today + MAX_FORWARD_SEARCH_DAYS_AHEAD (NYC civil dates) —
-        // bounding the fetch to that exact horizon avoids reading the
+        // Include yesterday for overnight occurrences that are still active,
+        // through today + MAX_FORWARD_SEARCH_DAYS_AHEAD (NYC civil dates).
+        // Bounding the fetch to that horizon avoids reading the
         // suspensions collection's entire history on every card load.
         const todayKey = toNYCDateKey(new Date());
         const horizonKey = addNYCDateKeyDays(todayKey, MAX_FORWARD_SEARCH_DAYS_AHEAD);
@@ -121,7 +121,7 @@ export const StreetIntelligenceCard = ({
         const suspSnap = (await Promise.all([
           getDocs(query(
             collection(db, 'suspensions'),
-            where('date', '>=', todayKey),
+            where('date', '>=', addNYCDateKeyDays(todayKey, -1)),
             where('date', '<=', horizonKey),
             orderBy('date', 'desc'),
           )),

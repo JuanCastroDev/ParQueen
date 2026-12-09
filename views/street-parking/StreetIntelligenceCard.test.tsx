@@ -122,7 +122,7 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         vi.useRealTimers();
     });
 
-    it('bounds the suspensions query to [today, today+13] NYC civil dates, ordered date desc', async () => {
+    it('bounds the suspensions query to [yesterday, today+13] NYC civil dates, ordered date desc', async () => {
         await renderCard();
         expect(suspensionsQueryCalls).toHaveLength(1);
         const constraints = suspensionsQueryCalls[0].constraints;
@@ -133,7 +133,7 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         const lte = constraints.find((c: any) => c.__kind === 'where' && c.op === '<=');
         const order = constraints.find((c: any) => c.__kind === 'orderBy');
 
-        expect(gte).toMatchObject({ field: 'date', value: todayKey });
+        expect(gte).toMatchObject({ field: 'date', value: addNYCDateKeyDays(todayKey, -1) });
         expect(lte).toMatchObject({ field: 'date', value: horizonKey });
         expect(order).toMatchObject({ field: 'date', dir: 'desc' });
     });
@@ -175,7 +175,7 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         expect(lte).toBe('2026-03-14');
     });
 
-    it('a suspension dated before today is excluded, today and the horizon day are included, and the day after the horizon is excluded', async () => {
+    it('includes yesterday, today and the horizon, excluding older and later suspensions', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-08-27T07:00:00-04:00'));
         const todayKey = toNYCDateKey(new Date());
@@ -184,6 +184,7 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         const dayBeforeToday = addNYCDateKeyDays(todayKey, -1);
 
         suspensionRows = [
+            { id: 'older', data: { cityId: 'nyc', date: addNYCDateKeyDays(todayKey, -2), type: 'holiday', label: 'Older', affectsTypes: ['streetCleaning'], source: 'admin', status: 'active' } },
             { id: 'before', data: { cityId: 'nyc', date: dayBeforeToday, type: 'holiday', label: 'Before', affectsTypes: ['streetCleaning'], source: 'admin', status: 'active' } },
             { id: 'today', data: { cityId: 'nyc', date: todayKey, type: 'holiday', label: 'Today', affectsTypes: ['streetCleaning'], source: 'admin', status: 'active' } },
             { id: 'horizon', data: { cityId: 'nyc', date: horizonKey, type: 'holiday', label: 'Horizon', affectsTypes: ['streetCleaning'], source: 'admin', status: 'active' } },
@@ -196,7 +197,8 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         const lte = constraints.find((c: any) => c.op === '<=').value;
         const returned = suspensionRows.filter(r => r.data.date >= gte && r.data.date <= lte).map(r => r.id);
 
-        expect(returned).not.toContain('before');
+        expect(returned).not.toContain('older');
+        expect(returned).toContain('before');
         expect(returned).toContain('today');
         expect(returned).toContain('horizon');
         expect(returned).not.toContain('after');
@@ -641,5 +643,85 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
         });
         const text = renderedText(renderer);
         expect(text).not.toContain('Safe Until');
+    });
+});
+
+describe('SI-01 parser-to-card overnight regression', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it.each(['2026-12-07T23:00:00-05:00', '2026-12-08T01:00:00-05:00'])('never shows green Safe Until at %s', async instant => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date(instant));
+        suspensionRows = [];
+        const { createRequire } = await import('node:module');
+        const require = createRequire(import.meta.url);
+        const { loadCanonicalRules } = require('../../functions/curbIntelligence/canonicalRuleSources');
+        const { buildHighConfidenceResponse } = require('../../functions/curbIntelligence/canonicalCurbPublicResponse');
+        const { parseCanonicalCurbResponse } = await import('../../utils/canonicalCurbClient');
+        const identity = {
+            schemaVersion: 2, jurisdiction: 'NYC', officialBlockFaceId: '1000000001', csclSide: 'LEFT',
+            names: { borough: 'Bronx', onStreet: 'TEST PLACE', fromStreet: 'TEST ROAD', toStreet: 'TEST AVENUE' },
+            side: { cardinal: 'North' },
+        };
+        const { sources, selected } = await loadCanonicalRules(identity, {
+            dotSource: { query: async () => ({ rows: [{
+                record_type: 'Current', sign_design_voided_on_date: null, borough: 'Bronx',
+                on_street: 'TEST PLACE', from_street: 'TEST ROAD', to_street: 'TEST AVENUE',
+                side_of_street: 'N', order_number: 'P-100', sign_code: 'PS-1',
+                sign_description: 'NO STANDING MON 10PM-6AM <->',
+            }], completeness: { state: 'COMPLETE' } }) },
+            blockfaceResolver: { resolve: async () => ({ ok: true, returnCode: '00', officialBlockFaceId: identity.officialBlockFaceId }) },
+            parkNycLookup: async () => ({ state: 'unavailable' }),
+        });
+        const response = parseCanonicalCurbResponse(buildHighConfidenceResponse({
+            segmentId: 'curb2_' + 'a'.repeat(32), streetName: 'TEST PLACE', sideLabel: 'North',
+        }, { ...selected, sources }, { includeExtended: true, dotComplete: sources.dot.state === 'complete' }));
+        if (response.status !== 'high_confidence') throw new Error('Expected verified curb response');
+        expect(response.regulationStatus).toBe('verified');
+        const { renderer, getResult } = await renderCard({
+            segmentId: response.segmentId, streetName: response.streetName, parkingSide: 'North',
+            resolvedPublicRules: response.publicRules, resolvedRegulationStatus: response.regulationStatus,
+        });
+        expect(getResult().movementResult.activeNow).toBe(true);
+        expect(renderedText(renderer)).toContain('Parking restricted now');
+        expect(renderedText(renderer)).not.toContain('Safe Until');
+        expect(renderer.root.findAll(node => typeof node.props.className === 'string'
+            && node.props.className.split(' ').includes('pq-mycar-intel--safe'))).toHaveLength(0);
+        await act(async () => renderer.unmount());
+    });
+});
+
+
+describe('SI-01 unavailable DST guidance and previous-day suspensions', () => {
+    afterEach(() => vi.useRealTimers());
+    it('shows unavailable guidance for an ambiguous overnight end', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-11-01T00:30:00-04:00'));
+        suspensionRows = [];
+        const { renderer } = await renderCard({
+            resolvedRegulationStatus: 'verified',
+            resolvedPublicRules: [{ ...MELVILLE_RULE, schedules: [
+                { type: 'streetCleaning', side: 'West', days: ['Sat'], startTime: '22:00', endTime: '01:30' },
+            ] }],
+        });
+        expect(renderedText(renderer)).toContain('Parking information unavailable');
+        expect(renderer.root.findAll(node => typeof node.props.className === 'string'
+            && node.props.className.split(' ').includes('pq-mycar-intel--safe'))).toHaveLength(0);
+        await act(async () => renderer.unmount());
+    });
+
+    it('fetches and applies yesterday suspension to the carried-over cleaning window', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-12-08T01:00:00-05:00'));
+        suspensionRows = [{ id: 'yesterday', data: { date: '2026-12-07', affectsTypes: ['streetCleaning'], status: 'active' } }];
+        const { renderer, getResult } = await renderCard({
+            resolvedRegulationStatus: 'verified',
+            resolvedPublicRules: [{ ...MELVILLE_RULE, schedules: [
+                { side: 'West', days: ['Mon'], startTime: '22:00', endTime: '06:00' },
+            ] }],
+        });
+        expect(getResult().movementResult.activeNow).toBe(false);
+        expect(getResult().movementResult.safeUntil.toISOString()).toBe('2026-12-15T03:00:00.000Z');
+        await act(async () => renderer.unmount());
     });
 });

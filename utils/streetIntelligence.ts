@@ -318,6 +318,18 @@ function parseMinutes(timeStr: string): number {
   return h * 60 + m;
 }
 
+// NYC has a one-hour DST gap/fold. Require a unique round-tripping instant
+// instead of accepting the converter's arbitrary guess at either boundary.
+// The card catches this error and withholds affirmative parking guidance.
+function uniqueNYCInstant(dateKey: string, timeStr: string): Date {
+  const guess = nycWallClockToInstant(dateKey, timeStr);
+  const matches = [-1, 0, 1].map(hours => new Date(guess.getTime() + hours * 3600000))
+    .filter(date => toNYCDateKey(date) === dateKey
+      && nycMinutesSinceMidnight(date) === parseMinutes(timeStr));
+  if (matches.length !== 1) throw new Error('Unresolved NYC restriction boundary');
+  return matches[0];
+}
+
 // The furthest-ahead NYC civil day computeSafeUntil's forward search can ever
 // inspect (today + this many days, inclusive). Exported so a suspension-fetch
 // query can be bounded to exactly this horizon and no further — the two must
@@ -375,8 +387,6 @@ export function computeSafeUntil(
 
   const fmt = fmtClock;
   const todayKey = toNYCDateKey(now);
-  const todayName = nycWeekday(now);
-  const nowMinutes = nycMinutesSinceMidnight(now);
 
   const anytime = sideSchedules.filter(sched => sched.anytime === true);
   if (anytime.length) {
@@ -395,31 +405,41 @@ export function computeSafeUntil(
     };
   }
 
-  const rankedActive: CleaningSchedule[] = [];
+  const rankedActive: Array<{ sched: CleaningSchedule; end: Date }> = [];
+  let unresolvedBoundary = false;
   for (const sched of sideSchedules) {
-    if (!sched.startTime || !sched.endTime || !sched.days.includes(todayName)) continue;
-    const startMin = parseMinutes(sched.startTime);
-    const endMin = parseMinutes(sched.endTime);
-    if (nowMinutes >= startMin && nowMinutes < endMin) {
-      if (isHolidaySensitive(sched) && isSuspendedOnDateKey(todayKey, 'streetCleaning', suspensions)) continue;
-      rankedActive.push(sched);
+    if (!sched.startTime || !sched.endTime) continue;
+    const overnight = parseMinutes(sched.endTime) < parseMinutes(sched.startTime);
+    // An overnight occurrence belongs to its start weekday, even after midnight.
+    for (const offset of overnight ? [-1, 0] : [0]) {
+      const startKey = addNYCDateKeyDays(todayKey, offset);
+      if (!sched.days.includes(weekdayOfNYCDateKey(startKey))) continue;
+      if (isHolidaySensitive(sched) && isSuspendedOnDateKey(startKey, 'streetCleaning', suspensions)) continue;
+      try {
+        if (sched.startTime === sched.endTime) throw new Error('Unresolved zero-length restriction');
+        const start = uniqueNYCInstant(startKey, sched.startTime);
+        const end = uniqueNYCInstant(addNYCDateKeyDays(startKey, overnight ? 1 : 0), sched.endTime);
+        if (now >= start && now < end) rankedActive.push({ sched, end });
+      } catch {
+        unresolvedBoundary = true;
+      }
     }
   }
   if (rankedActive.length) {
     const active = rankedActive.sort((a, b) => (
-      (a.type === 'noStopping' ? 3 : a.type === 'noStanding' ? 2 : 1)
-      - (b.type === 'noStopping' ? 3 : b.type === 'noStanding' ? 2 : 1)
+      (a.sched.type === 'noStopping' ? 3 : a.sched.type === 'noStanding' ? 2 : 1)
+      - (b.sched.type === 'noStopping' ? 3 : b.sched.type === 'noStanding' ? 2 : 1)
     )).at(-1) || rankedActive[0];
-    const end = nycWallClockToInstant(todayKey, active.endTime as string);
     return {
       activeNow: true,
-      safeUntil: end,
+      safeUntil: active.end,
       nextDay: null,
       nextTime: null,
-      scheduleDescription: describeSchedule(active),
-      restrictionKind: kindOf(active),
+      scheduleDescription: describeSchedule(active.sched),
+      restrictionKind: kindOf(active.sched),
     };
   }
+  if (unresolvedBoundary) throw new Error('Unresolved NYC restriction interval');
 
   let best: { sched: CleaningSchedule; start: Date; dayName: string } | null = null;
   for (let daysAhead = 0; daysAhead <= MAX_FORWARD_SEARCH_DAYS_AHEAD; daysAhead++) {
@@ -427,9 +447,9 @@ export function computeSafeUntil(
     const dayName = weekdayOfNYCDateKey(candidateKey);
     for (const sched of sideSchedules) {
       if (!sched.startTime || !sched.endTime || !sched.days.includes(dayName)) continue;
-      if (daysAhead === 0 && parseMinutes(sched.startTime) <= nowMinutes) continue;
       if (isHolidaySensitive(sched) && isSuspendedOnDateKey(candidateKey, 'streetCleaning', suspensions)) continue;
-      const start = nycWallClockToInstant(candidateKey, sched.startTime);
+      const start = uniqueNYCInstant(candidateKey, sched.startTime);
+      if (start <= now) continue;
       if (!best || start.getTime() < best.start.getTime()) best = { sched, start, dayName };
     }
     if (best) break;
