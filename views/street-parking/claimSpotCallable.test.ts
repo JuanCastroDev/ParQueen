@@ -30,6 +30,14 @@ describe('claimSpotCallable', () => {
     httpsCallable.mockReturnValue(invoke);
   });
 
+  it('accepts unavailable for expired preparation and acquisition without a generation', async () => {
+    const identity = { attemptId: ATTEMPT, spotId: 'spot-1', mode: 'immediate' as const, etaMinutes: 4 };
+    invoke.mockResolvedValueOnce({ data: { ...identity, state: 'unavailable', expiresAt: null } });
+    expect((await prepareClaimIntentCallable(identity)).state).toBe('unavailable');
+    invoke.mockResolvedValueOnce({ data: { ...identity, outcome: 'unavailable', claimGenerationId: null } });
+    expect((await claimSpotCallable(identity)).outcome).toBe('unavailable');
+  });
+
   it('sends the spot, attempt, mode, and immediate ETA, and never a generation id', async () => {
     invoke.mockResolvedValue({
       data: { outcome: 'claimed', claimGenerationId: GENERATION, spotId: 'spot-1', mode: 'immediate' },

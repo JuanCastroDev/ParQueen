@@ -206,6 +206,66 @@ describe('claimSpot emulator transaction', () => {
   });
 });
 
+describe('R3 opportunity expiration emulator', () => {
+  async function fixture(expiresAt = Timestamp.fromMillis(FIXED + 1000)) {
+    const row = ids();
+    await db.collection('users').doc(row.uid).set({ username: 'ada', status: 'Active' });
+    await seedAvailable(row.spotId, { expiresAt });
+    return { ...row, request: claimRequest(row.uid, row.spotId, row.attemptA) };
+  }
+  async function unchanged(row, before) {
+    expect((await db.collection('spots').doc(row.spotId).get()).data()).toEqual(before);
+    expect((await db.doc(`users/${row.uid}/activeIncomingClaims/current`).get()).exists).toBe(false);
+    expect((await db.collection('claimIntentCounters').doc(row.uid).get()).data().preparedIds).toEqual([]);
+  }
+  it.each([Timestamp.fromMillis(FIXED - 1), Timestamp.fromMillis(FIXED), null, 'invalid', 123,
+    { seconds: 4102444800, nanoseconds: 0 }])('refuses expired or malformed preparation: %j', async (expiresAt) => {
+    const row = await fixture(expiresAt), before = (await db.doc(`spots/${row.spotId}`).get()).data();
+    expect((await prepareClaimIntent(row.request, deps())).state).toBe('unavailable');
+    await unchanged(row, before);
+  });
+  it.each([1000, 1001])('rejects acquisition after elapsed %i ms with unchanged updateTime', async (elapsed) => {
+    const row = await fixture(), before = await db.doc(`spots/${row.spotId}`).get();
+    await prepareClaimIntent(row.request, deps());
+    expect(await claimSpot(row.request, deps({ now: () => Timestamp.fromMillis(FIXED + elapsed),
+      randomBytes: () => { throw Error('Expired acquisition must not mint'); } }))).toMatchObject({ outcome: 'unavailable', claimGenerationId: null });
+    await unchanged(row, before.data());
+    expect((await db.doc(`spots/${row.spotId}`).get()).updateTime.isEqual(before.updateTime)).toBe(true);
+  });
+  it.each(['immediate', 'scheduled'])('claims valid %s and preserves replay after expiration', async (mode) => {
+    const row = await fixture();
+    if (mode === 'scheduled') { row.request.data.mode = mode; delete row.request.data.etaMinutes; }
+    expect((await prepareClaimIntent(row.request, deps())).state).toBe('prepared');
+    const result = await claimSpot(row.request, deps()); expect(result.outcome).toBe('claimed');
+    expect(await claimSpot(row.request, deps({ now: () => Timestamp.fromMillis(FIXED + 1001) }))).toEqual(result);
+    expect((await db.doc(`spots/${row.spotId}`).get()).data().claimState).toBe(mode === 'scheduled' ? 'committed' : 'heading');
+  });
+  it('samples a new instant during an Admin SDK transaction retry', async () => {
+    const row = await fixture(), before = (await db.doc(`spots/${row.spotId}`).get()).data();
+    await prepareClaimIntent(row.request, deps());
+    let clock = FIXED, attempts = 0;
+    const testDb = { collection: db.collection.bind(db), doc: db.doc.bind(db),
+      runTransaction: fn => db.runTransaction(tx => { attempts++; return fn(tx); }) };
+    expect((await claimSpot(row.request, deps({ db: testDb, now: () => Timestamp.fromMillis(clock),
+      allowTestHooks: true, afterReads: async () => {
+        clock = FIXED + 1000; const aborted = new Error('Injected transaction conflict'); aborted.code = 10; throw aborted;
+      }, randomBytes: () => { throw Error('Retry must not mint'); } }))).outcome).toBe('unavailable');
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    await unchanged(row, before);
+  });
+  it('revalidates expiration after the leftover-generation query', async () => {
+    const row = await fixture();
+    await db.doc(`spots/${row.spotId}`).update({ claimGenerationId: 'ab'.repeat(32) });
+    row.request.data.recoverLeftoverGeneration = true;
+    const before = (await db.doc(`spots/${row.spotId}`).get()).data();
+    await prepareClaimIntent(row.request, deps()); let clock = FIXED;
+    expect((await claimSpot(row.request, deps({ now: () => Timestamp.fromMillis(clock), allowTestHooks: true,
+      afterRecoveryQuery: async () => { clock = FIXED + 1000; },
+      randomBytes: () => { throw Error('Expired recovery must not mint'); } }))).outcome).toBe('unavailable');
+    await unchanged(row, before);
+  });
+});
+
 describe('claim intent emulator protocol', () => {
   it('blocks prepare and redeem after a revocation tombstone', async () => {
     const { uid, spotId, attemptA } = ids();
