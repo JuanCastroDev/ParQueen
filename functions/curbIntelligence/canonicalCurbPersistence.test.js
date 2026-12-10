@@ -46,6 +46,14 @@ function memoryDb(seed = {}) {
   return {
     docs,
     writes,
+    collection(prefix) {
+      let predicate = () => true;
+      return {
+        where(key, operator, value) { predicate = data => operator === '==' && data[key] === value; return this; },
+        async get() { return { docs: [...docs.entries()].filter(([name, data]) => name.startsWith(prefix + '/') && predicate(data))
+          .map(([, data]) => ({ data: () => data })) }; },
+      };
+    },
     doc(path) {
       return {
         path,
@@ -290,6 +298,19 @@ describe('canonical curb persistence', () => {
     expect(meter.windows).toBeUndefined();
   });
 
+  it('R6 round-trips the two-hour limit and interpretation coverage through persistence and cache', async () => {
+    const db = memoryDb(), topologyResult = await topology(), identityProof = await proofFor(topologyResult);
+    const selectedRules = { regulationCoverage: { cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: 'verified', meters: 'unknown' },
+      rules: [{ category: 'timeLimit', type: 'timeLimited', source: 'dot', maxStayMinutes: 120,
+        schedules: [{ side: 'North', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] }] };
+    expect((await persistCanonicalCurb({ db, Timestamp, topologyResult, identityProof, selectedRules })).success).toBe(true);
+    const cached = await readCanonicalCache({ db, topologyResult, identityProof });
+    expect(cached.hit).toBe(true);
+    expect(cached.publicSegment.regulationCoverage).toEqual(selectedRules.regulationCoverage);
+    expect(cached.publicRules[0]).toMatchObject({ type: 'timeLimited', maxStayMinutes: 120,
+      schedules: [{ startTime: '09:00', endTime: '19:00' }] });
+  });
+
   it('reuses only the exact public key and separates opposite/crossing identities', async () => {
     const topologyResult = await topology();
     const identityProof = await proofFor(topologyResult);
@@ -300,14 +321,16 @@ describe('canonical curb persistence', () => {
     const db = memoryDb({
       [`curbIdentities/${northKey}`]: {
         schemaVersion: 2,
-        cacheCompatibilityVersion: 'canonical-curb-cache-compatibility-1',
+        cacheCompatibilityVersion: 'canonical-curb-cache-compatibility-2',
         publicCurbKey: northKey,
         identity: north,
       },
       [`streetSegments/${northKey}`]: {
         ...topologyResult.publicCurb,
         protocolVersion: 2,
-        cacheCompatibilityVersion: 'canonical-curb-cache-compatibility-1',
+        cacheCompatibilityVersion: 'canonical-curb-cache-compatibility-2',
+        regulationCoverageVersion: 'regulation-interpretation-1',
+        regulationCoverage: { cleaning: 'unknown', restrictions: 'unknown', timeLimits: 'unknown', meters: 'unknown' },
         activeRuleSetVersion: 'curbrules2_0123456789abcdef0123',
       },
     });
@@ -317,6 +340,10 @@ describe('canonical curb persistence', () => {
     await expect(readCanonicalCache({ db, topologyResult: { ...topologyResult, identity: south }, identityProof }))
       .resolves.toEqual({ hit: false, reason: 'authority_invalid' });
     expect(northKey).not.toBe(southKey);
+    db.docs.get(`streetSegments/${northKey}`).regulationCoverageVersion = undefined;
+    await expect(readCanonicalCache({ db, topologyResult, identityProof })).resolves.toEqual({ hit: false, reason: 'regulation_coverage_missing' });
+    db.docs.get(`streetSegments/${northKey}`).cacheCompatibilityVersion = 'canonical-curb-cache-compatibility-1';
+    await expect(readCanonicalCache({ db, topologyResult, identityProof })).resolves.toEqual({ hit: false, reason: 'cache_curb_mismatch' });
   });
 
   it('does not allow an otherwise compatible cache hit without the exact current proof', async () => {

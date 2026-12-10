@@ -2,6 +2,7 @@
 'use strict';
 
 const { toPublicRule } = require('./canonicalCurbPersistence');
+const { validCoverage, summarizeCoverage, classifyRegulationCoverage } = require('./regulationCoverage');
 
 const PUBLIC_RESPONSE_VERSION = 1;
 const REGULATION_STATUSES = Object.freeze(['verified', 'partial', 'unknown', 'verified_empty']);
@@ -74,10 +75,12 @@ function hasSelectedRules(selected, publicRules) {
 
 /**
  * Separate verified curb identity from parking-regulation confidence.
- * Empty rules are verified_empty only when the DOT lookup completed and
- * did not report a face-mismatch reason. Any other empty set is unknown.
+ * Verified absence requires explicit interpretation coverage in every category;
+ * source retrieval completeness alone cannot establish it.
  */
 function classifyRegulationStatus(selected, options = {}) {
+  const coverage = options.regulationCoverage || selected?.regulationCoverage
+    || (validCoverage(selected?.sources?.dot?.regulationCoverage) ? classifyRegulationCoverage(selected.sources, selected) : null);
   if (selectedHasUnresolvedConflicts(selected)) {
     return {
       regulationStatus: 'unknown',
@@ -86,49 +89,13 @@ function classifyRegulationStatus(selected, options = {}) {
     };
   }
   const publicRules = Array.isArray(options.publicRules) ? options.publicRules : rulesFromSelected(selected);
-  const present = hasSelectedRules(selected, publicRules);
-  const sourceState = options.dotState
-    || (selected && !Array.isArray(selected) ? selected.sources?.dot?.state : null)
-    || options.sourceState;
-  const reasons = options.dotReasons
-    || (selected && !Array.isArray(selected) ? selected.sources?.dot?.reasons : null)
-    || [];
-  const mismatch = Array.isArray(reasons) && reasons.includes('official_blockface_mismatch');
-  const dotComplete = options.dotComplete === true || sourceState === 'complete';
-
-  if (options.sourceUnavailable === true) {
-    return {
-      regulationStatus: present ? 'partial' : 'unknown',
-      regulationCompleteness: 'unknown',
-      regulationAvailability: 'unavailable',
-    };
-  }
-  if (!dotComplete) {
-    const incomplete = sourceState === 'incomplete' || options.dotComplete === false;
-    return {
-      regulationStatus: present ? 'partial' : 'unknown',
-      regulationCompleteness: incomplete ? 'incomplete' : 'unknown',
-      regulationAvailability: 'unavailable',
-    };
-  }
-  if (mismatch && !present) {
-    return {
-      regulationStatus: 'unknown',
-      regulationCompleteness: 'complete',
-      regulationAvailability: 'unavailable',
-    };
-  }
-  if (!present) {
-    return {
-      regulationStatus: 'verified_empty',
-      regulationCompleteness: 'complete',
-      regulationAvailability: 'available',
-    };
-  }
+  if (validCoverage(coverage)) return summarizeCoverage(coverage, hasSelectedRules(selected, publicRules));
+  // Retrieval success alone proves no interpretation coverage. Legacy callers
+  // retain known rules, but cannot manufacture verified absence/completeness.
   return {
-    regulationStatus: 'verified',
-    regulationCompleteness: 'complete',
-    regulationAvailability: 'available',
+    regulationStatus: hasSelectedRules(selected, publicRules) ? 'partial' : 'unknown',
+    regulationCompleteness: 'incomplete',
+    regulationAvailability: 'unavailable',
   };
 }
 
@@ -146,11 +113,20 @@ function buildHighConfidenceResponse(publicCurb, selected, options = {}) {
     return { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' };
   }
   const publicRules = rulesFromSelected(selected);
-  const regulation = options.regulation || classifyRegulationStatus(selected, {
+  let regulation = options.regulation || classifyRegulationStatus(selected, {
     ...options,
     publicRules,
   });
-  const cleaningAvailable = regulation.regulationStatus === 'verified'
+  // V1 readers predate duration-aware presentation and withhold partial rules.
+  // Complete interpretation does not establish the remaining legal stay.
+  if (regulation.regulationStatus === 'verified' && publicRules.some(rule =>
+    rule.type === 'timeLimited' || rule.category === 'timeLimit'
+    || Object.prototype.hasOwnProperty.call(rule, 'maxStayMinutes'))) {
+    regulation = { ...regulation, regulationStatus: 'partial', regulationAvailability: 'unavailable' };
+  }
+  const cleaningAvailable = (regulation.regulationStatus === 'verified'
+    || (regulation.regulationStatus === 'partial'
+      && (options.includeExtended === true || validCoverage(selected?.regulationCoverage))))
     && cleaningAvailableFrom(publicRules, selected);
   const response = {
     protocolVersion: 2,
@@ -165,7 +141,9 @@ function buildHighConfidenceResponse(publicCurb, selected, options = {}) {
     || selected?.meterAvailability === 'none'
     || selected?.meterAvailability === 'unavailable'
     ? selected.meterAvailability : 'unavailable';
-  const publishRules = regulation.regulationStatus === 'verified' ? publicRules : [];
+  // Each returned rule was interpreted; incomplete coverage is not a reason
+  // to hide a known active prohibition. Older clients safely withhold partials.
+  const publishRules = ['verified', 'partial'].includes(regulation.regulationStatus) ? publicRules : [];
   return {
     ...response,
     ruleSummary: { cleaningAvailable, meterAvailability },

@@ -93,7 +93,9 @@ function dependencies(overrides = {}) {
     loadCanonicalRules: vi.fn(async () => ({
       state: 'complete',
       selected: selectedRules,
-      sources: { dot: { state: 'complete' } },
+      sources: { dot: { state: 'complete', regulationCoverage: {
+        cleaning: 'verified', restrictions: 'verified_empty', timeLimits: 'verified_empty', meters: 'verified_empty',
+      } }, parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing' } },
     })),
     readCanonicalCache: vi.fn(async () => ({ hit: false, reason: 'exact_identity_missing' })),
     persistCanonicalCurb: vi.fn(async (input) => {
@@ -232,14 +234,17 @@ describe('A1 response-only user resolution', () => {
     });
     const partial = await runCanonicalCurbOrchestrator({ protocolVersion: 2, responseVersion: 1, location }, partialDeps);
     expect(partial.regulationStatus).toBe('partial');
-    expect(partial.publicRules).toEqual([]);
-    expect(partial.ruleSummary.cleaningAvailable).toBe(false);
+    expect(partial.publicRules[0]).toMatchObject({ type: 'streetCleaning' });
+    expect(partial.ruleSummary.cleaningAvailable).toBe(true);
+    expect(partial.regulationCompleteness).toBe('incomplete');
 
     const emptyDeps = dependencies({
       loadCanonicalRules: vi.fn(async () => ({
         state: 'complete',
         selected: { cleaning: null, restrictions: [], timeLimits: [], meter: null, admin: [], conflicts: [], rules: [] },
-        sources: { dot: { state: 'complete' } },
+        sources: { dot: { state: 'complete', regulationCoverage: {
+          cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: 'verified_empty', meters: 'verified_empty',
+        } }, parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing' } },
       })),
     });
     const empty = await runCanonicalCurbOrchestrator({ protocolVersion: 2, responseVersion: 1, location }, emptyDeps);

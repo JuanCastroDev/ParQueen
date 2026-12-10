@@ -131,6 +131,48 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         vi.useRealTimers();
     });
 
+    it('R6 shows a standalone authoritative two-hour maximum and its posted window without clearance', async () => {
+        streetRuleRows = [{ id: 'limit', data: { type: 'timeLimited', source: 'admin', maxStayMinutes: 120,
+            schedules: [{ side: 'West', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] } }];
+        const { renderer } = await renderCard();
+        const text = renderedText(renderer);
+        expect(text).toContain('2 hr max');
+        expect(text).toContain('9 AM');
+        expect(text).not.toContain('Safe Until');
+        expect(renderer.root.findAll(n => typeof n.props.className === 'string' && n.props.className.includes('pq-mycar-intel--safe'))).toHaveLength(0);
+    });
+
+    it('R5 legacy metadata never establishes complete parking coverage', async () => {
+        const { renderer } = await renderCard();
+        expect(renderedText(renderer)).not.toContain('Safe Until');
+    });
+
+    it.each([undefined, 0, -120, 1.5, '120', NaN])('R6 treats invalid duration %s conservatively while showing the posted window', async maxStayMinutes => {
+        streetRuleRows = [{ id: 'limit', data: { type: 'timeLimited', source: 'admin', maxStayMinutes,
+            schedules: [{ side: 'West', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] } }];
+        const { renderer } = await renderCard();
+        expect(renderedText(renderer)).toContain('Maximum stay not verified');
+        expect(renderedText(renderer)).toContain('9 AM');
+        expect(renderedText(renderer)).not.toContain('Safe Until');
+    });
+
+    it('R5/R6 keeps active prohibitions ahead of uncertainty and preserves combined details', async () => {
+        vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-07T09:00:00-05:00'));
+        const rules = [MELVILLE_RULE, { type: 'timeLimited', source: 'nyc_open_data', maxStayMinutes: 120,
+            schedules: [{ side: 'West', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] },
+        { type: 'meter', source: 'park_nyc', meterTerms: { maxStayMinutes: 120, rateDisplay: '$3.50/hour' },
+            schedules: [{ side: 'West', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] }];
+        const { renderer, getResult } = await renderCard({ resolvedPublicRules: rules, resolvedRegulationStatus: 'partial' });
+        const text = renderedText(renderer);
+        expect(getResult().movementResult.activeNow).toBe(true);
+        expect(text).toContain('Street cleaning');
+        expect(text).toContain('2 hr maximum');
+        expect(text).toContain('$3.50/hour');
+        expect(text).toContain('9 AM');
+        expect(text).toContain('7 PM');
+        expect(text).not.toContain('Safe Until');
+    });
+
     it('bounds the suspensions query to [yesterday, today+13] NYC civil dates, ordered date desc', async () => {
         await renderCard();
         expect(suspensionsQueryCalls).toHaveLength(1);
@@ -318,7 +360,8 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
     it('answers a supported result declaratively, without defensive copy', async () => {
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).not.toContain('Parking info available');
         // A supported answer is declarative. Safety copy belongs only to a
         // concrete caution/unknown reason, not every successful calculation.
@@ -358,7 +401,8 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         ];
 
         const { renderer, getResult } = await renderCard();
-        expect(renderedText(renderer)).toContain('Safe Until');
+        expect(renderedText(renderer)).toContain('Next posted restriction');
+        expect(renderedText(renderer)).not.toContain('Safe Until');
         expect(getResult().movementResult.scheduleDescription).toContain('Mon & Thu');
         expect(getResult().movementResult.scheduleDescription).not.toContain('Tue');
     });
@@ -429,7 +473,8 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         }];
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).not.toContain('Parking info available');
         expect(text).not.toContain('NYC Open Data fallback');
         expect(text).not.toMatch(/Curb resolver|BFI|blockface|cohort|shadow|CSCL/i);
@@ -450,7 +495,8 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         ];
         const { renderer, getResult } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).toContain('Street cleaning');
         expect(text).toContain('Metered parking');
         expect(text).toContain('$3.50/hour');
@@ -586,7 +632,8 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         const text = renderedText(renderer);
         expect(text).toContain('Curb verified');
         expect(text).not.toContain('West side');
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).not.toContain('Parking information unavailable');
     });
 });
@@ -608,7 +655,8 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
             resolvedPublicRules: [MELVILLE_RULE],
         });
         const text = renderedText(renderer);
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).not.toContain('Parking information unavailable');
     });
 
@@ -622,7 +670,8 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
             meterAvailability: 'unavailable',
         });
         const text = renderedText(renderer);
-        expect(text).toContain('Safe Until');
+        expect(text).toContain('Next posted restriction');
+        expect(text).not.toContain('Safe Until');
         expect(text).toContain('Meter information unavailable');
     });
 
@@ -692,7 +741,8 @@ describe('SI-01 parser-to-card overnight regression', () => {
             segmentId: 'curb2_' + 'a'.repeat(32), streetName: 'TEST PLACE', sideLabel: 'North',
         }, { ...selected, sources }, { includeExtended: true, dotComplete: sources.dot.state === 'complete' }));
         if (response.status !== 'high_confidence') throw new Error('Expected verified curb response');
-        expect(response.regulationStatus).toBe('verified');
+        expect(response.regulationStatus).toBe('partial'); // Meter coverage is unknown; the prohibition remains authoritative.
+        expect(response.publicRules).toHaveLength(1);
         const { renderer, getResult } = await renderCard({
             segmentId: response.segmentId, streetName: response.streetName, parkingSide: 'North',
             resolvedPublicRules: response.publicRules, resolvedRegulationStatus: response.regulationStatus,

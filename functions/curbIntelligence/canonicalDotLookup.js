@@ -1,7 +1,8 @@
 'use strict';
 
-const { osmNameToDOT, dotSideToCardinal } = require('../nycOpenDataNormalizer');
-const { parseNYCOpenDataRestriction, isCurrentUnvoidedRow } = require('../nycOpenDataRestriction');
+const { osmNameToDOT, dotSideToCardinal, stripNYCODNoise } = require('../nycOpenDataNormalizer');
+const { parseNYCOpenDataRestriction, isCurrentUnvoidedRow, classifyExtent, DEFERRED_MARKERS } = require('../nycOpenDataRestriction');
+const { CATEGORIES, categoriesForSign, categoryOf } = require('./regulationCoverage');
 const { classifyStreetCleaningSign } = require('./cleaningClassifier');
 const { normalizeBlockFaceId } = require('./curbIdentity');
 const { CURB_RESOLUTION_POLICY } = require('./curbResolutionPolicy');
@@ -75,7 +76,7 @@ async function officialSides(identity, blockFaceId, blockfaceResolver, signal) {
 }
 
 function wholeFace(row) {
-  return /<-+>/.test(String(row?.sign_description || ''));
+  return classifyExtent(stripNYCODNoise(String(row?.sign_description || '')).provenance.arrows) === 'whole_face';
 }
 
 function tupleFor(row) {
@@ -158,6 +159,7 @@ async function bounded(operation, parentSignal, deadlineAt) {
 }
 
 function publicRule(row, curb) {
+  if (!wholeFace(row)) return null;
   const cleaning = classifyStreetCleaningSign(row, {
     street: curb.onStreetNames[0],
     fromCross: curb.bounds[0],
@@ -165,6 +167,8 @@ function publicRule(row, curb) {
     side: curb.cardinal,
   });
   if (cleaning.classified) {
+    const description = String(row.sign_description).toUpperCase();
+    if (/\bEXCEPT|\bEXCLUDING/.test(description) || DEFERRED_MARKERS.some(marker => description.includes(marker))) return null;
     return { category: 'cleaning', source: 'dot', schedules: [cleaning.schedule] };
   }
   const parsed = parseNYCOpenDataRestriction(row.sign_description);
@@ -207,11 +211,20 @@ async function runCanonicalDotLookup(input = {}, options = {}) {
       ? await officialSides(input.identity, curb.blockFaceId, blockfaceResolver, signal)
       : [curb.side];
     if (!acceptedSides.length) return unavailable('official_blockface_mismatch');
-    const rows = snapshot.rows.filter(row => isCurrentUnvoidedRow(row)
-      && curb.onStreetNames.includes(dotName(row.on_street))
-      && sameBounds(row, curb.bounds)
-      && sameSide(row, acceptedSides)
-      && wholeFace(row));
+    const regulationCoverage = Object.fromEntries(CATEGORIES.map(category => [category, 'verified_empty']));
+    const uncertain = row => categoriesForSign(row?.sign_description).forEach(category => { regulationCoverage[category] = 'incomplete'; });
+    const rows = [];
+    for (const row of snapshot.rows) {
+      if (row?.record_type && row.record_type !== 'Current') continue;
+      if (row?.sign_design_voided_on_date != null && String(row.sign_design_voided_on_date).trim()) continue;
+      const street = dotName(row?.on_street), side = rowSideLetter(row);
+      const boundsKnown = dotName(row?.from_street) && dotName(row?.to_street);
+      if ((street && !curb.onStreetNames.includes(street))
+        || (text(row?.borough) && text(row.borough) !== curb.borough)
+        || (boundsKnown && !sameBounds(row, curb.bounds)) || (side && !sameSide(row, acceptedSides))) continue;
+      if (!isCurrentUnvoidedRow(row) || !street || !boundsKnown || !side) { uncertain(row); continue; }
+      rows.push(row);
+    }
     const tupleResults = new Map();
     const matchingRows = [];
     let mismatch = false;
@@ -223,13 +236,23 @@ async function runCanonicalDotLookup(input = {}, options = {}) {
       }
       const resolvedFace = normalizeBlockFaceId(tupleResults.get(key)?.officialBlockFaceId);
       if (resolvedFace === curb.blockFaceId) matchingRows.push(row);
-      else mismatch = true;
+      else { mismatch = true; if (!resolvedFace) uncertain(row); }
     }
-    const rules = matchingRows.map(row => publicRule(row, curb)).filter(Boolean);
+    const rules = [];
+    for (const row of matchingRows) {
+      if (!categoriesForSign(row.sign_description).length) continue;
+      const rule = publicRule(row, curb);
+      if (!rule) { uncertain(row); continue; }
+      rules.push(rule);
+      const category = categoryOf(rule);
+      if (category === 'timeLimits' && (!Number.isSafeInteger(rule.maxStayMinutes) || rule.maxStayMinutes <= 0)) regulationCoverage[category] = 'incomplete';
+      else if (regulationCoverage[category] !== 'incomplete') regulationCoverage[category] = 'verified';
+    }
     const uniqueRules = [...new Map(rules.map(rule => [JSON.stringify(rule), rule])).values()];
     return {
       state: 'complete',
       rules: uniqueRules,
+      regulationCoverage,
       reasons: mismatch ? ['official_blockface_mismatch'] : [],
     };
   }, input.signal, input.deadlineAt ?? options.deadlineAt);

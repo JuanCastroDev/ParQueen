@@ -1,4 +1,5 @@
 'use strict';
+const { COVERAGE_VERSION, validCoverage, classifyRegulationCoverage } = require('./regulationCoverage');
 
 const { createHash } = require('node:crypto');
 const { publicCurbKey, toPublicCurb } = require('./canonicalCurbIdentity');
@@ -11,7 +12,7 @@ const {
 
 const PUBLIC_KEY = /^curb2_[a-f0-9]{32}$/;
 const RULE_SET_VERSION = /^curbrules2_[a-f0-9]{20}$/;
-const CACHE_COMPATIBILITY_VERSION = 'canonical-curb-cache-compatibility-1';
+const CACHE_COMPATIBILITY_VERSION = 'canonical-curb-cache-compatibility-2';
 const PUBLIC_GEOMETRY_VERSION = 'canonical-public-geometry-1';
 
 function publicSchedule(value) {
@@ -55,6 +56,7 @@ function toPublicRule(rule) {
     if (typeof rule[key] === 'string') value[key] = rule[key];
   }
   for (const key of ['restrictionLevel', 'maxStayMinutes']) {
+    if (key === 'maxStayMinutes' && (!Number.isSafeInteger(rule[key]) || rule[key] <= 0)) continue;
     if (Number.isFinite(rule[key])) value[key] = rule[key];
   }
   if (Array.isArray(rule.schedules)) {
@@ -68,10 +70,10 @@ function toPublicRule(rule) {
   if (rate) {
     value.rate = rate;
     value.meterTerms = {
-      ...(Number.isFinite(rule.maxStayMinutes) ? { maxStayMinutes: rule.maxStayMinutes } : {}),
+      ...(Number.isSafeInteger(rule.maxStayMinutes) && rule.maxStayMinutes > 0 ? { maxStayMinutes: rule.maxStayMinutes } : {}),
       ...(typeof rate.display === 'string' ? { rateDisplay: rate.display } : {}),
     };
-  } else if (Number.isFinite(rule.maxStayMinutes)) {
+  } else if (Number.isSafeInteger(rule.maxStayMinutes) && rule.maxStayMinutes > 0) {
     value.meterTerms = { maxStayMinutes: rule.maxStayMinutes };
   }
   return value;
@@ -193,6 +195,9 @@ async function readCanonicalCache({ db, topologyResult, identityProof }) {
   const associated = associateDocumentAuthorities([privateAuth, publicAuth]);
   if (associated.status === 'reject') {
     return { hit: false, reason: associated.reason || 'write_authority_rejected' };
+  }
+  if (publicSegment.regulationCoverageVersion !== COVERAGE_VERSION || !validCoverage(publicSegment.regulationCoverage)) {
+    return { hit: false, reason: 'regulation_coverage_missing' };
   }
   let publicRules = [];
   if (typeof db.collection === 'function' && publicSegment?.activeRuleSetVersion) {
@@ -350,6 +355,9 @@ async function persistCanonicalCurb(input = {}) {
       protocolVersion: 2,
       cacheCompatibilityVersion: CACHE_COMPATIBILITY_VERSION,
       activeRuleSetVersion: ruleSetVersion,
+      regulationCoverageVersion: COVERAGE_VERSION,
+      regulationCoverage: validCoverage(selectedRules?.regulationCoverage) ? selectedRules.regulationCoverage
+        : classifyRegulationCoverage(selectedRules?.sources, selectedRules),
       ruleSummary: {
         cleaningAvailable: Boolean(selectedRules?.cleaning),
         rulesResolved: selectedRules?.rulesResolved === true,

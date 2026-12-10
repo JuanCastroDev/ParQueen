@@ -1,4 +1,5 @@
 'use strict';
+const { classifyRegulationCoverage } = require('./regulationCoverage');
 
 const { createHash, randomUUID } = require('node:crypto');
 const {
@@ -83,6 +84,7 @@ function highResponse(publicCurb, selected, options = {}) {
   return buildHighConfidenceResponse(publicCurb, selected, {
     cacheHit: options.cacheHit === true,
     includeExtended: options.includeExtended === true,
+    regulationCoverage: options.regulationCoverage,
     dotComplete: options.dotComplete,
     sourceUnavailable: options.sourceUnavailable === true,
     dotState: options.dotState,
@@ -134,6 +136,7 @@ async function loadSelectedRules(identity, dependencies) {
     rulesResolved: dotComplete,
     sources: rulesResult?.sources,
   };
+  selectedRules.regulationCoverage = classifyRegulationCoverage(rulesResult?.sources, selectedRules);
   for (const conflict of selectedRules.conflicts || []) {
     emit(dependencies.telemetry, 'source_conflict', {
       protocolVersion: 2,
@@ -310,6 +313,7 @@ async function execute(request, dependencies) {
       return highResponse(cache.publicSegment, cachedRules, {
         cacheHit: true,
         includeExtended,
+        regulationCoverage: cache.publicSegment.regulationCoverage,
         dotComplete: summary.rulesResolved === true
           || (summary.cleaningAvailable === true && cachedRules.length > 0),
       });
