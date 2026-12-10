@@ -325,40 +325,62 @@ exports.cleanupExpiredSpotsHourly = onSchedule(
     let cursor = null;
     let deleted = 0;
     let keptArrived = 0;
+    let changed = 0;
+    let failed = 0;
+    const writer = db.bulkWriter();
+    // Independent precondition failures must not abort unrelated deletions.
+    // At most three BulkWriter attempts for transient transport failures.
+    writer.onWriteError((error) =>
+      [4, 8, 10, 13, 14].includes(error.code) && error.failedAttempts < 3);
 
     // Pages of 500, always advancing past the last doc. Kept arrival rows
     // stay in the expiresAt range, so a page that deletes nothing must still
     // move the cursor or the same 500 would be read forever.
-    while (true) {
-      let query = db
-        .collection("spots")
-        .where("expiresAt", "<=", now)
-        .orderBy("expiresAt", "asc")
-        .limit(500);
-      if (cursor) query = query.startAfter(cursor);
+    try {
+      while (true) {
+        let query = db
+          .collection("spots")
+          .where("expiresAt", "<=", now)
+          .orderBy("expiresAt", "asc")
+          .limit(500);
+        if (cursor) query = query.startAfter(cursor);
 
-      const snap = await query.get();
-      if (snap.empty) break;
+        const snap = await query.get();
+        if (snap.empty) break;
 
-      const batch = db.batch();
-      let deleteCount = 0;
-      for (const d of snap.docs) {
-        const spot = d.data();
-        if (isDurableArrivedPendingOutcome(spot) || isTerminalUnconfirmedHandoff(spot) || isTerminalCompletedSuccessHandoff(spot)) {
-          keptArrived++;
-          continue;
+        const pending = [];
+        for (const d of snap.docs) {
+          const spot = d.data();
+          if (isDurableArrivedPendingOutcome(spot) || isTerminalUnconfirmedHandoff(spot) || isTerminalCompletedSuccessHandoff(spot)) {
+            keptArrived++;
+            continue;
+          }
+          // Query snapshots supply the version used for the retention decision.
+          // Any subsequent edit, arrival, extension or replacement invalidates it.
+          if (!d.updateTime) {
+            failed++;
+            continue; // Fail closed, never fall back to an unconditional delete.
+          }
+          pending.push(writer.delete(d.ref, { lastUpdateTime: d.updateTime }).then(
+            () => { deleted++; },
+            (error) => {
+              if (error.code === 5 || error.code === 9) changed++;
+              else failed++;
+            },
+          ));
         }
-        batch.delete(d.ref);
-        deleteCount++;
+        await writer.flush();
+        await Promise.all(pending);
+
+        if (snap.size < 500) break;
+        cursor = snap.docs[snap.docs.length - 1];
       }
-      if (deleteCount > 0) await batch.commit();
-      deleted += deleteCount;
-
-      if (snap.size < 500) break;
-      cursor = snap.docs[snap.docs.length - 1];
+    } finally {
+      await writer.close();
+      // Counts only: no document paths, user identifiers, locations or SDK errors.
+      console.log(`✅ cleanupExpiredSpotsHourly finished deleted=${deleted} keptArrived=${keptArrived} changed=${changed} failed=${failed}`);
     }
-
-    console.log(`✅ cleanupExpiredSpotsHourly finished deleted=${deleted} keptArrived=${keptArrived}`);
+    if (failed > 0) throw new Error('Expired Ping cleanup had failed deletions');
   }
 );
 

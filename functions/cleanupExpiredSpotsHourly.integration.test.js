@@ -43,7 +43,10 @@ describe('cleanupExpiredSpotsHourly Function contract', () => {
         expect(fn).toMatch(/\.limit\(500\)/);
         expect(fn).toMatch(/\.startAfter\(cursor\)/);
         expect(fn).toMatch(/while \(true\)/);
-        expect(fn).toMatch(/db\.batch\(\)/);
+        expect(fn).toMatch(/db\.bulkWriter\(\)/);
+        expect(fn).toMatch(/lastUpdateTime:\s*d\.updateTime/);
+        expect(fn).toMatch(/error\.failedAttempts < 3/);
+        expect(fn).toMatch(/writer\.close\(\)/);
         expect(fn).toMatch(/isDurableArrivedPendingOutcome/);
         expect(fn).toMatch(/isTerminalUnconfirmedHandoff/);
         expect(fn).not.toMatch(/source:\s*['"]system['"]/);
@@ -61,10 +64,92 @@ const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 
 const PROJECT_ID = requireEmulatorProjectId();
+if (!PROJECT_ID.startsWith('demo-')
+    || !/^(127\.0\.0\.1|localhost):\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST || '')) {
+    throw new Error('Expired Ping tests require an explicit demo project and loopback Firestore emulator');
+}
 const APP_NAME = '__cleanup_expired_spots_hourly_intg__';
 const testApp = getApps().find((app) => app.name === APP_NAME) ?? initializeApp({ projectId: PROJECT_ID }, APP_NAME);
 const db = getFirestore(testApp);
 const indexModule = require('./index.js');
+
+describe('R1 emulator conditional deletion', () => {
+    const collection = db.collection('t928CleanupFixtures');
+    afterEach(async () => {
+        const docs = await collection.get();
+        await Promise.all(docs.docs.map(doc => doc.ref.delete()));
+    });
+
+    function runCleanup(afterQuery = async () => {}) {
+        let injected = false;
+        const wrap = query => ({
+            where: (...args) => wrap(query.where(...args)),
+            orderBy: (...args) => wrap(query.orderBy(...args)),
+            limit: (...args) => wrap(query.limit(...args)),
+            startAfter: (...args) => wrap(query.startAfter(...args)),
+            get: async () => {
+                const snapshot = await query.get();
+                if (!injected) { injected = true; await afterQuery(); }
+                return snapshot;
+            },
+        });
+        const adapter = {
+            collection: name => { expect(name).toBe('spots'); return wrap(collection); },
+            bulkWriter: () => db.bulkWriter(),
+        };
+        const source = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
+        const start = source.indexOf('function isDurableArrivedPendingOutcome');
+        const end = source.indexOf('// S-SPOT-1:', start);
+        const logs = [];
+        const run = new Function('db', 'Timestamp', 'onSchedule', 'isTimestampLike', 'console', 'exports',
+            source.slice(start, end) + ';return exports.cleanupExpiredSpotsHourly;')(
+            adapter, Timestamp, (_options, callback) => callback,
+            require('./abandonedArrivalCleanup').isTimestampLike, { log: line => logs.push(line) }, {},
+        );
+        return { run, logs };
+    }
+
+    it.each(['arrived_pending_outcome', 'completed_success', 'unconfirmed', 'extension', 'replacement', 'deletion'])(
+        'SDK rejects a stale deletion after %s without blocking an unrelated record',
+        async transition => {
+            const race = collection.doc('race');
+            const ordinary = collection.doc('ordinary');
+            const data = { status: 'interested', expiresAt: Timestamp.fromMillis(Date.now() - 60000) };
+            await Promise.all([race.set(data), ordinary.set(data)]);
+            const cleanup = runCleanup(async () => {
+                if (transition === 'deletion') await race.delete();
+                else if (transition === 'replacement') {
+                    await race.delete();
+                    await race.set({ ...data, finderId: 'replacement' });
+                } else if (transition === 'extension') {
+                    await race.update({ expiresAt: Timestamp.fromMillis(Date.now() + 60000) });
+                } else {
+                    await race.update({ status: 'occupied', claimState: transition, arrivedAt: Timestamp.now() });
+                }
+            });
+            await cleanup.run();
+            expect((await race.get()).exists).toBe(transition !== 'deletion');
+            expect((await ordinary.get()).exists).toBe(false);
+            expect(cleanup.logs.join()).toContain('deleted=1');
+            expect(cleanup.logs.join()).toContain('changed=1');
+        },
+    );
+
+    it('advances a real cursor past a full retained page', async () => {
+        const batch = db.batch();
+        const old = Timestamp.fromMillis(1000);
+        for (let i = 0; i < 500; i++) batch.set(collection.doc('retained-' + i), {
+            status: 'occupied', claimState: 'arrived_pending_outcome', expiresAt: old,
+        });
+        await batch.commit();
+        await collection.doc('later').set({ status: 'available', expiresAt: Timestamp.fromMillis(2000) });
+        const cleanup = runCleanup();
+        await cleanup.run();
+        expect((await collection.doc('later').get()).exists).toBe(false);
+        expect((await collection.get()).size).toBe(500);
+        expect(cleanup.logs.join()).toContain('deleted=1 keptArrived=500');
+    });
+});
 
 const RUN = `${process.pid}_${Date.now()}`;
 const PAST = Timestamp.fromMillis(Date.now() - 60_000);
