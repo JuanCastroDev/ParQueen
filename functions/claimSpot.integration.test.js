@@ -1,5 +1,6 @@
 'use strict';
 
+const { randomUUID } = require('node:crypto');
 const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
@@ -29,8 +30,9 @@ function ids() {
     other: `cs_other_${suffix}`,
     spotId: `cs_spot_${suffix}`,
     otherSpot: `cs_other_spot_${suffix}`,
-    attemptA: `11111111-1111-4111-8111-${String(sequence).padStart(12, '0')}`,
-    attemptB: `22222222-2222-4222-8222-${String(sequence).padStart(12, '0')}`,
+    // Durable attempts share a collection across suites and emulator reruns.
+    attemptA: randomUUID(),
+    attemptB: randomUUID(),
   };
 }
 
