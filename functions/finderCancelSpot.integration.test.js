@@ -311,3 +311,78 @@ describe('finderCancelSpot export contract', () => {
     expect(slice).toContain("serviceAccount: 'parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com'");
   });
 });
+
+describe('R2 finder cancellation lifecycle emulator', () => {
+  async function noCancellationEffects(spotId, expectedSpot, expectedLock) {
+    expect(await spotOf(spotId)).toEqual(expectedSpot);
+    expect(await lockOf('claimer-1')).toEqual(expectedLock);
+    expect((await db.collection('finderCancelReceipts').where('spotId', '==', spotId).get()).empty).toBe(true);
+    expect((await db.collection('spotNotifications').where('spotId', '==', spotId).get()).empty).toBe(true);
+  }
+
+  it.each([
+    { status: 'occupied', claimState: 'arrived_pending_outcome' },
+    { status: 'occupied', claimState: 'completed_success' },
+    { status: 'occupied', claimState: 'unconfirmed' },
+    { status: 'interested', claimState: 'completed_success' },
+    { status: 'available', claimState: 'heading' },
+    { status: 'unknown', claimState: 'heading' },
+    { status: 'interested', claimState: 'unknown' },
+    { status: 'interested', claimState: null },
+    { status: 'interested', claimState: 'heading', arrivedAt: Timestamp.fromMillis(STARTED) },
+  ])('rejects a matching prohibited lifecycle: %j', async (extra) => {
+    const spotId = ids(), data = await seed(spotId, extra), lock = await lockOf('claimer-1');
+    const finderBefore = (await db.collection('users').doc(FINDER).get()).data();
+    expect(await invoke(spotId, extra)).toEqual({ outcome: 'stale' });
+    await noCancellationEffects(spotId, data, lock);
+    expect((await db.collection('users').doc(FINDER).get()).data()).toEqual(finderBefore);
+  });
+
+  it.each(['arrived_pending_outcome', 'completed_success', 'unconfirmed'])('retries against a fresh %s transition', async (claimState) => {
+    const spotId = ids(), original = await seed(spotId), lock = await lockOf('claimer-1');
+    const transition = { status: 'occupied', claimState, arrivedAt: Timestamp.fromMillis(STARTED) };
+    expect(await finderCancelSpot(request(confirmed({ spotId })), {
+      db, checkRateLimit: async () => {}, allowTestHooks: true,
+      afterReads: async () => db.collection('spots').doc(spotId).update(transition),
+    })).toEqual({ outcome: 'stale' });
+    await noCancellationEffects(spotId, { ...original, ...transition }, lock);
+  });
+
+  it.each(['committed', 'heading'])('cancels an eligible %s claim once', async (claimState) => {
+    const spotId = ids();
+    await seed(spotId, { claimState });
+    expect(await invoke(spotId, { claimState })).toEqual({ outcome: 'deleted' });
+    expect(await invoke(spotId, { claimState })).toEqual({ outcome: 'already_deleted' });
+    expect(await spotOf(spotId)).toBeNull();
+    expect(await lockOf('claimer-1')).toBeNull();
+    expect((await db.collection('finderCancelReceipts').where('spotId', '==', spotId).get()).size).toBe(1);
+    expect((await db.collection('spotNotifications').where('spotId', '==', spotId).get()).size).toBe(1);
+  });
+
+  it.each([null, 'committed', 'heading'])('preserves eligible generationless legacy %s cancellation', async (claimState) => {
+    const spotId = ids(), started = Timestamp.fromMillis(STARTED);
+    await seed(spotId, { claimGenerationId: null, claimState });
+    await db.collection('users').doc('claimer-1').collection('activeIncomingClaims').doc('current').set({ spotId, claimStartedAt: started });
+    const data = { ...confirmed({ spotId, claimGenerationId: null, claimState }),
+      legacyClaimStartedAt: { seconds: started.seconds, nanoseconds: started.nanoseconds } };
+    const deps = { db, checkRateLimit: async () => {} };
+    expect(await finderCancelSpot(request(data), deps)).toEqual({ outcome: 'deleted' });
+    expect(await finderCancelSpot(request(data), deps)).toEqual({ outcome: 'already_deleted' });
+    expect(await spotOf(spotId)).toBeNull();
+    expect(await lockOf('claimer-1')).toBeNull();
+    expect((await db.collection('finderCancelReceipts').where('spotId', '==', spotId).get()).size).toBe(1);
+    expect((await db.collection('spotNotifications').where('spotId', '==', spotId).get()).size).toBe(1);
+  });
+
+  it.each(['arrived_pending_outcome', 'completed_success', 'unconfirmed'])('protects generationless legacy %s', async (claimState) => {
+    const spotId = ids(), started = Timestamp.fromMillis(STARTED);
+    const original = await seed(spotId, { status: 'occupied', claimGenerationId: null, claimState });
+    const lock = await lockOf('claimer-1');
+    // A valid live confirmation must not adopt the now occupied legacy row.
+    expect(await finderCancelSpot(request({ ...confirmed({ spotId, claimGenerationId: null }),
+      legacyClaimStartedAt: { seconds: started.seconds, nanoseconds: started.nanoseconds } }), {
+      db, checkRateLimit: async () => {},
+    })).toEqual({ outcome: 'stale' });
+    await noCancellationEffects(spotId, original, lock);
+  });
+});

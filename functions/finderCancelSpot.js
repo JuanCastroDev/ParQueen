@@ -118,6 +118,22 @@ function parseInput(data) {
 
 const LEGACY_LIVE_CLAIM_STATES = new Set(['committed', 'heading']);
 
+// Eligibility is independent of confirmation identity. Use the raw stored
+// lifecycle fields: identity normalization must not turn malformed state into
+// an unclaimed Ping. Available orphan generations remain supported, while
+// generationless live claims still require the legacy fingerprint below.
+function isCancellableLifecycle(spot) {
+  if (spot.arrivedAt != null) return false;
+  const empty = (value) => value == null || value === '';
+  if (spot.status === 'available') {
+    return empty(spot.interestedUserId) && empty(spot.claimState);
+  }
+  if (spot.status !== 'interested' || !textOrNull(spot.interestedUserId)
+    || spot.interestedUserId === spot.finderId) return false;
+  return LEGACY_LIVE_CLAIM_STATES.has(spot.claimState)
+    || (isGenerationless(spot) && spot.claimState == null);
+}
+
 // Identity of a generationless legacy claim, or unproven. Never derived from a
 // spot that stores any claimGenerationId value.
 function legacyCancellationIdentity(spot) {
@@ -307,9 +323,9 @@ async function finderCancelSpot(request, deps = {}) {
         throw new HttpsError('permission-denied', PRODUCT_ACCESS_DENIED);
       }
       if (fresh.kind === 'missing') return { outcome: 'already_deleted' };
+      if (textOrNull(spotSnap.data().finderId) !== uid) return { outcome: 'not_owner' };
+      if (!isCancellableLifecycle(spotSnap.data())) return { outcome: 'stale' };
       if (legacy) {
-        const owner = textOrNull(spotSnap.data() && spotSnap.data().finderId);
-        if (owner !== uid) return { outcome: 'not_owner' };
         if (fresh.kind === 'generation_present') return { outcome: 'stale' };
         if (fresh.kind !== 'legacy' || !legacyNoticeRef) return { outcome: 'unproven_identity' };
         if (!sameLegacyIdentity(fresh, confirmed)) return { outcome: 'stale' };
@@ -350,7 +366,6 @@ async function finderCancelSpot(request, deps = {}) {
         }
         return { outcome: 'deleted' };
       }
-      if (fresh.finderId !== uid) return { outcome: 'not_owner' };
       if (fresh.kind === 'unproven' || !sameIdentity(fresh, confirmed)) {
         return { outcome: fresh.kind === 'unproven' ? 'unproven_identity' : 'stale' };
       }
