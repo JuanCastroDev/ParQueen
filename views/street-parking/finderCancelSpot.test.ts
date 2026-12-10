@@ -24,6 +24,17 @@ const available = (extra: Record<string, unknown> = {}) => ({
 const snapshot = (data: Record<string, unknown>) => ({ exists: () => true, data: () => data });
 
 describe('finderCancelSpot client mechanism selection', () => {
+  it('returns a lifecycle rejection without falling back to direct deletion', async () => {
+    invoke.mockResolvedValueOnce({ data: { outcome: 'stale' } });
+    await expect(finderCancelSpot({
+      db: {} as never, spotId: 'spot-1', finderId: 'finder-1',
+      confirmedSpot: { finderId: 'finder-1', status: 'occupied', interestedUserId: 'claimer-1',
+        claimState: 'completed_success', claimGenerationId: G1 },
+    })).resolves.toBe('stale');
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(deleteDoc).not.toHaveBeenCalled();
+    expect(getDocFromServer).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     invoke.mockReset();
     httpsCallable.mockReset();
