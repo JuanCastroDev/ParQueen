@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { db } from '../../firebase';
 import { collection, getDocs, getDoc, doc, query, where, orderBy } from 'firebase/firestore';
 import { Leaf, AlertTriangle, CheckCircle } from 'lucide-react';
 import {
-  computeSafeUntil, toNYCDateKey, addNYCDateKeyDays, MAX_FORWARD_SEARCH_DAYS_AHEAD,
+  computeSafeUntil, nextStreetGuidanceBoundary, toNYCDateKey, addNYCDateKeyDays, MAX_FORWARD_SEARCH_DAYS_AHEAD,
   StreetRuleDoc, SuspensionDoc, SafeUntilResult, CleaningSchedule,
 } from '../../utils/streetIntelligence';
 import {
@@ -15,6 +15,7 @@ import {
 } from '../../utils/streetIntelligencePresentation';
 import { filterAuthoritativeRules } from '../../utils/canonicalCurbWriteAuthority';
 import { t, useLang } from '../../i18n';
+import { watchStreetGuidanceClock } from '../../utils/streetGuidanceClock';
 
 interface Props {
   segmentId: string;
@@ -37,10 +38,14 @@ export interface StreetIntelligenceCardResult {
 }
 
 const fmtSafeUntil = (d: Date) => {
-  const day = d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  const day = d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
+  const time = fmtNYCTime(d);
   return `${day} at ${time}`;
 };
+
+const fmtNYCTime = (d: Date) => d.toLocaleTimeString('en-US', {
+  timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
+});
 
 export const StreetIntelligenceUnavailableCard = () => (
   <div className="pq-mycar-intel-unavailable">
@@ -73,6 +78,13 @@ export const StreetIntelligenceCard = ({
 
   // Effective side: user-confirmed takes priority, then GPS only if confidence is high
   const effectiveSide = confirmedParkingSide || (sideConfidence === 'high' ? parkingSide : null);
+  const identity = useMemo(() => ({}),
+    [segmentId, streetName, effectiveSide, sideConfidence, resolvedPublicRules, resolvedRegulationStatus]);
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
+  const [loadedIdentity, setLoadedIdentity] = useState<object | null>(null);
+  const onResultRef = useRef(onResult);
+  onResultRef.current = onResult;
 
   const [result, setResult] = useState<SafeUntilResult | null>(null);
   const [meterWindows, setMeterWindows] = useState<MeterWindow[]>([]);
@@ -97,6 +109,75 @@ export const StreetIntelligenceCard = ({
 
   useEffect(() => {
     let cancelled = false;
+    const isCurrent = () => !cancelled && identityRef.current === identity;
+    let cache: { movement: CleaningSchedule[]; cleaning: CleaningSchedule[]; boundaries: CleaningSchedule[];
+      suspensions: SuspensionDoc[]; date: string } | null = null;
+    let refreshing = false;
+    let acquisitionFailed = false;
+    let retryAfter = 0;
+    let clock: ReturnType<typeof watchStreetGuidanceClock>;
+    const unavailable = () => {
+      setResult(null);
+      onResultRef.current?.({ movementResult: null, cleaningAvailable: false, nextCleaningAt: null });
+    };
+    const readSuspensions = async (date: string) => {
+      const snapshot = await getDocs(query(
+        collection(db, 'suspensions'),
+        where('date', '>=', addNYCDateKeyDays(date, -1)),
+        where('date', '<=', addNYCDateKeyDays(date, MAX_FORWARD_SEARCH_DAYS_AHEAD)),
+        orderBy('date', 'desc'),
+      ));
+      return snapshot.docs.map(d => ({ id: d.id, ...d.data() } as SuspensionDoc))
+        .filter(s => s.status !== 'archived');
+    };
+    const recheck = (): number => {
+      if (!isCurrent()) return Infinity;
+      if (!cache) {
+        if (acquisitionFailed && Date.now() >= retryAfter) {
+          acquisitionFailed = false;
+          void load();
+        }
+        return acquisitionFailed ? retryAfter : Infinity;
+      }
+      if (!effectiveSide) return Infinity;
+      const now = new Date();
+      const today = toNYCDateKey(now);
+      if (today !== cache.date) {
+        // The forward-search horizon moved. Never expose yesterday's green
+        // result while the newly required suspension coverage is unresolved.
+        unavailable();
+        setLoadError(true);
+        if (!refreshing && Date.now() >= retryAfter) {
+          refreshing = true;
+          void readSuspensions(today).then(suspensions => {
+            if (!isCurrent()) return;
+            cache = { ...cache!, suspensions, date: today };
+            retryAfter = 0;
+          }).catch(() => {
+            if (isCurrent()) retryAfter = Date.now() + 60000;
+          }).finally(() => {
+            if (isCurrent()) {
+              refreshing = false;
+              clock.recheck();
+            }
+          });
+        }
+        return refreshing ? Infinity : Math.max(Date.now() + 1, retryAfter);
+      }
+      try {
+        const r = computeSafeUntil(cache.movement, effectiveSide, cache.suspensions, now);
+        const cleaning = computeSafeUntil(cache.cleaning, effectiveSide, cache.suspensions, now);
+        const nextCleaningAt = !cleaning.activeNow && cleaning.scheduleDescription
+          && cleaning.safeUntil && cleaning.safeUntil > now ? cleaning.safeUntil : null;
+        setResult(r);
+        setLoadError(false);
+        onResultRef.current?.({ movementResult: r, cleaningAvailable: Boolean(nextCleaningAt), nextCleaningAt });
+      } catch {
+        unavailable();
+        setLoadError(true);
+      }
+      return nextStreetGuidanceBoundary(cache.boundaries, effectiveSide, now);
+    };
     setLoading(true);
     setLoadError(false);
     setResult(null);
@@ -107,26 +188,18 @@ export const StreetIntelligenceCard = ({
     setTimeLimitedWindows([]);
     setCleaningWindows([]);
     setPresentation({ state: 'unknown', source: null, lastSourceSync: null, reasons: [] });
+    unavailable();
 
     const load = async () => {
       cdbg(`load — sideConfidence:${sideConfidence} hasEffectiveSide:${Boolean(effectiveSide)}`);
       try {
-        // Suspension matching (computeSafeUntil) only ever inspects today
-        // through today + MAX_FORWARD_SEARCH_DAYS_AHEAD (NYC civil dates) —
-        // bounding the fetch to that exact horizon avoids reading the
+        // Include yesterday for overnight occurrences that are still active,
+        // through today + MAX_FORWARD_SEARCH_DAYS_AHEAD (NYC civil dates).
+        // Bounding the fetch to that horizon avoids reading the
         // suspensions collection's entire history on every card load.
         const todayKey = toNYCDateKey(new Date());
-        const horizonKey = addNYCDateKeyDays(todayKey, MAX_FORWARD_SEARCH_DAYS_AHEAD);
-
-        const suspSnap = (await Promise.all([
-          getDocs(query(
-            collection(db, 'suspensions'),
-            where('date', '>=', todayKey),
-            where('date', '<=', horizonKey),
-            orderBy('date', 'desc'),
-          )),
-        ]))[0];
-        if (cancelled) return;
+        const suspensions = await readSuspensions(todayKey);
+        if (!isCurrent()) return;
 
         let rules: Array<StreetRuleDoc & { ruleSetVersion?: string }> = [];
         let authoritativeSegment: Record<string, unknown> | null = null;
@@ -159,7 +232,7 @@ export const StreetIntelligenceCard = ({
           };
         } else {
           const segSnap = await getDoc(doc(db, 'streetSegments', segmentId));
-          if (cancelled) return;
+          if (!isCurrent()) return;
           const segment = (typeof segSnap.exists === 'function' ? segSnap.exists() : Boolean(segSnap.exists))
             ? segSnap.data() : null;
           const activeRuleSetVersion = segment?.protocolVersion === 2
@@ -173,7 +246,7 @@ export const StreetIntelligenceCard = ({
               collection(db, 'streetSegments', segmentId, 'streetRules'),
               where('supersededAt', '==', null),
             ));
-          if (cancelled) return;
+          if (!isCurrent()) return;
           const loadedRules = rulesSnap.docs
             .map(d => ({ id: d.id, ...d.data() } as StreetRuleDoc & { ruleSetVersion?: string }))
             .filter(rule => !activeRuleSetVersion || rule.ruleSetVersion === activeRuleSetVersion);
@@ -186,9 +259,6 @@ export const StreetIntelligenceCard = ({
         cdbg(`presentation state: ${nextPresentation.state} | source: ${nextPresentation.source ?? 'none'}`);
         setPresentation(nextPresentation);
 
-        const suspensions = suspSnap.docs
-          .map(d => ({ id: d.id, ...d.data() } as SuspensionDoc))
-          .filter(s => s.status !== 'archived');
         const cleaningRules = rules.filter(r => r.type === 'streetCleaning' || !r.type);
         const meterRules = rules.filter(r => r.type === 'meter');
         const restrictionSet = rules.filter(r => r.type === 'curbRestrictionSet' || r.type === 'noParking' || r.type === 'noStanding' || r.type === 'noStopping' || r.type === 'timeLimited');
@@ -212,9 +282,9 @@ export const StreetIntelligenceCard = ({
         setTimeLimitedWindows(timeLimited);
         setCleaningWindows(allSchedules);
 
-        if (nextPresentation.state === 'unknown') {
+        if (nextPresentation.state !== 'supported') {
           cdbg('UI branch: unknown/unavailable');
-          onResult?.({ movementResult: null, cleaningAvailable: false, nextCleaningAt: null });
+          unavailable();
           return;
         }
 
@@ -226,47 +296,32 @@ export const StreetIntelligenceCard = ({
           ])].filter(Boolean);
           cdbg(`UI branch: side-picker schedules=${allSchedules.length}`);
           setAvailableSides(sides);
-          onResult?.({ movementResult: null, cleaningAvailable: false, nextCleaningAt: null });
+          unavailable();
           return;
         }
 
-        cdbg(`computeSafeUntil input: scheduleCount=${allSchedules.length} suspensionCount=${suspensions.length}`);
-        const r = computeSafeUntil(movement, effectiveSide, suspensions);
-        cdbg(`computeSafeUntil result: activeNow=${r.activeNow} hasUpcoming=${Boolean(r.nextDay)} hasDescription=${Boolean(r.scheduleDescription)}`);
-
-        const branch = r.scheduleDescription === null
-          ? (allSchedules.length > 0 ? 'side-mismatch' : 'no-schedule')
-          : r.activeNow ? 'active-now'
-          : r.nextDay ? 'safe-until'
-          : 'no-upcoming';
-        cdbg(`UI branch: ${branch}`);
-
-        setResult(r);
-        const cleaningResult = computeSafeUntil(allSchedules, effectiveSide, suspensions);
-        const nextCleaningAt = cleaningResult.scheduleDescription
-          && cleaningResult.activeNow !== true
-          && cleaningResult.safeUntil
-          && cleaningResult.safeUntil.getTime() > Date.now()
-          ? cleaningResult.safeUntil : null;
-        onResult?.({
-          movementResult: r,
-          cleaningAvailable: Boolean(nextCleaningAt),
-          nextCleaningAt,
-        });
+        cache = { movement, cleaning: allSchedules, boundaries: [...movement, ...meters, ...timeLimited],
+          suspensions, date: todayKey };
+        clock.recheck();
       } catch {
+        if (!isCurrent()) return;
         cdbg('load failed');
         console.warn('StreetIntelligenceCard load failed');
         setLoadError(true);
-        onResult?.({ movementResult: null, cleaningAvailable: false, nextCleaningAt: null });
+        unavailable();
+        acquisitionFailed = true;
+        retryAfter = Date.now() + 60000;
+        clock.recheck();
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) { setLoadedIdentity(identity); setLoading(false); }
       }
     };
 
+    clock = watchStreetGuidanceClock(recheck);
     load();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clock.dispose(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segmentId, effectiveSide, resolvedPublicRules, resolvedRegulationStatus]);
+  }, [identity]);
 
   const debugBlock = isDebugMode && debugLines.length > 0 ? (
     <div style={{ marginTop: 8, padding: '6px 8px', background: 'rgba(0,0,0,0.85)', borderRadius: 8, border: '1px solid #1e75ff55' }}>
@@ -301,7 +356,7 @@ export const StreetIntelligenceCard = ({
     </div>
   );
 
-  if (loading) {
+  if (loading || loadedIdentity !== identity) {
     if (curbVerified) {
       return (
         <div className="pq-mycar-intel" role="status">
@@ -514,7 +569,7 @@ export const StreetIntelligenceCard = ({
               {result.restrictionKind && result.restrictionKind !== 'streetCleaning'
                   ? (result.anytime
                     ? `${kindTitle(result.restrictionKind)} · ${t('street_intel.anytime')}`
-                    : t('street_intel.until', { time: result.safeUntil ? result.safeUntil.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '' }))
+                    : t('street_intel.until', { time: result.safeUntil ? fmtNYCTime(result.safeUntil) : '' }))
                   : t('street_intel.active_now_body')}
             </p>
           </div>
