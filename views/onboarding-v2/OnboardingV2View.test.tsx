@@ -1,3 +1,6 @@
+// Onboarding 2.0 (Guided Final) behaviour, ported from the approved prototype's checks: welcome -> dissolve -> three
+// user-paced moments -> Get Started; Skip / Replay / Back; ready gating and double taps; background / resume; reduced
+// motion; EN/ES; returning from Create account; and that no intention is ever chosen or stored.
 import React from 'react';
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +16,7 @@ const env = vi.hoisted(() => {
       clear: () => values.clear(),
     },
   });
-  const state = { reduceMotion: false, focused: [] as string[], visibility: 'visible' as 'visible' | 'hidden', listeners: new Map<string, Set<() => void>>() };
+  const state = { reduceMotion: false, focused: [] as string[], visibility: 'visible' as 'visible' | 'hidden', listeners: new Map<string, Set<() => void>>(), values };
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
@@ -35,16 +38,24 @@ const env = vi.hoisted(() => {
 });
 
 import { OnboardingV2View, type OnboardingV2AndroidBackHandle } from './OnboardingV2View';
-import { getLang, setLang } from '../../i18n';
+import { STORY_BEATS, STORY_MESSAGE, STORY_PACING, CAPTION_EXIT, captionAt } from './guidedStoryTimeline';
+import { setLang } from '../../i18n';
 import en from '../../i18n/en';
 import es from '../../i18n/es';
 
-// Every element measures as a 360x712 stage with 200px panels.
+// Every element measures as a 360x712 stage with 200px panels, placed at (10, 20) in the viewport.
 const nodeMock = () => ({
   clientWidth: 360, clientHeight: 712, offsetWidth: 120, offsetHeight: 200, offsetTop: 24,
-  scrollHeight: 200, scrollTop: 0, getBoundingClientRect: () => ({ left: 0 }), focus: () => {},
+  scrollHeight: 200, scrollTop: 0, getBoundingClientRect: () => ({ left: 10, top: 20 }), focus: () => {},
 });
 
+// Story timing (ms), straight from the timeline, so the tests follow the approved pacing.
+const ENTER = 80;                                              // one frame on the opening shot before moment 1 moves
+const READY = STORY_MESSAGE.cta + STORY_MESSAGE.ctaIn;         // the action accepts taps once fully in
+const MSG = STORY_BEATS.map(b => captionAt(b, false));         // message up, from the moment's start
+const FIRST_MESSAGE = STORY_PACING.welcomeFade + ENTER + MSG[0];
+
+type R = TestRenderer.ReactTestRenderer;
 function inMeasurer(node: ReactTestInstance): boolean {
   for (let p: ReactTestInstance | null = node.parent; p; p = p.parent) {
     if (typeof p.props?.className === 'string' && p.props.className.split(' ').includes('obv2-measure')) return true;
@@ -55,346 +66,437 @@ function textOf(node: ReactTestInstance | string): string {
   if (typeof node === 'string') return node;
   return node.children.map(c => textOf(c as ReactTestInstance | string)).join('');
 }
-function liveButtons(r: TestRenderer.ReactTestRenderer) {
-  return r.root.findAll(n => n.type === 'button' && !inMeasurer(n));
-}
-function button(r: TestRenderer.ReactTestRenderer, label: string) {
-  const found = liveButtons(r).filter(b => textOf(b).includes(label) || b.props['aria-label'] === label);
-  if (!found.length) throw new Error(`no button "${label}"`);
-  return found[0];
-}
-const stage = (r: TestRenderer.ReactTestRenderer) => r.root.find(n => n.props['data-testid'] === 'obv2-stage');
-const stateOf = (r: TestRenderer.ReactTestRenderer) => stage(r).props['data-state'];
-const live = (r: TestRenderer.ReactTestRenderer) => textOf(r.root.find(n => n.props['data-testid'] === 'obv2-live'));
+const byTestId = (r: R, id: string) => r.root.findAll(n => n.props['data-testid'] === id && typeof n.type === 'string' && !inMeasurer(n));
+const one = (r: R, id: string) => { const f = byTestId(r, id); if (f.length !== 1) throw new Error(`${f.length} x ${id}`); return f[0]; };
+const stage = (r: R) => one(r, 'obv2-stage');
+const where = (r: R) => `${stage(r).props['data-phase']}/${stage(r).props['data-beat']}/${stage(r).props['data-stage']}`;
+const welcome = (r: R) => byTestId(r, 'obv2-welcome');
+const live = (r: R) => textOf(one(r, 'obv2-live'));
+const tick = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+const tap = (node: ReactTestInstance) => act(() => { node.props.onClick(); });
+const welcomeGetStarted = (r: R) => welcome(r)[0].findAll(n => n.type === 'button' && textOf(n) === en['onboarding.get_started'])[0];
+const storyAction = (r: R) => one(r, 'obv2-story-action');
+const storyText = (r: R) => textOf(r.root.find(n => n.props.id === 'obc-story'));
+const hasClass = (r: R, cls: string) => r.root.findAll(n => typeof n.type === 'string' && typeof n.props.className === 'string' && n.props.className.split(' ').includes(cls));
 
 function mount(props: Partial<React.ComponentProps<typeof OnboardingV2View>> = {}) {
-  const onChooseIntent = vi.fn();
+  const onGetStarted = vi.fn();
   const onAccount = vi.fn();
   const androidBackRef = { current: null as OnboardingV2AndroidBackHandle | null };
-  let r!: TestRenderer.ReactTestRenderer;
+  let r!: R;
   act(() => {
     r = TestRenderer.create(
-      <OnboardingV2View initialState="arrive" onChooseIntent={onChooseIntent} onAccount={onAccount} androidBackRef={androidBackRef} {...props} />,
+      <OnboardingV2View onGetStarted={onGetStarted} onAccount={onAccount} androidBackRef={androidBackRef} {...props} />,
       { createNodeMock: nodeMock },
     );
   });
-  return { r, onChooseIntent, onAccount, androidBackRef };
+  return { r, onGetStarted, onAccount, androidBackRef };
 }
 
-describe('OnboardingV2View', () => {
+/** Welcome -> first moment's message, ready for a tap. */
+function toFirstMoment(r: R) {
+  tap(welcomeGetStarted(r));
+  tick(FIRST_MESSAGE);
+  tick(READY);                    // separate: the ready timer starts once React has committed the message
+  expect(where(r)).toBe('story/leave/message');
+}
+/** From a ready moment `i` (0-based) to the next moment's ready message. */
+function next(r: R, i: number) {
+  tap(storyAction(r));
+  tick(CAPTION_EXIT + MSG[i + 1]);
+  tick(READY);
+}
+
+describe('OnboardingV2View (Guided Final)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     env.reduceMotion = false;
     env.focused = [];
+    env.visibility = 'visible';
     setLang('en');
+    env.values.clear();
   });
   afterEach(() => vi.useRealTimers());
 
-  it('opens on arrival with the approved copy and no auto-play', () => {
-    const { r } = mount();
-    expect(stateOf(r)).toBe('arrive');
-    const t = textOf(r.root);
-    expect(t).toContain(en['onboarding_v2.headline_1']);
-    expect(t).toContain(en['onboarding_v2.primary']);
-    act(() => { vi.advanceTimersByTime(20_000); });
-    expect(stateOf(r)).toBe('arrive');
-  });
-
-  it('one tap plays the ~8.3 s story: captions at 2.3 s and 6 s, the three intentions at 7.7 s', () => {
-    const { r } = mount();
-    act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-    expect(stateOf(r)).toBe('demo');
-    expect(stage(r).props.className).toContain('play');
-    const caption = () => textOf(r.root.find(n => n.props.id === 'obv2-cap'));
-    expect(caption()).toBe(en['onboarding_v2.caption_1']);
-    act(() => { vi.advanceTimersByTime(2299); });
-    expect(caption()).toBe(en['onboarding_v2.caption_1']);
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(caption()).toBe(en['onboarding_v2.caption_2']);
-    act(() => { vi.advanceTimersByTime(6000 - 2300); });
-    expect(caption()).toBe(en['onboarding_v2.caption_3']);
-    act(() => { vi.advanceTimersByTime(7699 - 6000); });
-    expect(stateOf(r)).toBe('demo');
-    act(() => { vi.advanceTimersByTime(1); });
-    expect(stateOf(r)).toBe('choose');
-    act(() => { vi.advanceTimersByTime(200); });
-    expect(live(r)).toBe(en['onboarding_v2.done']);
-    expect(env.focused).toContain('obv2-h-choose');
-  });
-
-  it('tapping the car also starts the story', () => {
-    const { r } = mount();
-    const car = r.root.find(n => n.props['data-testid'] === 'obv2-car');
-    expect(car.props.hidden).toBe(false);
-    act(() => { car.props.onClick(); });
-    expect(stateOf(r)).toBe('demo');
-    expect(r.root.find(n => n.props['data-testid'] === 'obv2-car').props.hidden).toBe(true);
-  });
-
-  it('Skip on arrival and during the story goes straight to the choices', () => {
-    const a = mount();
-    act(() => { button(a.r, en['onboarding_v2.skip']).props.onClick(); });
-    expect(stateOf(a.r)).toBe('choose');
-    const b = mount();
-    act(() => { button(b.r, en['onboarding_v2.primary']).props.onClick(); });
-    act(() => { button(b.r, en['onboarding_v2.skip_to_choices']).props.onClick(); });
-    expect(stateOf(b.r)).toBe('choose');
-    act(() => { vi.advanceTimersByTime(10_000); });
-    expect(stateOf(b.r)).toBe('choose');
-  });
-
-  it('Replay runs the story again from the start; Back returns to arrival', () => {
-    const { r } = mount({ initialState: 'choose' });
-    expect(stateOf(r)).toBe('choose');
-    act(() => { button(r, en['onboarding_v2.replay']).props.onClick(); });
-    expect(stateOf(r)).toBe('demo');
-    act(() => { vi.advanceTimersByTime(7700); });
-    expect(stateOf(r)).toBe('choose');
-    act(() => { button(r, en['onboarding_v2.back']).props.onClick(); });
-    expect(stateOf(r)).toBe('arrive');
-  });
-
-  it('choosing an intention hands off after the highlight and never more than once', () => {
-    const { r, onChooseIntent } = mount({ initialState: 'choose' });
-    const opt = (id: string) => liveButtons(r).find(b => b.props['data-intent'] === id)!;
-    act(() => { opt('leave').props.onClick(); });
-    act(() => { opt('find').props.onClick(); });
-    expect(onChooseIntent).not.toHaveBeenCalled();
-    act(() => { vi.advanceTimersByTime(200); });
-    expect(onChooseIntent).toHaveBeenCalledTimes(1);
-    expect(onChooseIntent).toHaveBeenCalledWith('leave');
-  });
-
-  it('offers exactly the three intentions plus an account link', () => {
-    const { r, onAccount } = mount({ initialState: 'choose' });
-    const ids = liveButtons(r).map(b => b.props['data-intent']).filter(Boolean);
-    expect(ids).toEqual(['find', 'leave', 'explore']);
-    const accountButtons = liveButtons(r).filter(b => textOf(b) === en['onboarding_v2.account']);
-    act(() => { accountButtons[accountButtons.length - 1].props.onClick(); });
-    expect(onAccount).toHaveBeenCalledTimes(1);
-  });
-
-  it('reduced motion: Play goes straight to the choices and choosing is immediate', () => {
-    env.reduceMotion = true;
-    const { r, onChooseIntent } = mount();
-    expect(stage(r).props.className).not.toContain('intro');
-    act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-    expect(stateOf(r)).toBe('choose');
-    act(() => { liveButtons(r).find(b => b.props['data-intent'] === 'explore')!.props.onClick(); });
-    expect(onChooseIntent).toHaveBeenCalledWith('explore');
-  });
-
-  it('switches language in place and persists it', () => {
-    const { r } = mount();
-    act(() => { button(r, 'Español').props.onClick(); });
-    expect(getLang()).toBe('es');
-    expect(stage(r).props.lang).toBe('es');
-    expect(textOf(r.root)).toContain(es['onboarding_v2.headline_1']);
-    expect(localStorage.getItem('parqueen_lang')).toBe('es');
-    expect(button(r, 'Español').props['aria-pressed']).toBe(true);
-  });
-
-  it('Android Back: story and choices step back to arrival; arrival minimizes', () => {
-    const { r, androidBackRef } = mount();
-    expect(androidBackRef.current?.handleAndroidBack()).toBe('minimize');
-    act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-    let result: string | undefined;
-    act(() => { result = androidBackRef.current?.handleAndroidBack(); });
-    expect(result).toBe('handled');
-    expect(stateOf(r)).toBe('arrive');
-    act(() => { vi.advanceTimersByTime(10_000); });
-    expect(stateOf(r)).toBe('arrive');
-  });
-
-  it('inactive panels are inert and hidden from assistive technology', () => {
-    const { r } = mount();
-    const sections = r.root.findAll(n => n.type === 'section' && !inMeasurer(n));
-    expect(sections).toHaveLength(3);
-    const inactive = sections.filter(s => s.props.inert === '');
-    expect(inactive).toHaveLength(2);
-    inactive.forEach(s => expect(s.props['aria-hidden']).toBe(true));
-  });
-
-  describe('original welcome screen', () => {
-    const welcomeEl = (r: TestRenderer.ReactTestRenderer) => r.root.findAll(n => n.props['data-testid'] === 'obv2-welcome');
-
-    it('opens on the original ParQueen welcome by default, with the street inert behind it', () => {
-      const { r } = mount({ initialState: 'welcome' });
-      expect(welcomeEl(r)).toHaveLength(1);
-      const t = textOf(welcomeEl(r)[0]);
+  describe('welcome', () => {
+    it('opens on the original ParQueen welcome, with the street inert behind it and nothing auto-playing', () => {
+      const { r } = mount();
+      expect(welcome(r)).toHaveLength(1);
+      const t = textOf(welcome(r)[0]);
       expect(t).toContain(en['onboarding.slide1.headline_prefix']);
       expect(t).toContain('ParQueen');
-      expect(t).toContain(en['onboarding.slide1.body']);
-      expect(t).toContain(en['onboarding.slide1.supporting']);
       expect(t).toContain(en['onboarding.get_started']);
       expect(stage(r).props.inert).toBe('');
       expect(stage(r).props.className).toContain('from-welcome');
-      act(() => { vi.advanceTimersByTime(20_000); });
-      expect(welcomeEl(r)).toHaveLength(1);
-      expect(stateOf(r)).toBe('arrive');
+      tick(20_000);
+      expect(welcome(r)).toHaveLength(1);
+      expect(where(r)).toBe('welcome//idle');
     });
 
-    it('Get Started dissolves into the street, then the story plays by itself (8.3 s timed from the story start)', () => {
-      const { r } = mount({ initialState: 'welcome' });
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });   // a double tap starts it once
-      expect(welcomeEl(r)[0].props.className).toContain('leaving');
-      act(() => { vi.advanceTimersByTime(449); });
-      expect(stateOf(r)).toBe('arrive');
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(welcomeEl(r)).toHaveLength(0);
-      expect(stateOf(r)).toBe('demo');
-      expect(stage(r).props.inert).toBeUndefined();
-      act(() => { vi.advanceTimersByTime(7699); });
-      expect(stateOf(r)).toBe('demo');
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(stateOf(r)).toBe('choose');
-    });
-
-    it('reduced motion: Get Started goes straight to the choices without the dissolve', () => {
-      env.reduceMotion = true;
-      const { r } = mount({ initialState: 'welcome' });
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });
-      expect(welcomeEl(r)).toHaveLength(0);
-      expect(stateOf(r)).toBe('choose');
-    });
-
-    it('Android Back and the header Back return to the welcome; Back on the welcome minimizes', () => {
-      const { r, androidBackRef } = mount({ initialState: 'welcome' });
-      expect(androidBackRef.current?.handleAndroidBack()).toBe('minimize');
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });
-      act(() => { vi.advanceTimersByTime(450 + 3000); });
-      let res: string | undefined;
-      act(() => { res = androidBackRef.current?.handleAndroidBack(); });
-      expect(res).toBe('handled');
-      expect(welcomeEl(r)).toHaveLength(1);
-      act(() => { vi.advanceTimersByTime(20_000); });
-      expect(stateOf(r)).toBe('arrive');                       // the story stopped
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });
-      act(() => { vi.advanceTimersByTime(450 + 8000); });
-      expect(stateOf(r)).toBe('choose');
-      act(() => { button(r, en['onboarding_v2.back']).props.onClick(); });
-      expect(welcomeEl(r)).toHaveLength(1);
-    });
-
-    it('Replay replays the street story, not the welcome', () => {
-      const { r } = mount({ initialState: 'choose' });
-      expect(welcomeEl(r)).toHaveLength(0);
-      act(() => { button(r, en['onboarding_v2.replay']).props.onClick(); });
-      expect(welcomeEl(r)).toHaveLength(0);
-      expect(stateOf(r)).toBe('demo');
-    });
-
-    it('keeps an existing-account route on the welcome', () => {
-      const { r, onAccount } = mount({ initialState: 'welcome' });
-      const acc = liveButtons(r).filter(b => textOf(b) === en['onboarding_v2.account'] && b.props.className === 'obv2-welcome-account');
+    it('keeps the existing-account route', () => {
+      const { r, onAccount } = mount();
+      const acc = welcome(r)[0].findAll(n => n.type === 'button' && textOf(n) === en['onboarding_v2.account']);
       expect(acc).toHaveLength(1);
-      act(() => { acc[0].props.onClick(); });
+      tap(acc[0]);
       expect(onAccount).toHaveBeenCalledTimes(1);
     });
 
-    it('is localized', () => {
-      setLang('es');
-      const { r } = mount({ initialState: 'welcome' });
-      const t = textOf(welcomeEl(r)[0]);
-      expect(t).toContain(es['onboarding.slide1.headline_prefix']);
-      expect(t).toContain(es['onboarding.get_started']);
-      expect(welcomeEl(r)[0].props.lang).toBe('es');
+    it('Get Started dissolves into the street once (a double tap starts it once), then moment 1 plays', () => {
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      tap(welcomeGetStarted(r));
+      expect(where(r)).toBe('dissolve//idle');
+      expect(welcome(r)[0].props.className).toContain('leaving');
+      tick(STORY_PACING.welcomeFade - 1);
+      expect(welcome(r)).toHaveLength(1);
+      tick(1);
+      expect(welcome(r)).toHaveLength(0);
+      expect(stage(r).props.inert).toBeUndefined();
+      expect(env.focused).not.toContain('obc-story');
+      tick(STORY_PACING.focusDelay);
+      expect(env.focused).toContain('obc-story');
+      tick(ENTER - STORY_PACING.focusDelay);
+      expect(where(r)).toBe('story/leave/moving');
+      tick(MSG[0] - 1);
+      expect(where(r)).toBe('story/leave/moving');
+      tick(1);
+      expect(where(r)).toBe('story/leave/message');
+      expect(live(r)).toContain(en['onboarding_v2.m1_body']);
+    });
+  });
+
+  describe('the guided story', () => {
+    it('is user-paced: a moment waits for the tap and never advances by itself', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      tick(60_000);
+      expect(where(r)).toBe('story/leave/message');
+    });
+
+    it('accepts the action only once it is fully in, and a double tap advances one moment', () => {
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      tick(FIRST_MESSAGE);
+      expect(where(r)).toBe('story/leave/message');
+      tap(storyAction(r));                                     // still arriving
+      expect(where(r)).toBe('story/leave/message');
+      expect(stage(r).props.className).not.toContain('cta-ready');
+      tick(READY);
+      expect(stage(r).props.className).toContain('cta-ready');
+      act(() => { storyAction(r).props.onClick(); storyAction(r).props.onClick(); });
+      expect(where(r)).toBe('story/leave/exit');
+      tick(CAPTION_EXIT + MSG[1]);
+      expect(where(r)).toBe('story/ping/message');            // one moment, not two
+      tick(20_000);
+      expect(where(r)).toBe('story/ping/message');
+    });
+
+    it('the street hotspot on moment 1 does what the action does, only when the action is ready', () => {
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      tick(FIRST_MESSAGE);
+      expect(byTestId(r, 'obv2-hotspot')).toHaveLength(0);
+      tick(READY);
+      const hot = one(r, 'obv2-hotspot');
+      expect(hot.props['aria-hidden']).toBe('true');           // a pointer shortcut, never a second focus stop
+      expect(hot.props.tabIndex).toBe(-1);
+      tap(hot);
+      expect(where(r)).toBe('story/leave/exit');
+    });
+
+    it('runs three moments and ends on Get Started with the disclosure; Get Started reports the final Ping on screen', () => {
+      const { r, onGetStarted } = mount();
+      toFirstMoment(r);
+      expect(storyText(r)).toContain(en['onboarding_v2.m1_action']);
+      next(r, 0);
+      expect(where(r)).toBe('story/ping/message');
+      expect(storyText(r)).toContain(en['onboarding_v2.m2_action']);
+      next(r, 1);
+      expect(where(r)).toBe('story/found/message');
+      expect(stage(r).props.className).toContain('complete');
+      expect(storyText(r)).toContain(en['onboarding_v2.m3_title']);
+      expect(storyText(r)).toContain(en['onboarding.get_started']);
+      expect(storyText(r)).toContain(en['onboarding_v2.disclosure']);
+      expect(byTestId(r, 'obv2-replay')).toHaveLength(1);
+      expect(byTestId(r, 'obv2-skip')).toHaveLength(0);
+      tap(storyAction(r));
+      expect(onGetStarted).toHaveBeenCalledTimes(1);
+      const from = onGetStarted.mock.calls[0][0];
+      expect(Number.isFinite(from.x) && Number.isFinite(from.y)).toBe(true);
+      expect(from.x).toBeGreaterThan(10);                     // offset by the stage's position in the viewport
+      expect(from.y).toBeGreaterThan(20);
+      expect(where(r)).toBe('story/found/message');            // the view never navigates by itself
+    });
+
+    it('offers no intention choice and stores nothing', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      next(r, 0);
+      next(r, 1);
+      // the completed story's only controls: Back, EN, ES, Replay and Get Started (no choice, no radio group)
+      const controls = r.root.findAll(n => n.type === 'button' && !inMeasurer(n)).map(b => b.props['aria-label'] ?? textOf(b));
+      expect(controls).toEqual([en['onboarding_v2.back'], 'English', 'Español', en['onboarding_v2.replay'], en['onboarding.get_started']]);
+      expect(r.root.findAll(n => n.props.role === 'radiogroup' || n.props.role === 'radio')).toHaveLength(0);
+      expect(Object.keys(en).filter(k => /^onboarding_v2\.(intent_|choose_heading)/.test(k))).toEqual([]);
+      expect([...env.values.keys()]).toEqual([]);
+    });
+
+    it('Skip lands on the story-complete frame with its message focused; Replay replaces Skip and restarts moment 1', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      tap(one(r, 'obv2-skip'));
+      expect(where(r)).toBe('story/found/message');
+      tick(STORY_PACING.focusDelay);
+      expect(env.focused.at(-1)).toBe('obc-msg');
+      expect(stage(r).props.className).toContain('cta-ready');   // nothing to wait for on the complete frame
+      expect(live(r)).toContain(en['onboarding_v2.m3_body']);
+      tap(one(r, 'obv2-replay'));
+      expect(where(r)).toBe('story//idle');
+      tick(STORY_PACING.focusDelay);
+      expect(env.focused.at(-1)).toBe('obc-story');
+      tick(ENTER - STORY_PACING.focusDelay + MSG[0]);
+      expect(where(r)).toBe('story/leave/message');
+      expect(welcome(r)).toHaveLength(0);                       // Replay replays the street, not the welcome
+    });
+
+    it('Skip during motion stops the moment cleanly: its old timers never fire afterwards', () => {
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      tick(STORY_PACING.welcomeFade + ENTER + 500);
+      expect(where(r)).toBe('story/leave/moving');
+      tap(one(r, 'obv2-skip'));
+      tick(20_000);
+      expect(where(r)).toBe('story/found/message');
+    });
+  });
+
+  describe('Back', () => {
+    it('Android Back on the welcome minimizes; in the story it returns to the welcome and stops the story', () => {
+      const { r, androidBackRef } = mount();
+      expect(androidBackRef.current?.handleAndroidBack()).toBe('minimize');
+      toFirstMoment(r);
+      next(r, 0);
+      let res: string | undefined;
+      act(() => { res = androidBackRef.current?.handleAndroidBack(); });
+      expect(res).toBe('handled');
+      expect(welcome(r)).toHaveLength(1);
+      tick(STORY_PACING.focusDelay);
+      expect(env.focused.at(-1)).toBe('obv2-h-welcome');
+      tick(20_000);
+      expect(where(r)).toBe('welcome//idle');
+      toFirstMoment(r);                                        // and the story plays again from the start
+    });
+
+    it('Android Back during the dissolve returns to the welcome and the queued story start never fires', () => {
+      const { r, androidBackRef } = mount();
+      tap(welcomeGetStarted(r));
+      tick(200);
+      act(() => { androidBackRef.current?.handleAndroidBack(); });
+      tick(20_000);
+      expect(where(r)).toBe('welcome//idle');
+    });
+
+    it('the header Back does the same as Android Back', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      const back = r.root.findAll(n => n.type === 'button' && n.props['aria-label'] === en['onboarding_v2.back'] && !inMeasurer(n));
+      expect(back).toHaveLength(1);
+      tap(back[0]);
+      expect(welcome(r)).toHaveLength(1);
+    });
+  });
+
+  describe('returning from Create account (initialState="end")', () => {
+    it('shows the story complete, nothing replays, Get Started is live at once and the message takes focus', () => {
+      const { r, onGetStarted } = mount({ initialState: 'end' });
+      expect(where(r)).toBe('story/found/message');
+      expect(welcome(r)).toHaveLength(0);
+      expect(hasClass(r, 'gf-returning')).toHaveLength(1);
+      tick(0);
+      expect(env.focused).toContain('obc-msg');
+      expect(stage(r).props.className).toContain('cta-ready');
+      expect(stage(r).props.className).toContain('done-3');    // every moment in its final frame, no animation
+      tap(storyAction(r));
+      expect(onGetStarted).toHaveBeenCalledTimes(1);
+    });
+
+    it('Back from the returned story still goes to the welcome', () => {
+      const { r, androidBackRef } = mount({ initialState: 'end' });
+      act(() => { androidBackRef.current?.handleAndroidBack(); });
+      expect(welcome(r)).toHaveLength(1);
+    });
+  });
+
+  describe('while the hand-off to Create account runs (leaving)', () => {
+    it('the stage is inert and Get Started cannot fire again; cancelling makes it live again', () => {
+      const onGetStarted = vi.fn();
+      let r!: R;
+      const render = (leaving: boolean) => <OnboardingV2View onGetStarted={onGetStarted} onAccount={() => {}} initialState="end" leaving={leaving} />;
+      act(() => { r = TestRenderer.create(render(false), { createNodeMock: nodeMock }); });
+      tick(0);
+      act(() => { r.update(render(true)); });
+      expect(stage(r).props.inert).toBe('');
+      expect(stage(r).props.className).toContain('gf-leaving');
+      tap(storyAction(r));
+      expect(onGetStarted).not.toHaveBeenCalled();
+      act(() => { r.update(render(false)); });
+      expect(stage(r).props.inert).toBeUndefined();
+      tap(storyAction(r));
+      expect(onGetStarted).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('background / resume (device lifecycle)', () => {
     const setVisibility = (v: 'visible' | 'hidden') => { env.visibility = v; act(() => { env.listeners.get('visibilitychange')?.forEach(fn => fn()); }); };
-    const caption = (r: TestRenderer.ReactTestRenderer) => textOf(r.root.find(n => n.props.id === 'obv2-cap'));
-    afterEach(() => { env.visibility = 'visible'; });
 
-    it('backgrounded during the story: restarts cleanly from the first frame; old timers never advance it', () => {
+    it('backgrounded during a moment in motion: nothing advances while hidden, and the moment restarts on return', () => {
       const { r } = mount();
-      act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-      act(() => { vi.advanceTimersByTime(3000); });
-      expect(caption(r)).toBe(en['onboarding_v2.caption_2']);
+      toFirstMoment(r);
+      tap(storyAction(r));
+      tick(CAPTION_EXIT + 1000);
+      expect(where(r)).toBe('story/ping/moving');
       setVisibility('hidden');
-      act(() => { vi.advanceTimersByTime(20_000); });          // throttled timers would have run the story to the end
-      expect(stateOf(r)).toBe('demo');                          // nothing advanced while hidden
+      tick(20_000);
+      expect(where(r)).toBe('story/ping/moving');
       setVisibility('visible');
-      expect(stateOf(r)).toBe('demo');
-      expect(caption(r)).toBe(en['onboarding_v2.caption_1']);   // restarted from the first frame
-      act(() => { vi.advanceTimersByTime(2299); });
-      expect(caption(r)).toBe(en['onboarding_v2.caption_1']);
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(caption(r)).toBe(en['onboarding_v2.caption_2']);
-      act(() => { vi.advanceTimersByTime(7700 - 2300); });
-      expect(stateOf(r)).toBe('choose');
+      expect(stage(r).props.className).toContain('done-1');    // moment 1 stays complete
+      tick(ENTER + MSG[1] - 1);
+      expect(where(r)).toBe('story/ping/moving');              // the whole moment replays from its start
+      tick(1);
+      expect(where(r)).toBe('story/ping/message');
     });
 
-    it('rapid background/resume cycles never duplicate or skip captions', () => {
+    it('backgrounded while a tapped message leaves: the next moment plays on return (the tap is not lost)', () => {
       const { r } = mount();
-      act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-      for (let i = 0; i < 6; i++) {
-        act(() => { vi.advanceTimersByTime(700 + i * 300); });
-        setVisibility('hidden');
-        act(() => { vi.advanceTimersByTime(1500); });
-        setVisibility('visible');
-        expect(stateOf(r)).toBe('demo');
-        expect(caption(r)).toBe(en['onboarding_v2.caption_1']);
-      }
-      act(() => { vi.advanceTimersByTime(7699); });
-      expect(stateOf(r)).toBe('demo');
-      act(() => { vi.advanceTimersByTime(1); });
-      expect(stateOf(r)).toBe('choose');
-    });
-
-    it('backgrounded during the welcome dissolve: finishes it and starts the story from its first frame on resume', () => {
-      const { r } = mount({ initialState: 'welcome' });
-      act(() => { button(r, en['onboarding.get_started']).props.onClick(); });
-      act(() => { vi.advanceTimersByTime(200); });
+      toFirstMoment(r);
+      tap(storyAction(r));
+      tick(100);
+      expect(where(r)).toBe('story/leave/exit');
       setVisibility('hidden');
-      act(() => { vi.advanceTimersByTime(5000); });
-      expect(r.root.findAll(n => n.props['data-testid'] === 'obv2-welcome')).toHaveLength(1);   // the dissolve timer was cancelled
+      tick(20_000);
       setVisibility('visible');
-      expect(r.root.findAll(n => n.props['data-testid'] === 'obv2-welcome')).toHaveLength(0);
-      expect(stateOf(r)).toBe('demo');
-      expect(caption(r)).toBe(en['onboarding_v2.caption_1']);
-      act(() => { vi.advanceTimersByTime(7700); });
-      expect(stateOf(r)).toBe('choose');
+      tick(ENTER + MSG[1]);
+      expect(where(r)).toBe('story/ping/message');
     });
 
-    it('does nothing on the choices or the welcome, and never repeats a chosen intention', () => {
-      const { r, onChooseIntent } = mount({ initialState: 'choose' });
-      setVisibility('hidden'); setVisibility('visible');
-      expect(stateOf(r)).toBe('choose');
-      act(() => { liveButtons(r).find(b => b.props['data-intent'] === 'leave')!.props.onClick(); });
-      act(() => { vi.advanceTimersByTime(200); });
-      expect(onChooseIntent).toHaveBeenCalledTimes(1);
-      setVisibility('hidden'); setVisibility('visible');
-      act(() => { vi.advanceTimersByTime(5000); });
-      expect(onChooseIntent).toHaveBeenCalledTimes(1);
-      const w = mount({ initialState: 'welcome' });
-      setVisibility('hidden'); setVisibility('visible');
-      expect(w.r.root.findAll(n => n.props['data-testid'] === 'obv2-welcome')).toHaveLength(1);
-      expect(stateOf(w.r)).toBe('arrive');
+    it('backgrounded on a message: it is waiting for a tap, so nothing changes', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      setVisibility('hidden');
+      tick(20_000);
+      setVisibility('visible');
+      expect(where(r)).toBe('story/leave/message');
+      expect(stage(r).props.className).toContain('cta-ready');
     });
 
-    it('Replay and Back still work after a resume', () => {
-      const { r, androidBackRef } = mount();
-      act(() => { button(r, en['onboarding_v2.primary']).props.onClick(); });
-      setVisibility('hidden'); setVisibility('visible');
-      act(() => { vi.advanceTimersByTime(7700); });
-      act(() => { button(r, en['onboarding_v2.replay']).props.onClick(); });
-      expect(stateOf(r)).toBe('demo');
-      let res: string | undefined;
-      act(() => { res = androidBackRef.current?.handleAndroidBack(); });
-      expect(res).toBe('handled');
-      act(() => { vi.advanceTimersByTime(20_000); });
-      expect(stateOf(r)).toBe('arrive');
+    it('backgrounded during the dissolve: the story starts from moment 1 on return', () => {
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      tick(100);
+      setVisibility('hidden');
+      tick(20_000);
+      expect(where(r)).toBe('dissolve//idle');
+      setVisibility('visible');
+      tick(ENTER + MSG[0]);
+      expect(where(r)).toBe('story/leave/message');
+    });
+
+    it('rapid background/resume cycles never skip or duplicate a moment', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      tap(storyAction(r));
+      tick(CAPTION_EXIT + 200);
+      for (let i = 0; i < 5; i++) { setVisibility('hidden'); tick(50); setVisibility('visible'); tick(30); }
+      expect(stage(r).props.className).toContain('done-1');    // moment 1 never replays
+      expect(stage(r).props.className).not.toContain('done-2');
+      tick(ENTER + MSG[1]);
+      expect(where(r)).toBe('story/ping/message');
+      tick(20_000);
+      expect(where(r)).toBe('story/ping/message');
     });
   });
 
-  it('describes the street as an example, never as live activity', () => {
-    const { r } = mount();
-    const art = r.root.find(n => n.props.role === 'img');
-    expect(art.props['aria-label']).toBe(en['onboarding_v2.alt_arrive']);
-    expect(en['onboarding_v2.alt_arrive'].toLowerCase()).toMatch(/example|illustrat/);
-    expect(es['onboarding_v2.alt_arrive'].toLowerCase()).toMatch(/ejemplo|ilustra/);
+  describe('reduced motion', () => {
+    it('Get Started goes straight into the story with no dissolve; messages follow at once and are tappable at once', () => {
+      env.reduceMotion = true;
+      const { r } = mount();
+      tap(welcomeGetStarted(r));
+      expect(welcome(r)).toHaveLength(0);
+      expect(stage(r).props.className.split(' ')).toContain('rm');
+      expect(stage(r).props.style['--cam-dur']).toBe('0ms');
+      tick(captionAt(STORY_BEATS[0], true));
+      expect(where(r)).toBe('story/leave/message');
+      tick(0);
+      expect(stage(r).props.className).toContain('cta-ready');
+    });
+
+    it('the return from Create account does not fade in', () => {
+      env.reduceMotion = true;
+      const { r } = mount({ initialState: 'end' });
+      expect(hasClass(r, 'gf-returning')).toHaveLength(0);
+    });
+  });
+
+  describe('language', () => {
+    it('opens in Spanish when Spanish is set', () => {
+      setLang('es');
+      const { r } = mount();
+      expect(textOf(welcome(r)[0])).toContain(es['onboarding.get_started']);
+      expect(welcome(r)[0].props.lang).toBe('es');
+    });
+
+    it('switching language mid-story changes the words in place without restarting the moment', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      next(r, 0);
+      const langButton = (l: string) => r.root.findAll(n => n.type === 'button' && n.props.lang === l && !inMeasurer(n))[0];
+      tap(langButton('es'));
+      expect(where(r)).toBe('story/ping/message');
+      expect(stage(r).props.lang).toBe('es');
+      expect(storyText(r)).toContain(es['onboarding_v2.m2_action']);
+      expect(live(r)).toContain(es['onboarding_v2.m2_body']);
+      expect(stage(r).props.className).toContain('cta-ready');
+      tap(langButton('en'));
+      expect(storyText(r)).toContain(en['onboarding_v2.m2_action']);
+    });
+  });
+
+  describe('accessibility', () => {
+    it('describes the street as an example, never as live activity', () => {
+      const { r } = mount();
+      expect(r.root.findAll(n => n.props.role === 'img' && n.props['aria-label'] === en['onboarding_v2.alt_arrive']).length).toBeGreaterThan(0);
+      for (const k of ['alt_arrive', 'alt_demo', 'alt_choose'] as const) {
+        expect(en[`onboarding_v2.${k}`].toLowerCase()).toMatch(/example|illustrat/);
+        expect(es[`onboarding_v2.${k}`].toLowerCase()).toMatch(/ejemplo|ilustra/);
+      }
+    });
+
+    it('the story region is inert under the welcome; the hidden measuring copies never carry the focus target', () => {
+      const { r } = mount();
+      const story = r.root.find(n => n.props.id === 'obc-story');
+      expect(story.props.inert).toBe('');
+      expect(story.props['aria-hidden']).toBe(true);
+      const measure = hasClass(r, 'obv2-measure')[0];
+      expect(measure.props.inert).toBe('');
+      expect(r.root.findAll(n => typeof n.type === 'string' && n.props.id === 'obc-msg')).toHaveLength(1);
+    });
+
+    it('announces each moment in the live region', () => {
+      const { r } = mount();
+      expect(live(r)).toBe('');
+      toFirstMoment(r);
+      expect(live(r)).toContain(en['onboarding_v2.m1_body']);
+      next(r, 0);
+      expect(live(r)).toContain(en['onboarding_v2.m2_body']);
+      expect(live(r)).not.toContain(en['onboarding_v2.m1_body']);
+    });
+
+    it('the step indicator names the moment', () => {
+      const { r } = mount();
+      toFirstMoment(r);
+      next(r, 0);
+      const ticks = r.root.findAll(n => n.props.className === 'rf-ticks' && !inMeasurer(n));
+      expect(ticks[0].props['aria-label']).toBe(en['onboarding_v2.story_step'].replace('{n}', '2'));
+    });
   });
 });

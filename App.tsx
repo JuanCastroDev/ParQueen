@@ -6,8 +6,12 @@ import { AuthStartupRecovery } from './components/AuthStartupRecovery';
 import { OnboardingView } from './views/OnboardingView';
 import { ONBOARDING_V2_ENABLED } from './utils/onboardingFlags';
 import { ONBOARDING_V2_ANDROID_PREVIEW_ENABLED } from './utils/onboardingPreview';
-import { bindPendingIntent, clearPendingIntent, savePendingIntent, takePendingIntent, type OnboardingIntent } from './utils/onboardingIntent';
+import { bindPendingIntent, clearPendingIntent, takePendingIntent, type OnboardingIntent } from './utils/onboardingIntent';
 import type { OnboardingV2AndroidBackHandle } from './views/onboarding-v2/OnboardingV2View';
+// The onboarding hand-off transition belongs to the navigation (it must survive the screen switch), so it is loaded
+// with App; the story itself stays lazy.
+import { BrandTransition } from './views/onboarding-v2/BrandTransition';
+import { prefersReducedMotion, useOnboardingHandoff } from './views/onboarding-v2/useOnboardingHandoff';
 // Onboarding 2.0 is only fetched when its build flag is on; the legacy OnboardingView stays the rollback.
 const OnboardingV2View = lazy(() => import('./views/onboarding-v2/OnboardingV2View').then(m => ({ default: m.OnboardingV2View })));
 const LocationPromptView = lazy(() => import('./views/LocationPromptView').then(m => ({ default: m.LocationPromptView })));
@@ -133,9 +137,15 @@ export default function App() {
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
   const [pendingSpotId, setPendingSpotId] = useState<string | null>(null);
   const [pendingMyCarOpen, setPendingMyCarOpen] = useState(false);
-  // Onboarding 2.0: whether Back on Create account returns to the choices, and the one-shot map intention.
-  const [onboardingReturn, setOnboardingReturn] = useState<'choose' | null>(null);
+  // Onboarding 2.0: whether Back on Create account returns to the completed story, and the one-shot map intention.
+  const [onboardingReturn, setOnboardingReturn] = useState<'story' | null>(null);
+  // The branded hand-off from the story to Create account (one per Get Started, never replayed on return).
+  const onboardingHandoff = useOnboardingHandoff();
+  const [focusCreateAccount, setFocusCreateAccount] = useState(false);
   const [previewOnboarding, setPreviewOnboarding] = useState(false);
+  // Founder preview: the story can hand off (with the real transition) to an inert Create account, and come back.
+  const [previewOnboardingAccount, setPreviewOnboardingAccount] = useState(false);
+  const [previewStoryStart, setPreviewStoryStart] = useState<'welcome' | 'end'>('welcome');
   const [previewLocation, setPreviewLocation] = useState(false);
   const [mapOnboardingIntent, setMapOnboardingIntent] = useState<OnboardingIntent | null>(null);
   const [user, setUser] = useState(null);
@@ -167,7 +177,9 @@ export default function App() {
     closeLegal,
     onboardingReturn,
     previewOnboarding,
+    previewOnboardingAccount,
     previewLocation,
+    cancelHandoff: onboardingHandoff.cancel,
   });
   androidBackStateRef.current = {
     currentView,
@@ -176,7 +188,9 @@ export default function App() {
     closeLegal,
     onboardingReturn,
     previewOnboarding,
+    previewOnboardingAccount,
     previewLocation,
+    cancelHandoff: onboardingHandoff.cancel,
   };
 
   useAndroidSystemBack({
@@ -187,8 +201,28 @@ export default function App() {
         return;
       }
       if (state.previewOnboarding && state.currentView === AppView.SETTINGS) {
+        // Founder preview: Back behaves as in the real flow (transition, Create account, story), and leaves the preview
+        // from its welcome.
+        const handoff = state.cancelHandoff();
+        if (handoff === 'before-swap') return;
+        if (handoff === 'after-swap' || state.previewOnboardingAccount) {
+          setPreviewOnboardingAccount(false);
+          return;
+        }
+        if (onboardingAndroidBackRef.current?.handleAndroidBack() === 'handled') return;
         setPreviewOnboarding(false);
         return;
+      }
+      // Onboarding 2.0 hand-off running: Back stops it. Before the swap nothing was navigated; after it, Create account
+      // reached from the story returns to the completed story.
+      if (state.currentView === AppView.ONBOARDING || state.currentView === AppView.CREATE_ACCOUNT) {
+        const handoff = state.cancelHandoff();
+        diag('back:handoff', { result: handoff });
+        if (handoff === 'before-swap') return;
+        if (handoff === 'after-swap' && state.onboardingReturn === 'story') {
+          setCurrentView(AppView.ONBOARDING);
+          return;
+        }
       }
       diag('back:press', { view: state.currentView, onboardingReturn: state.onboardingReturn, overlays: androidBackOverlayCount(), visibility: typeof document !== 'undefined' ? document.visibilityState : null });
       dispatchAndroidSystemBack(
@@ -202,7 +236,7 @@ export default function App() {
             currentView: state.currentView,
             vehicleOnboarding: state.vehicleOnboarding,
             locationAccess: state.locationAccess,
-            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'choose',
+            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
           });
           diag('back:resolved', { view: state.currentView, action: action.type, to: action.type === 'navigate' ? action.view : null });
           return action;
@@ -236,6 +270,31 @@ export default function App() {
       );
     },
   });
+  // Onboarding 2.0: Create account is ready before the hand-off swaps to it (the transition never reveals a loader),
+  // and focus lands on its heading once it is there.
+  useEffect(() => {
+    if (ONBOARDING_V2_ENABLED && (currentView === AppView.ONBOARDING || previewOnboarding)) void import('./views/CreateAccountView');
+  }, [currentView, previewOnboarding]);
+  useEffect(() => {
+    if (!focusCreateAccount) return undefined;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const attempt = () => {
+      const heading = document.getElementById('create-account-heading');
+      if (heading) { heading.focus({ preventScroll: true }); setFocusCreateAccount(false); return; }
+      if (++tries < 40) timer = setTimeout(attempt, 25);
+      else setFocusCreateAccount(false);
+    };
+    attempt();
+    return () => clearTimeout(timer);
+  }, [focusCreateAccount, currentView, previewOnboardingAccount]);
+  // Leaving the founder preview resets it (and stops a transition it started).
+  useEffect(() => {
+    if (previewOnboarding) return;
+    onboardingHandoff.cancel();
+    setPreviewOnboardingAccount(false);
+    setPreviewStoryStart('welcome');
+  }, [previewOnboarding]); // eslint-disable-line react-hooks/exhaustive-deps
   // CodeQL alert #3 (#400): delete an expired or invalid saved parking spot at start and on every
   // return to the foreground, even when the map is not mounted.
   useEffect(() => watchSavedSpotExpiry(), []);
@@ -1078,10 +1137,26 @@ export default function App() {
     if (previewOnboarding && ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && currentView === AppView.SETTINGS && user?.id) {
       return (
         <>
-          <OnboardingV2View
-            onChooseIntent={() => setPreviewOnboarding(false)}
-            onAccount={() => setPreviewOnboarding(false)}
-          />
+          {previewOnboardingAccount ? (
+            // The real Create account screen, inert: nothing can be typed or sent from the preview.
+            <div className="h-full w-full" {...({ inert: '' } as Record<string, string>)} aria-hidden="true">
+              <CreateAccountView onContinue={() => {}} onBack={() => {}} />
+            </div>
+          ) : (
+            <OnboardingV2View
+              initialState={previewStoryStart}
+              leaving={!!onboardingHandoff.tx && !onboardingHandoff.tx.cancelling}
+              onGetStarted={from => {
+                onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {
+                  setPreviewStoryStart('end');
+                  setPreviewOnboardingAccount(true);
+                  setFocusCreateAccount(true);
+                });
+              }}
+              onAccount={() => setPreviewOnboarding(false)}
+              androidBackRef={onboardingAndroidBackRef as React.MutableRefObject<OnboardingV2AndroidBackHandle | null>}
+            />
+          )}
           <button
             type="button"
             aria-label={t('settings.onboarding_preview_exit')}
@@ -1175,18 +1250,27 @@ export default function App() {
       case AppView.ONBOARDING:
         if (ONBOARDING_V2_ENABLED) {
           return <OnboardingV2View
-            initialState={onboardingReturn === 'choose' ? 'choose' : 'welcome'}
-            onChooseIntent={intent => {
-              savePendingIntent(intent);
-              localStorage.setItem('hasSeenOnboarding', '1');
-              setOnboardingReturn('choose');
-              setCurrentView(AppView.CREATE_ACCOUNT);
+            initialState={onboardingReturn === 'story' ? 'end' : 'welcome'}
+            leaving={!!onboardingHandoff.tx && !onboardingHandoff.tx.cancelling}
+            onGetStarted={from => {
+              // The branded transition; the navigation happens at its swap, under full cover. No intention is chosen
+              // in this flow, so none is saved, and any stale one is cleared: the map opens plainly after sign-up.
+              onboardingHandoff.start(prefersReducedMotion() ? 'fade' : 'brand', from, () => {
+                clearPendingIntent();
+                localStorage.setItem('hasSeenOnboarding', '1');
+                setOnboardingReturn('story');
+                setCurrentView(AppView.CREATE_ACCOUNT);
+                setFocusCreateAccount(true);
+              });
             }}
             onAccount={() => {
-              clearPendingIntent();
-              localStorage.setItem('hasSeenOnboarding', '1');
-              setOnboardingReturn(null);
-              setCurrentView(AppView.CREATE_ACCOUNT);
+              onboardingHandoff.start('fade', null, () => {
+                clearPendingIntent();
+                localStorage.setItem('hasSeenOnboarding', '1');
+                setOnboardingReturn(null);
+                setCurrentView(AppView.CREATE_ACCOUNT);
+                setFocusCreateAccount(true);
+              });
             }}
             androidBackRef={onboardingAndroidBackRef as React.MutableRefObject<OnboardingV2AndroidBackHandle | null>}
           />;
@@ -1198,7 +1282,7 @@ export default function App() {
       case AppView.CREATE_ACCOUNT:
         return <CreateAccountView
           onContinue={handleCreateAccount}
-          onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'choose' ? () => setCurrentView(AppView.ONBOARDING) : undefined}
+          onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'story' ? () => setCurrentView(AppView.ONBOARDING) : undefined}
           onOpenLegal={document => setViewWithLegalReturn(legalViewFor(document))}
         />;
       case AppView.VERIFY_PHONE:
@@ -1304,6 +1388,11 @@ export default function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
+
+      {onboardingHandoff.tx && (
+        <BrandTransition mode={onboardingHandoff.tx.mode} from={onboardingHandoff.tx.from} run={onboardingHandoff.tx.run}
+          cancelling={onboardingHandoff.tx.cancelling} onDone={onboardingHandoff.done} />
+      )}
 
       {pushToast && (
         <ForegroundNotificationToast
