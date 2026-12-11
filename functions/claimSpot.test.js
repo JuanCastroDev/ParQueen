@@ -155,6 +155,123 @@ const immediate = (attemptId, extra = {}) => ({
   spotId: SPOT, attemptId, mode: 'immediate', etaMinutes: 4, ...extra,
 });
 
+describe('R3 authoritative opportunity expiration', () => {
+  function setup(extra = {}) {
+    let clock = FIXED;
+    const box = harness({ [`users/${UID}`]: profile(), [`spots/${SPOT}`]: availableSpot(extra) },
+      { now: () => Timestamp.fromMillis(clock) });
+    return { ...box, advance: (time) => { clock = time; } };
+  }
+
+  it.each([
+    ['expired', Timestamp.fromMillis(FIXED - 1)],
+    ['exact boundary', Timestamp.fromMillis(FIXED)],
+    ['missing', undefined], ['null', null], ['number', FIXED + 1000],
+    ['string', '2099-01-01'], ['map', { seconds: 4102444800, nanoseconds: 0 }],
+    ['invalid milliseconds', { toMillis: () => NaN }],
+  ])('refuses preparation for %s expiration without parking writes', async (_label, expiresAt) => {
+    const box = setup({ expiresAt }), before = box.db.docs.get(`spots/${SPOT}`);
+    expect((await box.runPrepare(immediate(ATTEMPT_A))).state).toBe('unavailable');
+    expect(box.calls.mints).toBe(0);
+    expect(box.db.docs.get(`spots/${SPOT}`)).toEqual(before);
+    expect(box.db.docs.has(`users/${UID}/activeIncomingClaims/current`)).toBe(false);
+    expect(box.db.docs.get(`${COUNTER_COLLECTION}/${UID}`).preparedIds).toEqual([]);
+  });
+
+  it.each([999, 1000, 1001])('rechecks unchanged updateTime after %i ms', async (elapsed) => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    expect((await box.runPrepare(immediate(ATTEMPT_A))).state).toBe('prepared');
+    box.advance(FIXED + elapsed);
+    const result = await claimSpot(request(immediate(ATTEMPT_A)), box.intentDeps());
+    expect(result.outcome).toBe(elapsed < 1000 ? 'claimed' : 'unavailable');
+    expect(box.calls.mints).toBe(elapsed < 1000 ? 1 : 0);
+    expect(box.db.docs.get(`${COUNTER_COLLECTION}/${UID}`).preparedIds).toEqual([]);
+    if (elapsed >= 1000) {
+      expect(box.db.docs.get(`spots/${SPOT}`).status).toBe('available');
+      expect(box.db.docs.has(`users/${UID}/activeIncomingClaims/current`)).toBe(false);
+      expect(box.db.docs.get(`${ATTEMPT_COLLECTION}/${ATTEMPT_A}`).claimGenerationId).toBeNull();
+    }
+  });
+
+  it('retires an existing prepared intent when the opportunity expires', async () => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    await box.runPrepare(immediate(ATTEMPT_A)); box.advance(FIXED + 1000);
+    expect((await box.runPrepare(immediate(ATTEMPT_A))).state).toBe('unavailable');
+    expect(box.db.docs.get(`${COUNTER_COLLECTION}/${UID}`).preparedIds).toEqual([]);
+  });
+
+  it('samples preparation time after the final lifecycle read', async () => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    expect((await box.runPrepare(immediate(ATTEMPT_A), UID, { allowTestHooks: true,
+      afterLifecycleRead: async () => box.advance(FIXED + 1000) })).state).toBe('unavailable');
+  });
+
+  it('rechecks trusted time on a simulated callback retry without committing first-attempt writes', async () => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    await box.runPrepare(immediate(ATTEMPT_A));
+    const original = box.db.runTransaction.bind(box.db);
+    box.db.runTransaction = async (fn) => {
+      const saved = new Map(box.db.docs);
+      const times = new Map(box.db.times);
+      await original(fn); // Discard this simulated conflicted commit.
+      box.db.docs.clear(); for (const [key, value] of saved) box.db.docs.set(key, value);
+      box.db.times.clear(); for (const [key, value] of times) box.db.times.set(key, value);
+      box.advance(FIXED + 1000);
+      return original(fn);
+    };
+    expect((await claimSpot(request(immediate(ATTEMPT_A)), box.intentDeps())).outcome).toBe('unavailable');
+    expect(box.db.docs.get(`spots/${SPOT}`).status).toBe('available');
+    expect(box.db.docs.has(`users/${UID}/activeIncomingClaims/current`)).toBe(false);
+  });
+
+  it('preserves successful replay after opportunity expiration', async () => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    const first = await box.runClaim(immediate(ATTEMPT_A)); box.advance(FIXED + 1001);
+    expect(await claimSpot(request(immediate(ATTEMPT_A)), box.intentDeps())).toEqual(first);
+    expect((await box.runPrepare(immediate(ATTEMPT_A))).state).toBe('claimed');
+    expect(box.calls.mints).toBe(1);
+  });
+
+  it.each([false, true])('refuses expired leftover recovery (expires during query: %s)', async (duringQuery) => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000), claimGenerationId: OTHER_GENERATION });
+    const data = immediate(ATTEMPT_A, { recoverLeftoverGeneration: true });
+    await box.runPrepare(data);
+    let queries = 0;
+    const query = { recoveryQuery: true, where() { return this; }, limit() { return this; } };
+    box.db.collectionGroup = () => query;
+    const original = box.db.runTransaction.bind(box.db);
+    box.db.runTransaction = fn => original(tx => {
+      const get = tx.get.bind(tx);
+      tx.get = async target => { if (target.recoveryQuery) { queries++; return { empty: true }; } return get(target); };
+      return fn(tx);
+    });
+    if (!duringQuery) box.advance(FIXED + 1000);
+    const result = await claimSpot(request(data), box.intentDeps({ allowTestHooks: true,
+      afterRecoveryQuery: async () => box.advance(FIXED + 1000) }));
+    expect(result.outcome).toBe('unavailable');
+    expect(queries).toBe(duringQuery ? 1 : 0);
+    expect(box.calls.mints).toBe(0);
+    expect(box.db.docs.get(`spots/${SPOT}`).claimGenerationId).toBe(OTHER_GENERATION);
+    expect(box.db.docs.get(`${COUNTER_COLLECTION}/${UID}`).preparedIds).toEqual([]);
+  });
+
+  it('accepts a valid sub-millisecond Timestamp beyond the sampled instant', async () => {
+    const box = setup({ expiresAt: new Timestamp(FIXED / 1000, 1000) });
+    expect((await box.runPrepare(immediate(ATTEMPT_A))).state).toBe('prepared');
+  });
+
+  it('removes only the rejected attempt from prepared-intent accounting', async () => {
+    const box = setup({ expiresAt: Timestamp.fromMillis(FIXED + 1000) });
+    box.db.docs.set(`spots/${OTHER_SPOT}`, availableSpot());
+    await box.runPrepare(immediate(ATTEMPT_A));
+    await box.runPrepare(immediate(ATTEMPT_B, { spotId: OTHER_SPOT }));
+    box.advance(FIXED + 1000);
+    expect((await claimSpot(request(immediate(ATTEMPT_A)), box.intentDeps())).outcome).toBe('unavailable');
+    expect(box.db.docs.get(`${COUNTER_COLLECTION}/${UID}`).preparedIds).toEqual([ATTEMPT_B]);
+    expect((await claimSpot(request(immediate(ATTEMPT_B, { spotId: OTHER_SPOT })), box.intentDeps())).outcome).toBe('claimed');
+  });
+});
+
 describe('claimSpot generation identity', () => {
   const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
   const rulesSrc = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');

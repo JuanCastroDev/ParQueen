@@ -227,11 +227,20 @@ function holdsLiveClaim(spot, uid) {
   return !!spot && spot.status === 'interested' && spot.interestedUserId === uid;
 }
 
-function spotIsClaimable(spot, uid) {
+function opportunityUnexpired(spot, nowTs) {
+  const expires = spot && spot.expiresAt;
+  // Stored expiration must be a real Timestamp. Compare its full precision;
+  // a missing/malformed value is not authority to acquire an opportunity.
+  return expires instanceof Timestamp && nowTs instanceof Timestamp
+    && (expires.seconds > nowTs.seconds
+      || (expires.seconds === nowTs.seconds && expires.nanoseconds > nowTs.nanoseconds));
+}
+
+function spotIsClaimable(spot, uid, nowTs) {
   if (!spot || spot.status !== 'available') return false;
   if (spot.interestedUserId != null) return false;
   if (spot.finderId === uid) return false;
-  return true;
+  return opportunityUnexpired(spot, nowTs);
 }
 
 function scheduledTimes(spot, nowMs) {
@@ -432,6 +441,11 @@ async function prepareClaimIntent(request, deps = {}) {
       for (const siblingRef of siblingRefs) siblingSnaps.push(await tx.get(siblingRef));
       const userSnap = await tx.get(userRef);
       const spotSnap = await tx.get(spotRef);
+      if (afterReads) await afterReads();
+      const lifeSnap = await tx.get(lifeRef);
+      if (afterLifecycleRead) await afterLifecycleRead(lifeSnap);
+      throwIfDeleting(lifeSnap);
+      // Sample after all reads on each attempt, not before a delayed read.
       const createdAt = now();
       const nowMs = millisOf(createdAt);
       if (nowMs == null) throw new HttpsError('internal', FAILURE);
@@ -446,10 +460,6 @@ async function prepareClaimIntent(request, deps = {}) {
         if (intentExpired(record, createdAt)) expireRefs.push(siblingRefs[i]);
         else liveIds.push(siblingIds[i]);
       }
-      if (afterReads) await afterReads();
-      const lifeSnap = await tx.get(lifeRef);
-      if (afterLifecycleRead) await afterLifecycleRead(lifeSnap);
-      throwIfDeleting(lifeSnap);
       for (const expireRef of expireRefs) {
         tx.update(expireRef, { state: 'expired', outcome: 'expired' });
       }
@@ -462,6 +472,12 @@ async function prepareClaimIntent(request, deps = {}) {
           tx.update(attemptRef, { state: 'expired', outcome: 'expired' });
           tx.set(counterRef, { uid, preparedIds: liveIds });
           return prepareView({ ...record, state: 'expired', expiresAt: record.expiresAt }, input);
+        }
+        if (record.state === 'prepared' && spotSnap.exists
+          && spotSnap.data().status === 'available' && !opportunityUnexpired(spotSnap.data(), createdAt)) {
+          tx.update(attemptRef, { state: 'unavailable', outcome: 'unavailable', claimGenerationId: null });
+          tx.set(counterRef, { uid, preparedIds: liveIds });
+          return prepareView({ ...record, state: 'unavailable' }, input);
         }
         if (record.state === 'prepared') {
           tx.set(counterRef, { uid, preparedIds: liveIds.concat(input.attemptId) });
@@ -492,7 +508,7 @@ async function prepareClaimIntent(request, deps = {}) {
         tx.set(counterRef, { uid, preparedIds: liveIds });
         return prepareView(record, input);
       }
-      if (!spotIsClaimable(spot, uid)) {
+      if (!spotIsClaimable(spot, uid, createdAt)) {
         const record = attemptRecord(input, uid, 'unavailable', null, createdAt);
         tx.set(attemptRef, record);
         tx.set(counterRef, { uid, preparedIds: liveIds });
@@ -559,7 +575,7 @@ async function claimSpot(request, deps = {}) {
       if (!sameAttempt(record, input)) throw new HttpsError('invalid-argument', INVALID);
       if (record.state !== 'prepared') return storedResult(record, uid);
 
-      const createdAt = now();
+      let createdAt = now();
       const nowMs = millisOf(createdAt);
       if (nowMs == null) throw new HttpsError('internal', FAILURE);
       const preparedIds = preparedIdsOf(counterSnap);
@@ -582,13 +598,21 @@ async function claimSpot(request, deps = {}) {
       }
 
       let leftoverRecoverable = false;
-      if (input.recoverLeftoverGeneration && spotIsClaimable(spot, uid)
+      if (input.recoverLeftoverGeneration && spotIsClaimable(spot, uid, createdAt)
         && hasLeftoverGenerationId(spot.claimGenerationId) && leftoverIsRecoverableShape(spot)) {
         const namingLocks = await tx.get(
           db.collectionGroup('activeIncomingClaims').where('spotId', '==', input.spotId).limit(1),
         );
         leftoverRecoverable = namingLocks.empty;
         if (afterRecoveryQuery) await afterRecoveryQuery(namingLocks.empty);
+        // Recovery adds a query after the normal decision-time sample.
+        createdAt = now();
+        if (millisOf(createdAt) == null) throw new HttpsError('internal', FAILURE);
+        if (intentExpired(record, createdAt)) {
+          tx.update(attemptRef, { state: 'expired', outcome: 'expired' });
+          dropPrepared(tx, counterRef, uid, preparedIds, input.attemptId);
+          return publicResult({ ...record, outcome: 'expired', claimGenerationId: null });
+        }
       }
 
       let outcome;
@@ -596,7 +620,7 @@ async function claimSpot(request, deps = {}) {
       if (holdsLiveClaim(spot, uid)) {
         outcome = 'already_held';
         generationId = null;
-      } else if (!spotIsClaimable(spot, uid)) outcome = 'unavailable';
+      } else if (!spotIsClaimable(spot, uid, createdAt)) outcome = 'unavailable';
       else if (hasLeftoverGenerationId(spot.claimGenerationId) && !leftoverRecoverable) outcome = 'refused_stale_generation';
       else if (otherSpot && pingHoldsActiveClaim(otherSpot, uid)) outcome = 'already_claimed';
       else {
