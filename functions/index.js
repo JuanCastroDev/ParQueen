@@ -3929,6 +3929,9 @@ exports.updateTrustOnFeedback = onDocumentCreated(
 //   reminderSent update, so one bad doc never blocks the others.
 // - Exactly one value-free summary line per run (counts only):
 //   `cleaningReminders: due=N sent=N failed=N skippedNoToken=N invalid=N`.
+// - Firestore updateTime, not savedAt or the delivery ID's legacy fallback,
+//   fences acknowledgement/quarantine. FCM is external: a change after the
+//   final read may still receive the old push, but cannot inherit its ack.
 const CLEANING_REMINDER_STREET_MAX = 80;
 const CLEANING_REMINDER_DEFAULT_MINUTES = 60;
 
@@ -3969,6 +3972,8 @@ async function runCleaningReminders(nowMs = Date.now()) {
 
     await Promise.allSettled(snap.docs.map(async (d) => {
       try {
+        const version = d.updateTime;
+        if (!version) throw new Error('Missing reminder snapshot version');
         const data = d.data() || {};
         const ra = data.reminderAt;
         if (ra === null || ra === undefined) return; // legit "no reminder" merge shape
@@ -3979,7 +3984,7 @@ async function runCleaningReminders(nowMs = Date.now()) {
           // owner's later merges, e.g. endSession {active:false}, would
           // otherwise be denied). The owner's next full write (setDoc
           // without merge) re-enables a valid reminder.
-          await d.ref.update({ reminderEnabled: false, reminderAt: null });
+          await d.ref.update({ reminderEnabled: false, reminderAt: null }, { lastUpdateTime: version });
           return;
         }
         if (ra.toMillis() > nowMs) return; // not due yet
@@ -3988,6 +3993,13 @@ async function runCleaningReminders(nowMs = Date.now()) {
         const savedAtGeneration = isFirestoreTimestamp(data.savedAt) ? data.savedAt.toMillis() : 'legacy';
         const deliveryId = `cleaning_${stableId(d.id, savedAtGeneration, ra.toMillis())}`;
         const token = await readOwnerFcmToken(d.id);
+        // Token lookup is asynchronous. A full replacement, reschedule or
+        // deactivation must not be delivered from the older query snapshot.
+        const current = await d.ref.get();
+        if (!current.exists || !version.isEqual(current.updateTime)) return;
+        const latest = current.data() || {};
+        if (latest.active !== true || latest.reminderEnabled !== true || latest.reminderSent !== false
+          || !isFirestoreTimestamp(latest.reminderAt) || latest.reminderAt.toMillis() > nowMs) return;
         if (!token) {
           counts.skippedNoToken++;
         } else {
@@ -4014,14 +4026,15 @@ async function runCleaningReminders(nowMs = Date.now()) {
             counts.sent++;
           } catch (e) {
             counts.failed++;
-            console.error('FCM send failed for session', d.id.slice(0, 8) + '***', sanitizeError(e));
+            console.error('cleaningReminders: FCM send failed', sanitizeError(e));
           }
         }
-        // One attempt per reminder generation (unchanged semantics).
-        await d.ref.update({ reminderSent: true });
+        // Never acknowledge a later document version, even after failed sends
+        // or when legacy rows have no savedAt. update() cannot recreate deletes.
+        await d.ref.update({ reminderSent: true }, { lastUpdateTime: version });
       } catch (e) {
         counts.failed++;
-        console.error('cleaningReminders: session processing failed', d.id.slice(0, 8) + '***', sanitizeError(e));
+        console.error('cleaningReminders: session processing failed', sanitizeError(e));
       }
     }));
   } finally {
