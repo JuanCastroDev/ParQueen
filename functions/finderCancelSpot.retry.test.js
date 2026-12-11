@@ -67,6 +67,7 @@ function optimisticDb(store) {
         for (const path of deletes) {
           if (path !== 'spots/spot-1') delete store.locks[path];
         }
+        store.committedWrites = { deletes, sets };
         return result;
       }
       throw new Error('retry exhausted');
@@ -121,5 +122,78 @@ describe('finderCancelSpot transaction retry', () => {
     expect(store.spot.interestedUserId).toBe('claimer-2');
     expect(store.locks['users/claimer-2/activeIncomingClaims/current'].claimGenerationId).toBe(G2);
     expect(store.receipts).toBeUndefined();
+  });
+});
+
+// R2 reuses T920's occupied-state probes, but asserts preservation rather
+// than treating the reproduced deletion as a successful outcome.
+describe('R2 finder cancellation lifecycle', () => {
+  function fixture(extra = {}) {
+    return {
+      version: 1,
+      spot: { finderId: FINDER, status: 'interested', interestedUserId: 'claimer-1',
+        claimState: 'heading', claimGenerationId: G1, ...extra },
+      locks: { 'users/claimer-1/activeIncomingClaims/current': { spotId: 'spot-1', claimGenerationId: G1 } },
+    };
+  }
+
+  async function cancel(store, extra = {}, deps = {}) {
+    const data = { ...request(G1).data, status: store.spot.status,
+      interestedUserId: store.spot.interestedUserId ?? null,
+      claimState: typeof store.spot.claimState === 'string' ? store.spot.claimState : null,
+      claimGenerationId: store.spot.claimGenerationId ?? null, ...extra };
+    return finderCancelSpot({ auth: { uid: FINDER }, data }, {
+      db: optimisticDb(store), checkRateLimit: async () => {}, ...deps,
+    });
+  }
+
+  it.each([
+    ['arrived_pending_outcome', { status: 'occupied', claimState: 'arrived_pending_outcome' }],
+    ['completed_success', { status: 'occupied', claimState: 'completed_success' }],
+    ['unconfirmed', { status: 'occupied', claimState: 'unconfirmed' }],
+    ['occupied with heading', { status: 'occupied' }],
+    ['unknown status', { status: 'unknown' }],
+    ['unknown claim state', { claimState: 'unknown' }],
+    ['available with a claimant', { status: 'available' }],
+    ['available with a claim state', { status: 'available', interestedUserId: null }],
+    ['interested without a claimant', { interestedUserId: null }],
+    ['self claim', { interestedUserId: FINDER }],
+    ['generation claim without a state', { claimState: null }],
+    ['malformed state', { claimState: 17 }],
+    ['arrival evidence with live labels', { arrivedAt: 123 }],
+    ['arrival evidence on available', { status: 'available', interestedUserId: null, claimState: null, arrivedAt: 123 }],
+  ])('preserves %s without cancellation side effects', async (_label, extra) => {
+    const store = fixture(extra), before = structuredClone(store.spot), locks = structuredClone(store.locks);
+    expect(await cancel(store)).toEqual({ outcome: 'stale' });
+    expect(store.spot).toEqual(before);
+    expect(store.locks).toEqual(locks);
+    expect(store.committedWrites).toEqual({ deletes: [], sets: [] });
+    expect(store.receipts).toBeUndefined();
+  });
+
+  it.each(['committed', 'heading'])('preserves legitimate %s cancellation', async (claimState) => {
+    const store = fixture({ claimState });
+    expect(await cancel(store)).toEqual({ outcome: 'deleted' });
+    expect(store.spot).toBeNull();
+    expect(store.locks).toEqual({});
+  });
+
+  it('keeps the T920 non-owner terminal control denied without writes', async () => {
+    const store = fixture({ finderId: 'another-finder', status: 'occupied', claimState: 'completed_success' });
+    expect(await cancel(store)).toEqual({ outcome: 'not_owner' });
+    expect(store.spot.claimState).toBe('completed_success');
+    expect(store.committedWrites).toEqual({ deletes: [], sets: [] });
+    expect(store.locks['users/claimer-1/activeIncomingClaims/current'].claimGenerationId).toBe(G1);
+  });
+
+  it.each(['arrived_pending_outcome', 'completed_success', 'unconfirmed'])('revalidates %s during retry', async (claimState) => {
+    const store = fixture();
+    expect(await cancel(store, {}, { allowTestHooks: true, afterReads: async () => {
+      store.spot = { ...store.spot, status: 'occupied', claimState };
+      store.version += 1;
+    } })).toEqual({ outcome: 'stale' });
+    expect(store.spot.claimState).toBe(claimState);
+    expect(store.committedWrites).toEqual({ deletes: [], sets: [] });
+    expect(store.locks['users/claimer-1/activeIncomingClaims/current'].claimGenerationId).toBe(G1);
   });
 });

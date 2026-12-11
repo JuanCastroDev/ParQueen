@@ -108,7 +108,7 @@ describe('S7 lock-writer inventory (t684u)', () => {
     expect(w1).toContain('db.runTransaction(async (tx) =>');
     expect(w1).toContain('const spotSnap = await tx.get(spotRef);');
     expect(w1).toMatch(/tx\.update\(spotRef, patch\);\s*tx\.set\(lockRef, \{\s*spotId: input\.spotId,/);
-    expect(w1).toContain('else if (!spotIsClaimable(spot, uid)) outcome = \'unavailable\';');
+    expect(w1).toContain('else if (!spotIsClaimable(spot, uid, createdAt)) outcome = \'unavailable\';');
     expect(w1).toContain('!sameTime(record.spotUpdateTime, spotSnap.updateTime)');
 
     const lockModule = fs.readFileSync(path.join(__dirname, 'activeIncomingClaim.js'), 'utf8');
