@@ -361,6 +361,8 @@ async function persistCanonicalCurb(input = {}) {
       ruleSummary: {
         cleaningAvailable: Boolean(selectedRules?.cleaning),
         rulesResolved: selectedRules?.rulesResolved === true,
+        meterAvailability: ['shown', 'none', 'unavailable'].includes(selectedRules?.meterAvailability)
+          ? selectedRules.meterAvailability : 'unavailable',
       },
       updatedAt: now,
     }],

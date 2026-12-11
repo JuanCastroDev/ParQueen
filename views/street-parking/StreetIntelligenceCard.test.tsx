@@ -142,6 +142,41 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         expect(renderer.root.findAll(n => typeof n.props.className === 'string' && n.props.className.includes('pq-mycar-intel--safe'))).toHaveLength(0);
     });
 
+    it.each([false, true])('preserves partial DTO/cache terms through saved-session normalization and reminder selection (cache=%s)', async cacheHit => {
+        vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-07T08:00:00-05:00'));
+        const { createRequire } = await import('node:module');
+        const { buildHighConfidenceResponse } = createRequire(import.meta.url)('../../functions/curbIntelligence/canonicalCurbPublicResponse');
+        const { parseCanonicalCurbResponse } = await import('../../utils/canonicalCurbClient');
+        const { savedSpotFieldsFromCanonicalResponse } = await import('../../utils/curbSelectionSession');
+        const { readSavedSpot, SAVED_SPOT_KEY } = await import('../../utils/savedSpot');
+        const rules = [
+            { ...MELVILLE_RULE, category: 'cleaning' },
+            { category: 'restriction', type: 'noStanding', source: 'nyc_open_data',
+                schedules: [{ side: 'West', days: ['Mon'], startTime: '07:00', endTime: '09:00' }] },
+            { category: 'timeLimit', type: 'timeLimited', source: 'nyc_open_data', maxStayMinutes: 120,
+                schedules: [{ side: 'West', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] },
+        ];
+        const regulationCoverage = { cleaning: 'verified', restrictions: 'incomplete', timeLimits: 'verified', meters: 'unknown' };
+        const response = parseCanonicalCurbResponse(buildHighConfidenceResponse({
+            segmentId: 'curb2_' + 'a'.repeat(32), streetName: 'TEST PLACE', sideLabel: 'West',
+        }, cacheHit ? rules : { rules, regulationCoverage }, { includeExtended: true, cacheHit, regulationCoverage }));
+        const fields = savedSpotFieldsFromCanonicalResponse(response);
+        localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify({ ...fields, ownerUid: 'test-owner',
+            lat: 40.7, lng: -74, savedAt: Date.now(), sessionId: 'test-session' }));
+        const spot = readSavedSpot(Date.now(), 'test-owner')!;
+        expect(spot.publicRules?.find(rule => rule.type === 'timeLimited')?.maxStayMinutes).toBe(120);
+        const { renderer, getResult } = await renderCard({ segmentId: spot.segmentId!, streetName: spot.segmentStreetName!,
+            parkingSide: spot.parkingSide!, resolvedPublicRules: spot.publicRules, resolvedRegulationStatus: spot.regulationStatus });
+        expect(renderedText(renderer)).toContain('2 hr maximum');
+        expect(renderedText(renderer)).toContain('7 PM');
+        expect(renderedText(renderer)).toContain('Parking restricted now');
+        expect(renderedText(renderer)).not.toContain('Safe Until');
+        expect(getResult().cleaningAvailable).toBe(true);
+        expect(getResult().nextCleaningAt).toEqual(new Date('2026-12-07T08:30:00-05:00'));
+        await act(async () => renderer.unmount());
+        localStorage.removeItem(SAVED_SPOT_KEY);
+    });
+
     it('R5 legacy metadata never establishes complete parking coverage', async () => {
         const { renderer } = await renderCard();
         expect(renderedText(renderer)).not.toContain('Safe Until');

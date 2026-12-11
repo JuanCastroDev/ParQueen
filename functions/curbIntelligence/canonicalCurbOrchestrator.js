@@ -310,7 +310,10 @@ async function execute(request, dependencies) {
       emit(dependencies.telemetry, 'curb_resolution_high', {
         protocolVersion: 2, cacheHit: true, latencyMs: Date.now() - startedAt,
       });
-      return highResponse(cache.publicSegment, cachedRules, {
+      return highResponse(cache.publicSegment, {
+        rules: cachedRules,
+        meterAvailability: summary.meterAvailability,
+      }, {
         cacheHit: true,
         includeExtended,
         regulationCoverage: cache.publicSegment.regulationCoverage,

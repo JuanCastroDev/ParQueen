@@ -160,6 +160,9 @@ async function bounded(operation, parentSignal, deadlineAt) {
 
 function publicRule(row, curb) {
   if (!wholeFace(row)) return null;
+  // These parsers establish one category only. A compound sign cannot borrow
+  // that interpretation for its other terms or supply an invented schedule.
+  if (categoriesForSign(row.sign_description).length !== 1) return null;
   const cleaning = classifyStreetCleaningSign(row, {
     street: curb.onStreetNames[0],
     fromCross: curb.bounds[0],

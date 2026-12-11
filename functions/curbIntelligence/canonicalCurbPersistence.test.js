@@ -300,15 +300,19 @@ describe('canonical curb persistence', () => {
 
   it('R6 round-trips the two-hour limit and interpretation coverage through persistence and cache', async () => {
     const db = memoryDb(), topologyResult = await topology(), identityProof = await proofFor(topologyResult);
-    const selectedRules = { regulationCoverage: { cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: 'verified', meters: 'unknown' },
+    const selectedRules = { meterAvailability: 'none', regulationCoverage: { cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: 'verified', meters: 'unknown' },
       rules: [{ category: 'timeLimit', type: 'timeLimited', source: 'dot', maxStayMinutes: 120,
         schedules: [{ side: 'North', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] }] };
     expect((await persistCanonicalCurb({ db, Timestamp, topologyResult, identityProof, selectedRules })).success).toBe(true);
     const cached = await readCanonicalCache({ db, topologyResult, identityProof });
     expect(cached.hit).toBe(true);
     expect(cached.publicSegment.regulationCoverage).toEqual(selectedRules.regulationCoverage);
+    expect(cached.publicSegment.ruleSummary.meterAvailability).toBe('none');
     expect(cached.publicRules[0]).toMatchObject({ type: 'timeLimited', maxStayMinutes: 120,
       schedules: [{ startTime: '09:00', endTime: '19:00' }] });
+    const key = publicCurbKey(topologyResult.identity);
+    db.docs.get(`streetSegments/${key}`).regulationCoverageVersion = 'regulation-interpretation-1';
+    expect((await readCanonicalCache({ db, topologyResult, identityProof })).hit).toBe(false);
   });
 
   it('reuses only the exact public key and separates opposite/crossing identities', async () => {
@@ -329,7 +333,7 @@ describe('canonical curb persistence', () => {
         ...topologyResult.publicCurb,
         protocolVersion: 2,
         cacheCompatibilityVersion: 'canonical-curb-cache-compatibility-2',
-        regulationCoverageVersion: 'regulation-interpretation-1',
+        regulationCoverageVersion: 'regulation-interpretation-2',
         regulationCoverage: { cleaning: 'unknown', restrictions: 'unknown', timeLimits: 'unknown', meters: 'unknown' },
         activeRuleSetVersion: 'curbrules2_0123456789abcdef0123',
       },

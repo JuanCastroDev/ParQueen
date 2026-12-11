@@ -126,7 +126,7 @@ function buildHighConfidenceResponse(publicCurb, selected, options = {}) {
   }
   const cleaningAvailable = (regulation.regulationStatus === 'verified'
     || (regulation.regulationStatus === 'partial'
-      && (options.includeExtended === true || validCoverage(selected?.regulationCoverage))))
+      && options.includeExtended === true))
     && cleaningAvailableFrom(publicRules, selected);
   const response = {
     protocolVersion: 2,

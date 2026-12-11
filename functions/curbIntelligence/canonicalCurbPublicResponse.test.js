@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'module';
 import { parseCanonicalCurbResponse, buildCanonicalCurbRequest } from '../../utils/canonicalCurbClient';
+import { reportQaCurbResponse } from '../../utils/qaCurbFieldTest';
 const require = createRequire(import.meta.url);
 const {
   buildHighConfidenceResponse,
@@ -24,6 +25,24 @@ const selected = {
 };
 
 describe('canonicalCurbPublicResponse', () => {
+  it.each([false, true])('keeps partial fresh/cache safety semantics with extended=%s', includeExtended => {
+    const coverage = { cleaning: 'verified', restrictions: 'incomplete', timeLimits: 'verified_empty', meters: 'verified_empty' };
+    const fresh = buildHighConfidenceResponse(curb, { ...selected, regulationCoverage: coverage }, { includeExtended });
+    const cached = buildHighConfidenceResponse(curb, selected.rules, { includeExtended, regulationCoverage: coverage, cacheHit: true });
+    expect(fresh.ruleSummary.cleaningAvailable).toBe(includeExtended);
+    expect(cached.ruleSummary.cleaningAvailable).toBe(includeExtended);
+    expect(parseCanonicalCurbResponse(fresh)).toEqual(fresh);
+    expect(parseCanonicalCurbResponse(cached)).toEqual(cached);
+    // This consumer also accepts non-extended responses, which carry no status.
+    expect(reportQaCurbResponse({ response: fresh, gps: null, elapsedMs: 1 }).rules).toBe('unavailable');
+    if (includeExtended) {
+      expect(fresh.regulationStatus).toBe('partial');
+      expect(cached.regulationStatus).toBe('partial');
+      expect(fresh.publicRules).toEqual(cached.publicRules);
+    } else {
+      expect(fresh).not.toHaveProperty('regulationStatus');
+    }
+  });
   it.each([120, undefined, 0, -120, 1.5, '120'])('R6 preserves valid duration %s and mixed-deployment v1 compatibility', maxStayMinutes => {
     const valid = maxStayMinutes === 120;
     const coverage = { cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: valid ? 'verified' : 'incomplete', meters: 'verified_empty' };

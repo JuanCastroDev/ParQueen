@@ -2,7 +2,7 @@
 // Interpretation coverage is independent of retrieval completeness and curb identity.
 const CATEGORIES = ['cleaning', 'restrictions', 'timeLimits', 'meters'];
 const STATES = new Set(['verified', 'verified_empty', 'incomplete', 'unknown', 'conflict']);
-const COVERAGE_VERSION = 'regulation-interpretation-1';
+const COVERAGE_VERSION = 'regulation-interpretation-2';
 const validCoverage = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   && CATEGORIES.every(key => STATES.has(value[key]));
 function categoryOf(rule) {
@@ -15,12 +15,16 @@ function categoriesForSign(description) {
   const text = String(description || '').trim().toUpperCase();
   // Narrow traffic-only identities. Unrecognized text is never proof of irrelevance.
   if (/^(ONE WAY|STOP|YIELD|DO NOT ENTER|SPEED LIMIT \d+)(?:\s*(?:<-+>|-+>|<-+))?$/.test(text)) return [];
-  if (/BROOM|SANITATION|STREET CLEANING/.test(text)) return ['cleaning'];
-  if (/NO PARKING|NO STANDING|NO STOPPING/.test(text)) return ['restrictions'];
-  if (/\b(?:HOUR|HR|MINUTE|MIN)\b.*PARKING|TIME LIMIT/.test(text)) return ['timeLimits'];
-  if (/METER/.test(text)) return ['meters', 'timeLimits'];
-  if (/BUS STOP|LOADING ZONE/.test(text)) return ['restrictions'];
-  return CATEGORIES;
+  const categories = new Set();
+  const cleaning = /BROOM|SANITATION|STREET CLEANING/.test(text);
+  if (cleaning) categories.add('cleaning');
+  // The ordinary cleaning sign's NO PARKING heading is part of that one
+  // regulation; additional prohibitions and other terms are separate categories.
+  const prohibitions = cleaning ? text.replace(/NO PARKING/, '') : text;
+  if (/NO PARKING|NO STANDING|NO STOPPING|BUS STOP|LOADING ZONE/.test(prohibitions)) categories.add('restrictions');
+  if (/\b(?:HOUR|HR|MINUTE|MIN)\b.*PARKING|TIME LIMIT/.test(text)) categories.add('timeLimits');
+  if (/METER/.test(text)) { categories.add('meters'); categories.add('timeLimits'); }
+  return categories.size ? CATEGORIES.filter(category => categories.has(category)) : CATEGORIES;
 }
 function classifyRegulationCoverage(sources = {}, selected = {}) {
   const dot = sources?.dot, park = sources?.parkNyc;
