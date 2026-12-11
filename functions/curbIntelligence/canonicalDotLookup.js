@@ -215,7 +215,8 @@ async function runCanonicalDotLookup(input = {}, options = {}) {
     const uncertain = row => categoriesForSign(row?.sign_description).forEach(category => { regulationCoverage[category] = 'incomplete'; });
     const rows = [];
     for (const row of snapshot.rows) {
-      if (row?.record_type && row.record_type !== 'Current') continue;
+      // Unknown labels are not evidence that an otherwise applicable sign is obsolete.
+      if (row?.record_type === 'Historical') continue;
       if (row?.sign_design_voided_on_date != null && String(row.sign_design_voided_on_date).trim()) continue;
       const street = dotName(row?.on_street), side = rowSideLetter(row);
       const boundsKnown = dotName(row?.from_street) && dotName(row?.to_street);

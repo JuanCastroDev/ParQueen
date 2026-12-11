@@ -85,7 +85,7 @@ describe('runCanonicalDotLookup', () => {
     expect(result).not.toHaveProperty('regulationCoverage'); // Do not add fields rejected by old clients.
   });
 
-  it.each([{ side_of_street: null }, { sign_description: 'NO PARKING UNKNOWN HOURS <->' }])('R5 conservatively handles ambiguous metadata or parsing: %j', async extra => {
+  it.each([{ side_of_street: null }, { record_type: 'Unrecognized' }, { sign_description: 'NO PARKING UNKNOWN HOURS <->' }])('R5 conservatively handles ambiguous metadata or parsing: %j', async extra => {
     const result = await runCanonicalDotLookup({ identity }, { dotSource: source([baseRow, { ...baseRow, ...extra }]), blockfaceResolver: resolver() });
     expect(result.regulationCoverage.restrictions).toBe('incomplete');
     expect(result.rules).toHaveLength(1);
