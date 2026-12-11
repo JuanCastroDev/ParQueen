@@ -93,7 +93,9 @@ function dependencies(overrides = {}) {
     loadCanonicalRules: vi.fn(async () => ({
       state: 'complete',
       selected: selectedRules,
-      sources: { dot: { state: 'complete' } },
+      sources: { dot: { state: 'complete', regulationCoverage: {
+        cleaning: 'verified', restrictions: 'verified_empty', timeLimits: 'verified_empty', meters: 'verified_empty',
+      } }, parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing' } },
     })),
     readCanonicalCache: vi.fn(async () => ({ hit: false, reason: 'exact_identity_missing' })),
     persistCanonicalCurb: vi.fn(async (input) => {
@@ -115,6 +117,31 @@ function dependencies(overrides = {}) {
 }
 
 describe('A1 response-only user resolution', () => {
+  it.each([false, true])('keeps partial fresh/cache responses consistent with extended=%s', async extended => {
+    const coverage = { cleaning: 'verified', restrictions: 'incomplete', timeLimits: 'verified', meters: 'verified_empty' };
+    const limit = { category: 'timeLimit', type: 'timeLimited', source: 'dot', maxStayMinutes: 120,
+      schedules: [{ side: 'North', days: ['Mon'], startTime: '09:00', endTime: '19:00' }] };
+    const rules = [...selectedRules.rules, limit];
+    const freshDeps = dependencies({ loadCanonicalRules: async () => ({ selected: { ...selectedRules, rules, meterAvailability: 'none' },
+      sources: { dot: { state: 'complete', regulationCoverage: coverage },
+        parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing' } } }) });
+    const request = { protocolVersion: 2, ...(extended ? { responseVersion: 1 } : {}), location };
+    const fresh = await runCanonicalCurbOrchestrator(request, freshDeps);
+    const cacheDeps = dependencies({ readCanonicalCache: async () => ({ hit: true,
+      publicSegment: { ...toPublicCurb(identity), regulationCoverage: coverage,
+        ruleSummary: { cleaningAvailable: true, rulesResolved: true, meterAvailability: 'none' } }, publicRules: rules }) });
+    const cached = await runCanonicalCurbOrchestrator(request, cacheDeps);
+    expect(fresh.ruleSummary).toEqual(cached.ruleSummary);
+    expect(fresh.ruleSummary.cleaningAvailable).toBe(extended);
+    if (extended) {
+      expect(fresh.regulationStatus).toBe('partial');
+      expect(cached.regulationStatus).toBe('partial');
+      expect(fresh.ruleSummary.meterAvailability).toBe('none');
+      expect(fresh.publicRules).toEqual(cached.publicRules);
+      expect(cached.publicRules.find(rule => rule.type === 'timeLimited').maxStayMinutes).toBe(120);
+    }
+    expect(cacheDeps.loadCanonicalRules).not.toHaveBeenCalled();
+  });
   it('returns high_confidence without calling persist or writing collections', async () => {
     const deps = dependencies();
     const result = await runCanonicalCurbOrchestrator({ protocolVersion: 2, location }, deps);
@@ -232,14 +259,17 @@ describe('A1 response-only user resolution', () => {
     });
     const partial = await runCanonicalCurbOrchestrator({ protocolVersion: 2, responseVersion: 1, location }, partialDeps);
     expect(partial.regulationStatus).toBe('partial');
-    expect(partial.publicRules).toEqual([]);
-    expect(partial.ruleSummary.cleaningAvailable).toBe(false);
+    expect(partial.publicRules[0]).toMatchObject({ type: 'streetCleaning' });
+    expect(partial.ruleSummary.cleaningAvailable).toBe(true);
+    expect(partial.regulationCompleteness).toBe('incomplete');
 
     const emptyDeps = dependencies({
       loadCanonicalRules: vi.fn(async () => ({
         state: 'complete',
         selected: { cleaning: null, restrictions: [], timeLimits: [], meter: null, admin: [], conflicts: [], rules: [] },
-        sources: { dot: { state: 'complete' } },
+        sources: { dot: { state: 'complete', regulationCoverage: {
+          cleaning: 'verified_empty', restrictions: 'verified_empty', timeLimits: 'verified_empty', meters: 'verified_empty',
+        } }, parkNyc: { state: 'omitted', event: 'meter_no_match', reason: 'official_meter_missing' } },
       })),
     });
     const empty = await runCanonicalCurbOrchestrator({ protocolVersion: 2, responseVersion: 1, location }, emptyDeps);

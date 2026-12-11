@@ -3,6 +3,8 @@ import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
 const { runCanonicalDotLookup } = require('./canonicalDotLookup');
+const { loadCanonicalRules } = require('./canonicalRuleSources');
+const { buildHighConfidenceResponse } = require('./canonicalCurbPublicResponse');
 
 const identity = Object.freeze({
   schemaVersion: 2,
@@ -48,6 +50,88 @@ const resolver = (officialBlockFaceId = '1000000001') => ({
 
 describe('runCanonicalDotLookup', () => {
   afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['NO PARKING (SANITATION BROOM SYMBOL) MON 8AM-9AM EXCEPT 2 HOUR PARKING <->', ['cleaning', 'timeLimits']],
+    ['NO STANDING EXCEPT 2 HOUR PARKING MON 9AM-7PM <->', ['restrictions', 'timeLimits']],
+    ['2 HOUR METERED PARKING EXCEPT AUTHORIZED VEHICLES <->', ['meters', 'timeLimits']],
+  ])('downgrades every affected category of unsupported compound %s', async (sign_description, categories) => {
+    const result = await runCanonicalDotLookup({ identity }, {
+      dotSource: source([{ ...baseRow, sign_description }]), blockfaceResolver: resolver(),
+    });
+    for (const category of categories) expect(result.regulationCoverage[category]).toBe('incomplete');
+    expect(result.rules).toEqual([]);
+  });
+
+  it('bounds the default source to the official Current inventory and rejects truncation', async () => {
+    // DOT's record_type metadata defines Current sign orders as the current
+    // asset inventory; repair orders are historical. Unknown injected rows
+    // remain conservative without expanding this live inventory query.
+    const fetchFn = vi.fn(async () => ({ ok: true, json: async () => [baseRow] }));
+    const result = await runCanonicalDotLookup({ identity }, { fetchFn, blockfaceResolver: resolver() });
+    const params = new URL(fetchFn.mock.calls[0][0]).searchParams;
+    expect(params.get('$where')).toContain("record_type='Current'");
+    expect(params.get('$where')).toContain('sign_design_voided_on_date IS NULL');
+    expect(params.get('$where')).toContain("upper(borough)='BRONX'");
+    expect(params.get('$limit')).toBe('201');
+    expect(params.get('$order')).toBe(':id');
+    expect(result.rules).toHaveLength(1);
+    const truncated = await runCanonicalDotLookup({ identity }, {
+      fetchFn: async () => ({ ok: true, json: async () => Array(201).fill(baseRow) }), blockfaceResolver: resolver(),
+    });
+    expect(truncated.state).toBe('unavailable');
+    expect(truncated.rules).toEqual([]);
+  });
+
+  it.each(['NO STOPPING ANYTIME -->', 'NO STANDING EXCEPT AUTHORIZED VEHICLES <->', 'UNRESOLVED CURB REGULATION <->'])('R5 retains category uncertainty for %s', async (sign_description) => {
+    const result = await runCanonicalDotLookup({ identity }, { dotSource: source([baseRow, { ...baseRow, sign_description }]), blockfaceResolver: resolver() });
+    expect(result.state).toBe('complete'); // Retrieval is complete; interpretation is not.
+    expect(result.rules).toHaveLength(1);
+    expect(result.regulationCoverage.restrictions).toBe('incomplete');
+  });
+
+  it('R5 excludes proven irrelevant, obsolete and opposite-face signs without contamination', async () => {
+    const result = await runCanonicalDotLookup({ identity }, { dotSource: source([
+      baseRow, { ...baseRow, sign_description: 'ONE WAY -->' },
+      { ...baseRow, record_type: 'Historical', sign_description: 'UNRESOLVED' },
+      { ...baseRow, side_of_street: 'S', sign_description: 'NO STOPPING ANYTIME -->' },
+    ]), blockfaceResolver: resolver() });
+    expect(result.regulationCoverage.restrictions).toBe('verified');
+    expect(result.regulationCoverage.timeLimits).toBe('verified_empty');
+  });
+
+  it('R5 preserves the supported prohibition in a v1 partial response, with retrieval kept complete', async () => {
+    const { sources, selected } = await loadCanonicalRules(identity, { dotSource: source([
+      baseRow, { ...baseRow, sign_description: 'NO STOPPING ANYTIME -->' },
+      { ...baseRow, sign_description: 'NO STANDING EXCEPT AUTHORIZED VEHICLES <->' },
+    ]), blockfaceResolver: resolver(), parkNycLookup: async () => ({ state: 'unavailable' }) });
+    const result = buildHighConfidenceResponse({ segmentId: 'curb2_' + 'a'.repeat(32), streetName: 'MARAN PLACE', sideLabel: 'North' },
+      { ...selected, sources }, { includeExtended: true });
+    expect(sources.dot.state).toBe('complete');
+    expect(result.responseVersion).toBe(1);
+    expect(result.regulationStatus).toBe('partial');
+    expect(result.regulationCompleteness).toBe('incomplete');
+    expect(result.publicRules).toHaveLength(1);
+    expect(result.publicRules[0].type).toBe('noStanding');
+    expect(result.ruleSummary.meterAvailability).toBe('unavailable');
+    expect(result).not.toHaveProperty('regulationCoverage'); // Do not add fields rejected by old clients.
+  });
+
+  it.each([{ side_of_street: null }, { record_type: 'Unrecognized' }, { sign_description: 'NO PARKING UNKNOWN HOURS <->' }])('R5 conservatively handles ambiguous metadata or parsing: %j', async extra => {
+    const result = await runCanonicalDotLookup({ identity }, { dotSource: source([baseRow, { ...baseRow, ...extra }]), blockfaceResolver: resolver() });
+    expect(result.regulationCoverage.restrictions).toBe('incomplete');
+    expect(result.rules).toHaveLength(1);
+  });
+
+  it('R5 does not treat unsupported cleaning exceptions or unresolved face lookup as verified absence', async () => {
+    const cleaning = { ...baseRow, sign_description: 'NO PARKING (SANITATION BROOM SYMBOL) MON 8AM-9AM EXCEPT AUTHORIZED VEHICLES <->' };
+    const result = await runCanonicalDotLookup({ identity }, { dotSource: source([baseRow, cleaning]), blockfaceResolver: resolver() });
+    expect(result.regulationCoverage.cleaning).toBe('incomplete');
+    expect(result.rules).toHaveLength(1);
+    const unresolved = await runCanonicalDotLookup({ identity }, { dotSource: source([baseRow]), blockfaceResolver: resolver(null) });
+    expect(unresolved.regulationCoverage.restrictions).toBe('incomplete');
+    expect(unresolved.rules).toEqual([]);
+  });
 
   it('resolves one unique Function 3C tuple and parses whole-face rule dimensions', async () => {
     const dotSource = source([
