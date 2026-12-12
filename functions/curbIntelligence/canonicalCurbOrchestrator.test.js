@@ -156,7 +156,9 @@ describe('runCanonicalCurbOrchestrator', () => {
       segmentId: publicCurbKey(authenticPrimary.identity),
       streetName: 'MARAN PLACE',
       sideLabel: 'North',
-      ruleSummary: { cleaningAvailable: true },
+      // This legacy request has no interpretation coverage or extended status.
+      // Identity confidence must not imply complete regulation coverage.
+      ruleSummary: { cleaningAvailable: false },
     });
     expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
     expect(deps.loadCanonicalRules).toHaveBeenCalledOnce();

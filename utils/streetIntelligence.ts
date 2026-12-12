@@ -13,6 +13,8 @@ export type CurbRuleType =
   | 'curbRestrictionSet';
 
 export interface CleaningSchedule {
+  /** Posted maximum; never a remaining-stay clock. */
+  maxStayMinutes?: number;
   side: string;
   days: string[];      // ["Mon", "Thu"]
   startTime?: string;   // "08:00"
@@ -30,6 +32,7 @@ export interface MeterSchedule {
 }
 
 export interface StreetRuleDoc {
+  maxStayMinutes?: number;
   id: string;
   type: CurbRuleType;
   effectiveDate: any;         // Firestore Timestamp

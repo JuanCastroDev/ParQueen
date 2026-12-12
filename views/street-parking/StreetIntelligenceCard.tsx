@@ -204,7 +204,7 @@ export const StreetIntelligenceCard = ({
         let rules: Array<StreetRuleDoc & { ruleSetVersion?: string }> = [];
         let authoritativeSegment: Record<string, unknown> | null = null;
         const resolvedAreVerified = Array.isArray(resolvedPublicRules)
-          && (resolvedRegulationStatus == null || resolvedRegulationStatus === 'verified');
+          && (resolvedRegulationStatus == null || resolvedRegulationStatus === 'verified' || resolvedRegulationStatus === 'partial');
         if (resolvedAreVerified) {
           rules = resolvedPublicRules.map((rule, index) => ({
             id: `response_${index}`,
@@ -266,6 +266,7 @@ export const StreetIntelligenceCard = ({
         const restrictionSchedules: CleaningSchedule[] = restrictionSet.flatMap(r => ((r.schedules || []) as CleaningSchedule[]).map(s => ({
           ...s,
           type: (s.type || r.type) as CleaningSchedule['type'],
+          ...(r.type === 'timeLimited' ? { maxStayMinutes: r.maxStayMinutes } : {}),
         })));
         const movement = [
           ...allSchedules,
@@ -497,16 +498,25 @@ export const StreetIntelligenceCard = ({
       <span className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--color-text-secondary)] mb-1">
         {t('street_intel.time_limited')}
       </span>
-      <span className="block">{formatMaxStay((sideTimeLimits[0] as any).hourLimit ? Number((sideTimeLimits[0] as any).hourLimit) * 60 : undefined) || formatMeterWindowLabel({
-        side: sideTimeLimits[0].side,
-        days: sideTimeLimits[0].days,
-        startTime: sideTimeLimits[0].startTime || '00:00',
-        endTime: sideTimeLimits[0].endTime || '00:00',
-      })}</span>
+      {sideTimeLimits.map((limit, index) => {
+        const minutes = limit.maxStayMinutes;
+        const duration = Number.isSafeInteger(minutes) && minutes! > 0
+          ? minutes! % 60 === 0 ? t('street_intel.maximum_hours', { hours: minutes! / 60 })
+            : t('street_intel.maximum_minutes', { minutes: minutes! })
+          : t('street_intel.maximum_unverified');
+        const validTime = (time?: string) => typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
+        const window = limit.anytime ? t('street_intel.anytime')
+          : validTime(limit.startTime) && validTime(limit.endTime) && limit.days?.length
+            ? formatMeterWindowLabel({ side: limit.side, days: limit.days, startTime: limit.startTime!, endTime: limit.endTime! })
+            : t('street_intel.posted_window_unverified');
+        return <div key={index}><span className="block">{duration}</span>
+          <span className="block">{window}</span></div>;
+      })}
+      <span className="block">{t('street_intel.remaining_stay_unverified')}</span>
     </div>
   ) : null;
 
-  if (!result.scheduleDescription && !sideMeters.length && !sideRestrictions.length) {
+  if (!result.scheduleDescription && !sideMeters.length && !sideRestrictions.length && !sideTimeLimits.length) {
     if (curbVerified) {
       return (
         <div className="pq-mycar-intel">
@@ -534,10 +544,10 @@ export const StreetIntelligenceCard = ({
 
   const toneClass = result.activeNow
     ? 'pq-mycar-intel--danger'
-    : 'pq-mycar-intel--safe';
+    : '';
   const iconTone = result.activeNow
     ? 'is-danger'
-    : 'is-safe';
+    : '';
   const datetimeTone = result.activeNow
     ? 'is-danger'
     : '';
@@ -581,7 +591,7 @@ export const StreetIntelligenceCard = ({
           </div>
           <div>
             <p className="pq-mycar-intel-label">
-              {t('street_intel.safe_until_label')}
+              {t('street_intel.next_posted_restriction')}
             </p>
             <p className={`pq-mycar-intel-datetime ${datetimeTone}`}>
               {result.safeUntil ? fmtSafeUntil(result.safeUntil) : `${result.nextDay} ${result.nextTime}`}
@@ -593,7 +603,7 @@ export const StreetIntelligenceCard = ({
           <div className={`pq-mycar-intel-hero-icon ${iconTone}`}>
             <CheckCircle size={18} />
           </div>
-          <p className="text-sm text-[var(--color-text-secondary)]">{t('street_intel.no_upcoming')}</p>
+          <p className="text-sm text-[var(--color-text-secondary)]">{t('street_intel.no_known_upcoming')}</p>
         </div>
       )}
         </>
@@ -603,6 +613,7 @@ export const StreetIntelligenceCard = ({
       {cleaningDetails}
       {timeLimitDetails}
       {meterDetails}
+      <p className="pq-mycar-intel-reason">{t('street_intel.coverage_disclosure')}</p>
 
       {debugBlock}
     </div>
