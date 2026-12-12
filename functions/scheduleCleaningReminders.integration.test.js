@@ -10,7 +10,7 @@
  */
 
 const { initializeApp, getApps } = require('firebase-admin/app');
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { getFirestore, Timestamp, DocumentReference } = require('firebase-admin/firestore');
 
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const PROJECT_ID = requireEmulatorProjectId();
@@ -66,8 +66,114 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+    vi.restoreAllMocks();
     console.log = origLog;
     indexModule._pingNotificationHooks.send = null;
+});
+
+describe('R4 — reminder snapshot generation integrity', () => {
+    const NOW = Date.UTC(2030, 0, 1, 12);
+    const fixedSession = (owner, overrides = {}) => session(owner, {
+        savedAt: Timestamp.fromMillis(NOW - 60_000),
+        reminderAt: Timestamp.fromMillis(NOW - 1000),
+        nextCleaningAt: Timestamp.fromMillis(NOW + 3_600_000),
+        ...overrides,
+    });
+    const runFixed = () => indexModule._runCleaningReminders(NOW);
+
+    function duringTokenRead(owner, change) {
+        const original = DocumentReference.prototype.get;
+        let changed = false;
+        vi.spyOn(DocumentReference.prototype, 'get').mockImplementation(async function (...args) {
+            const snap = await original.apply(this, args);
+            if (!changed && this.path === `users/${owner}/private/preferences`) {
+                changed = true;
+                await change();
+            }
+            return snap;
+        });
+    }
+
+    it.each(['replace', 'reschedule', 'delete', 'deactivate', 'legacy-replace'])('does not acknowledge a session changed during delivery: %s', async mode => {
+        const owner = uid('r4_delivery'), ref = db.doc(`parkingSessions/${owner}`);
+        await seedOwner(owner);
+        const original = fixedSession(owner);
+        if (mode === 'legacy-replace') delete original.savedAt;
+        await ref.set(original);
+        let expected = { ...original };
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+        indexModule._pingNotificationHooks.send = async push => {
+            sent.push(push);
+            if (mode === 'delete') { await ref.delete(); return 'mid'; }
+            if (mode === 'replace') expected = fixedSession(owner, { savedAt: Timestamp.fromMillis(NOW), reminderAt: Timestamp.fromMillis(NOW + 60_000) });
+            if (mode === 'reschedule') expected.reminderAt = Timestamp.fromMillis(NOW + 60_000);
+            if (mode === 'deactivate') expected.active = false;
+            if (mode === 'legacy-replace') expected.streetName = 'Replacement legacy session';
+            await ref.set(expected);
+            return 'mid';
+        };
+        await runFixed();
+        expect(sent).toHaveLength(1); // An already-started external send cannot be recalled.
+        const current = await ref.get();
+        if (mode === 'delete') expect(current.exists).toBe(false);
+        else expect(current.data()).toEqual(expected);
+        expect(JSON.stringify(errors.mock.calls)).not.toContain(owner.slice(0, 8));
+    });
+
+    it('revalidates a replacement after token lookup before delivery', async () => {
+        const owner = uid('r4_before'), ref = db.doc(`parkingSessions/${owner}`);
+        await seedOwner(owner);
+        await ref.set(fixedSession(owner));
+        const replacement = fixedSession(owner, { savedAt: Timestamp.fromMillis(NOW), reminderAt: Timestamp.fromMillis(NOW + 60_000) });
+        duringTokenRead(owner, () => ref.set(replacement));
+        await runFixed();
+        expect(sent).toHaveLength(0);
+        expect((await ref.get()).data()).toEqual(replacement);
+    });
+
+    it.each(['correct', 'replace'])('does not quarantine poison changed immediately before its update: %s', async mode => {
+        const owner = uid('r4_poison'), ref = db.doc(`parkingSessions/${owner}`);
+        await ref.set(fixedSession(owner, { reminderAt: 'poison' }));
+        const replacement = fixedSession(owner, { reminderAt: Timestamp.fromMillis(NOW + 60_000),
+            ...(mode === 'replace' ? { savedAt: Timestamp.fromMillis(NOW) } : {}) });
+        const update = DocumentReference.prototype.update;
+        let changed = false;
+        vi.spyOn(DocumentReference.prototype, 'update').mockImplementation(async function (...args) {
+            if (!changed && this.path === ref.path && args[0].reminderEnabled === false) {
+                changed = true;
+                await ref.set(replacement);
+            }
+            return update.apply(this, args);
+        });
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await runFixed();
+        expect(changed).toBe(true);
+        expect((await ref.get()).data()).toEqual(replacement);
+        expect(sent).toHaveLength(0);
+    });
+
+    it('acknowledges an unchanged legacy reminder without savedAt, once', async () => {
+        const owner = uid('r4_legacy'), ref = db.doc(`parkingSessions/${owner}`);
+        await seedOwner(owner);
+        const legacy = fixedSession(owner); delete legacy.savedAt;
+        await ref.set(legacy);
+        await runFixed(); await runFixed();
+        expect(sent).toHaveLength(1);
+        expect((await ref.get()).data()).toEqual({ ...legacy, reminderSent: true });
+        expect(sent[0].data).toEqual({ navigationVersion: '1', navigationType: 'my_car', deliveryId: expect.stringMatching(/^cleaning_[a-f0-9]{64}$/) });
+    });
+
+    it.each(['missing-token', 'failed-send'])('does not acknowledge replacement during %s processing', async mode => {
+        const owner = uid('r4_failure'), ref = db.doc(`parkingSessions/${owner}`);
+        await seedOwner(owner, mode === 'missing-token' ? null : `prefs-token-${owner}`);
+        await ref.set(fixedSession(owner));
+        const replacement = fixedSession(owner, { savedAt: Timestamp.fromMillis(NOW), reminderAt: Timestamp.fromMillis(NOW + 60_000) });
+        if (mode === 'missing-token') duringTokenRead(owner, () => ref.set(replacement));
+        else indexModule._pingNotificationHooks.send = async () => { await ref.set(replacement); throw new Error('send failed'); };
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await runFixed();
+        expect((await ref.get()).data()).toEqual(replacement);
+    });
 });
 
 const summaries = () => logs.filter((l) => l.startsWith('cleaningReminders:'));
