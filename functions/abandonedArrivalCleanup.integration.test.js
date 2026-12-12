@@ -94,15 +94,16 @@ function safeFeedbackId(spotId, claimerId) {
 
 async function predict(nowMs) {
   const occupied = await db.collection('spots').where('status', '==', 'occupied').get();
+  const candidates = occupied.docs.filter(doc => doc.data().claimState === 'arrived_pending_outcome');
   const expected = {
-    scanned: occupied.size,
+    scanned: candidates.length,
     eligible: 0,
     converted: 0,
     skippedTerminal: 0,
     skippedLegacy: 0,
     error: 0,
   };
-  for (const docSnap of occupied.docs) {
+  for (const docSnap of candidates) {
     const data = docSnap.data() || {};
     if (isLegacyOccupiedMissingArrivedAt(data)) {
       expected.skippedLegacy++;
@@ -623,7 +624,7 @@ describe('cleanupAbandonedArrivedHandoffs scheduled run', () => {
     expect((await readFeedback(oldId, claimerId)).outcome).toBe('unconfirmed');
   }, 180000);
 
-  it('orders occupied spots by document id without a composite index', async () => {
+  it('orders pending occupied spots by document id without a new composite index', async () => {
     const indexes = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'firestore.indexes.json'), 'utf8'));
     const spotsIndexes = (indexes.indexes || []).filter((entry) => entry.collectionGroup === 'spots');
     const statusAndName = spotsIndexes.filter((entry) => {
@@ -639,16 +640,22 @@ describe('cleanupAbandonedArrivedHandoffs scheduled run', () => {
     const prefix = `b4idx${RUN}`;
     const missingId = `${prefix}a`;
     const stampedId = `${prefix}b`;
-    const missing = spot(missingId, { claimState: 'unconfirmed' });
+    const missing = spot(missingId);
     delete missing.arrivedAt;
     await db.doc(`spots/${missingId}`).set(missing);
-    await seed(stampedId, { claimState: 'unconfirmed' });
+    await seed(stampedId);
+    const terminalId = `${prefix}c`;
+    await seed(terminalId, { claimState: 'unconfirmed' });
+    expect((indexes.fieldOverrides || []).filter(entry => (
+      entry.collectionGroup === 'spots' && entry.fieldPath === 'claimState'
+    ))).toEqual([]);
 
     const seen = [];
     let cursor = null;
     for (let page = 0; page < 10000; page++) {
       let query = db.collection('spots')
         .where('status', '==', 'occupied')
+        .where('claimState', '==', 'arrived_pending_outcome')
         .orderBy(FieldPath.documentId())
         .limit(2);
       if (cursor) query = query.startAfter(cursor);
@@ -666,6 +673,7 @@ describe('cleanupAbandonedArrivedHandoffs scheduled run', () => {
     expect(seen).toContain(missingId);
     expect(seen).toContain(stampedId);
     expect(seen.indexOf(missingId)).toBeLessThan(seen.indexOf(stampedId));
+    expect(seen).not.toContain(terminalId);
   });
 
   it('counts an eligible Ping with no claimer as an error and does not write', async () => {
@@ -675,5 +683,149 @@ describe('cleanupAbandonedArrivedHandoffs scheduled run', () => {
     expect(plain(await readSpot(id))).toEqual(plain(data));
     const feedback = await db.collection('spotFeedback').where('spotId', '==', id).get();
     expect(feedback.size).toBe(0);
+  });
+});
+
+describe('R7 historical cleanup query reads', () => {
+  const spots = db.collection('r7HistorySpots');
+  const feedback = db.collection('r7HistoryFeedback');
+  const lock = db.doc(`users/r7_${RUN}/activeIncomingClaims/current`);
+
+  afterEach(async () => {
+    const writer = db.bulkWriter();
+    for (const collection of [spots, feedback]) {
+      for (const doc of (await collection.get()).docs) writer.delete(doc.ref);
+    }
+    writer.delete(lock);
+    await writer.close();
+  });
+
+  function measured(afterQuery = async () => {}) {
+    const reads = { queryCalls: 0, returned: 0, historicalReturned: 0, transactionReads: 0 };
+    let injected = false;
+    const wrap = query => ({
+      where: (...args) => wrap(query.where(...args)),
+      orderBy: (...args) => wrap(query.orderBy(...args)),
+      limit: (...args) => wrap(query.limit(...args)),
+      startAfter: (...args) => wrap(query.startAfter(...args)),
+      get: async () => {
+        const snap = await query.get();
+        reads.queryCalls++;
+        reads.returned += snap.size;
+        reads.historicalReturned += snap.docs.filter(doc => doc.id.startsWith('history_')).length;
+        if (!injected) { injected = true; await afterQuery(); }
+        return snap;
+      },
+    });
+    const adapter = {
+      collection: name => {
+        if (name === 'spots') return wrap(spots);
+        if (name === 'spotFeedback') return feedback;
+        throw new Error('Unexpected collection in isolated cleanup fixture');
+      },
+      bulkWriter: () => db.bulkWriter(),
+      runTransaction: callback => db.runTransaction(async tx => {
+        const get = tx.get;
+        tx.get = async function (...args) { reads.transactionReads++; return get.apply(this, args); };
+        try { return await callback(tx); } finally { tx.get = get; }
+      }),
+    };
+    return { adapter, reads };
+  }
+
+  function hourly(adapter) {
+    const source = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
+    const start = source.indexOf('function isDurableArrivedPendingOutcome');
+    const end = source.indexOf('// S-SPOT-1:', start);
+    return new Function('db', 'Timestamp', 'onSchedule', 'isTimestampLike', 'console', 'exports',
+      source.slice(start, end) + ';return exports.cleanupExpiredSpotsHourly;')(
+      adapter, { now: () => Timestamp.fromMillis(NOW) }, (_options, run) => run,
+      require('./abandonedArrivalCleanup').isTimestampLike, { log: () => {} }, {},
+    );
+  }
+
+  it('R7 excludes terminal history on repeated passes without losing legacy expiry or pagination', async () => {
+    const rows = new Map();
+    const expired = { expiresAt: Timestamp.fromMillis(NOW - 1000) };
+    for (let i = 0; i < 600; i++) rows.set(`history_${String(i).padStart(4, '0')}`, {
+      ...expired, status: 'occupied', claimState: i % 2 ? 'unconfirmed' : 'completed_success',
+      arrivedAt: Timestamp.fromMillis(NOW - TWO_HOURS_MS - 1),
+    });
+    for (let i = 0; i < 205; i++) rows.set(`pending_${String(i).padStart(4, '0')}`, {
+      ...expired, status: 'occupied', claimState: 'arrived_pending_outcome', arrivedAt: Timestamp.fromMillis(NOW),
+    });
+    for (let i = 0; i < 3; i++) rows.set(`stale_${i}`, {
+      ...expired, status: 'occupied', claimState: 'arrived_pending_outcome',
+      arrivedAt: Timestamp.fromMillis(NOW - TWO_HOURS_MS - 1), finderId: 'finder', interestedUserId: `claimer_${i}`,
+    });
+    rows.set('failed_pending', { ...rows.get('stale_0'), interestedUserId: 'failed' });
+    rows.set('malformed_pending', { ...rows.get('pending_0000'), arrivedAt: 'invalid' });
+    rows.set('missing_arrival_pending', { ...expired, status: 'occupied', claimState: 'arrived_pending_outcome' });
+    rows.set('null_arrival_pending', { ...rows.get('pending_0000'), arrivedAt: null });
+    const deleted = ['expired', 'missing_status', 'legacy_missing_state', 'legacy_heading', 'unknown_state', 'malformed_terminal'];
+    rows.set('expired', { ...expired, status: 'available' });
+    rows.set('missing_status', { ...expired });
+    rows.set('legacy_missing_state', { ...expired, status: 'occupied' });
+    rows.set('legacy_heading', { ...expired, status: 'occupied', claimState: 'heading' });
+    rows.set('unknown_state', { ...expired, status: 'occupied', claimState: 'unknown' });
+    rows.set('malformed_terminal', { ...expired, status: 'occupied', claimState: 'completed_success', arrivedAt: 'invalid' });
+    rows.set('active', { status: 'available', expiresAt: Timestamp.fromMillis(NOW + 1000) });
+    rows.set('missing_expiry', { status: 'available' });
+    rows.set('malformed_expiry', { status: 'available', expiresAt: 'invalid' });
+    const writer = db.bulkWriter();
+    for (const [id, data] of rows) writer.set(spots.doc(id), data);
+    writer.set(feedback.doc('failed_pending_failed'), { outcome: 'failed' });
+    writer.set(lock, { spotId: 'stale_0', claimGenerationId: 'kept' });
+    await writer.close();
+    const lockBefore = (await lock.get()).data();
+    // A tempting inequality is not legacy-complete: missing status is absent.
+    expect((await spots.where('status', '!=', 'occupied').get()).docs.map(doc => doc.id)).not.toContain('missing_status');
+    const passes = {};
+    for (const name of ['hourlyFirst', 'hourlySecond']) {
+      const pass = measured();
+      await hourly(pass.adapter)();
+      passes[name] = { ...pass.reads };
+    }
+    for (const id of deleted) expect((await spots.doc(id).get()).exists).toBe(false);
+    expect((await spots.get()).size).toBe(rows.size - deleted.length);
+    const beforeArrival = new Map((await spots.get()).docs.map(doc => [doc.id, doc.data()]));
+    for (const name of ['abandonedFirst', 'abandonedSecond']) {
+      const pass = measured();
+      const counts = await sweepAbandonedArrivedHandoffs(pass.adapter, NOW);
+      passes[name] = { ...pass.reads, converted: counts.converted, errors: counts.error };
+    }
+    const after = await spots.get();
+    expect(after.size).toBe(beforeArrival.size);
+    for (const doc of after.docs) {
+      if (doc.id.startsWith('stale_')) expect(doc.data()).toEqual({ ...beforeArrival.get(doc.id), claimState: 'unconfirmed' });
+      else expect(doc.data()).toEqual(beforeArrival.get(doc.id));
+    }
+    expect((await feedback.get()).size).toBe(4);
+    expect((await feedback.doc('failed_pending_failed').get()).data()).toEqual({ outcome: 'failed' });
+    expect((await lock.get()).data()).toEqual(lockBefore);
+    expect(passes.abandonedFirst.converted).toBe(3);
+    expect(passes.abandonedSecond.converted).toBe(0);
+    expect(passes.abandonedFirst.errors + passes.abandonedSecond.errors).toBe(0);
+    console.log('R7_METRICS ' + JSON.stringify({ fixtures: rows.size, deleted: deleted.length, passes }));
+    // This is intentionally red against the original broad occupied query.
+    expect(passes.abandonedFirst.historicalReturned).toBe(0);
+    expect(passes.abandonedSecond.historicalReturned).toBe(0);
+    expect(passes.abandonedFirst.queryCalls).toBe(2);
+    expect(passes.abandonedSecond.queryCalls).toBe(2);
+  });
+
+  it('R7 revalidates a terminal transition after query and advances past a retained page', async () => {
+    const original = { status: 'occupied', claimState: 'arrived_pending_outcome', arrivedAt: Timestamp.fromMillis(NOW - TWO_HOURS_MS - 1), finderId: 'finder', interestedUserId: 'claimer' };
+    await spots.doc('a').set(original);
+    await spots.doc('b').set(original);
+    const pass = measured(() => spots.doc('a').update({ claimState: 'completed_success' }));
+    const counts = await sweepAbandonedArrivedHandoffs(pass.adapter, NOW, { pageSize: 1 });
+    expect(counts.converted).toBe(1);
+    expect(counts.error).toBe(0);
+    expect((await spots.doc('a').get()).data()).toEqual({ ...original, claimState: 'completed_success' });
+    expect((await spots.doc('b').get()).data()).toEqual({ ...original, claimState: 'unconfirmed' });
+    expect((await feedback.doc('a_claimer').get()).exists).toBe(false);
+    expect((await feedback.doc('b_claimer').get()).data().outcome).toBe('unconfirmed');
+    expect(pass.reads.queryCalls).toBe(3);
   });
 });

@@ -179,6 +179,10 @@ async function sweepAbandonedArrivedHandoffs(db, nowMs, options = {}) {
   for (let page = 0; page < MAX_PAGES; page++) {
     let query = db.collection('spots')
       .where('status', '==', 'occupied')
+      // Only this lifecycle can be eligible. Keep the timestamp check in the
+      // transaction: legacy/malformed pending arrivals remain protected.
+      // Equality index merging preserves the document-id cursor; no new index.
+      .where('claimState', '==', 'arrived_pending_outcome')
       .orderBy(FieldPath.documentId())
       .limit(pageSize);
     if (cursor) query = query.startAfter(cursor);
