@@ -340,12 +340,102 @@ describe('R2 finder cancellation lifecycle emulator', () => {
 
   it.each(['arrived_pending_outcome', 'completed_success', 'unconfirmed'])('retries against a fresh %s transition', async (claimState) => {
     const spotId = ids(), original = await seed(spotId), lock = await lockOf('claimer-1');
+    const finderBefore = (await db.collection('users').doc(FINDER).get()).data();
     const transition = { status: 'occupied', claimState, arrivedAt: Timestamp.fromMillis(STARTED) };
-    expect(await finderCancelSpot(request(confirmed({ spotId })), {
-      db, checkRateLimit: async () => {}, allowTestHooks: true,
-      afterReads: async () => db.collection('spots').doc(spotId).update(transition),
-    })).toEqual({ outcome: 'stale' });
+
+    // SDK 9.2.0 rollback() resolves before its rollback RPC completes. Observe
+    // that real RPC's acknowledgement; throwing ABORTED alone is not a lock-
+    // release barrier. All SDK requests, reads and transactions below are real.
+    const deferred = () => {
+      let resolve, reject;
+      const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+      promise.catch(() => {}); // A failure may precede the retry's waiter.
+      return { promise, resolve, reject };
+    };
+    const rolledBack = deferred(), transitioned = deferred();
+    const order = [], snapshots = [];
+    const retryableAbort = Object.assign(new Error('Test-injected ABORTED after real transaction reads'), { code: 10 });
+    let attempts = 0, aborted = false, rollbackMatches = false, firstTransaction, firstTransactionId;
+    const realRequest = db.request.bind(db), realRunTransaction = db.runTransaction.bind(db);
+    const requestSpy = vi.spyOn(db, 'request').mockImplementation((method, payload, ...rest) => {
+      const pending = realRequest(method, payload, ...rest);
+      if (method === 'rollback' && firstTransactionId) {
+        rollbackMatches = Buffer.from(payload.transaction).equals(Buffer.from(firstTransactionId));
+        pending.then(() => {
+          order.push('rollback-acknowledged');
+          rolledBack.resolve();
+        }, rolledBack.reject);
+      }
+      return pending;
+    });
+    const transactionSpy = vi.spyOn(db, 'runTransaction').mockImplementation((callback, ...options) =>
+      realRunTransaction(async (tx) => {
+        const attempt = ++attempts;
+        if (attempt === 1) firstTransaction = tx;
+        // The SDK may retry before rollback's RPC returns. Wait BEFORE any
+        // read in the next attempt, so the external writer cannot deadlock.
+        if (attempt > 1) await transitioned.promise;
+        const realGet = tx.get;
+        tx.get = async function (ref, ...args) {
+          const snap = await realGet.call(this, ref, ...args);
+          if (ref.path === `spots/${spotId}`) {
+            snapshots.push({ attempt, data: snap.data() });
+            order.push(attempt === 1 ? 'original-read' : 'fresh-read');
+          }
+          return snap;
+        };
+        try {
+          return await callback(tx);
+        } catch (error) {
+          if (attempt === 1 && error === retryableAbort) aborted = true;
+          throw error;
+        } finally {
+          tx.get = realGet;
+        }
+      }, ...options));
+    const externalTransition = (async () => {
+      await rolledBack.promise;
+      // A successful rollback RPC for the original ID plus a committed write
+      // establishes release; no timing sleep or expiry is used as evidence.
+      expect(rollbackMatches).toBe(true);
+      const result = await db.collection('spots').doc(spotId).update(transition);
+      expect(result.writeTime).toBeDefined();
+      order.push('transition-committed');
+      transitioned.resolve();
+    })();
+    externalTransition.catch(transitioned.reject);
+    try {
+      const cancellation = finderCancelSpot(request(confirmed({ spotId })), {
+        db, checkRateLimit: async () => {}, allowTestHooks: true,
+        afterReads: async () => {
+          expect(snapshots).toEqual([{ attempt: 1, data: original }]);
+          // Pinned SDK transaction ID from the real first read. Never log it.
+          firstTransactionId = await firstTransaction._transactionIdPromise;
+          expect(Buffer.from(firstTransactionId).length).toBeGreaterThan(0);
+          order.push('abort-injected');
+          throw retryableAbort;
+        },
+      });
+      cancellation.then(() => {
+        if (!aborted) rolledBack.reject(new Error('No first-attempt abort was observed'));
+      }, rolledBack.reject);
+      const [called, written] = await Promise.allSettled([cancellation, externalTransition]);
+      if (written.status === 'rejected') throw written.reason;
+      if (called.status === 'rejected') throw called.reason;
+      expect(called.value).toEqual({ outcome: 'stale' });
+      expect(aborted).toBe(true);
+      expect(attempts).toBe(2);
+      expect(snapshots).toEqual([
+        { attempt: 1, data: original },
+        { attempt: 2, data: { ...original, ...transition } },
+      ]);
+      expect(order).toEqual(['original-read', 'abort-injected', 'rollback-acknowledged', 'transition-committed', 'fresh-read']);
+    } finally {
+      transactionSpy.mockRestore();
+      requestSpy.mockRestore();
+    }
     await noCancellationEffects(spotId, { ...original, ...transition }, lock);
+    expect((await db.collection('users').doc(FINDER).get()).data()).toEqual(finderBefore);
   });
 
   it.each(['committed', 'heading'])('cancels an eligible %s claim once', async (claimState) => {
