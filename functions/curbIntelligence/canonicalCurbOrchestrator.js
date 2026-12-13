@@ -1,7 +1,7 @@
 'use strict';
 const { classifyRegulationCoverage } = require('./regulationCoverage');
 
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const {
   OVERALL_DEADLINE_MS,
   childBudgetMs,
@@ -30,8 +30,6 @@ const {
   proveCanonicalCurbIdentity,
   hasCanonicalCurbIdentityProof,
 } = require('./canonicalCurbIdentityProof');
-
-const defaultInFlight = new Map();
 
 const unsupported = reason => ({ protocolVersion: 2, status: 'unsupported', reason });
 
@@ -66,14 +64,6 @@ function validRequest(request) {
     && (request.candidateToken === undefined
       || (typeof request.candidateToken === 'string'
         && request.candidateToken.length <= SIDE_CONFIRMATION_TOKEN_MAX_LENGTH));
-}
-
-function requestKey(request) {
-  return createHash('sha256').update(JSON.stringify({
-    protocolVersion: request.protocolVersion,
-    location: request.location,
-    candidateToken: request.candidateToken || null,
-  })).digest('hex');
 }
 
 function emit(telemetry, event, payload) {
@@ -490,13 +480,6 @@ async function runBoundedSourceThenCanonical(request, dependencies) {
   return result;
 }
 
-function inFlightReusable(existing) {
-  if (!existing || typeof existing.then !== 'function') return false;
-  if (existing.signal?.aborted) return false;
-  if (Number.isFinite(existing.deadlineAt) && Date.now() >= existing.deadlineAt) return false;
-  return true;
-}
-
 async function runCanonicalCurbOrchestrator(request, dependencies = {}) {
   if (request?.protocolVersion !== 2) return null;
   if (!validRequest(request)) return unsupported('location_quality');
@@ -516,21 +499,16 @@ async function runCanonicalCurbOrchestrator(request, dependencies = {}) {
     safe.persistToken = ownedDeadline.persistToken;
     safe.persistAllowed = ownedDeadline.persistAllowed;
   }
-  const inFlight = safe.inFlight || defaultInFlight;
-  const key = requestKey(request);
-  const existing = inFlight.get(key);
-  if (inFlightReusable(existing)) return existing;
-  const pending = (typeof safe.fetchFn === 'function'
-    ? runBoundedSourceThenCanonical(request, safe)
-    : boundedExecute(request, safe)
-  ).finally(() => {
-    if (inFlight.get(key) === pending) inFlight.delete(key);
+  // A pending pipeline owns caller attribution, publication permission and a
+  // request deadline. Reuse completed canonical data through readCanonicalCache,
+  // never another request's pending pipeline or lifecycle.
+  try {
+    return await (typeof safe.fetchFn === 'function'
+      ? runBoundedSourceThenCanonical(request, safe)
+      : boundedExecute(request, safe));
+  } finally {
     ownedDeadline?.dispose();
-  });
-  pending.deadlineAt = safe.deadlineAt;
-  pending.signal = safe.signal;
-  inFlight.set(key, pending);
-  return pending;
+  }
 }
 
 module.exports = {

@@ -336,21 +336,21 @@ describe('runCanonicalCurbOrchestrator', () => {
     expect(deps.persistCanonicalCurb).not.toHaveBeenCalled();
   });
 
-  it('deduplicates concurrent identical requests and performs no retry', async () => {
+  it('runs concurrent identical requests independently and performs no retry', async () => {
     let release;
     const resolution = new Promise(resolve => { release = resolve; });
     const deps = dependencies({ resolveCanonicalCurb: vi.fn(() => resolution) });
 
     const first = runCanonicalCurbOrchestrator(request(), deps);
     const second = runCanonicalCurbOrchestrator(request(), deps);
-    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
     release(authenticPrimary);
 
     await expect(Promise.all([first, second])).resolves.toEqual([
       expect.objectContaining({ status: 'high_confidence' }),
       expect.objectContaining({ status: 'high_confidence' }),
     ]);
-    expect(deps.loadCanonicalRules).toHaveBeenCalledOnce();
+    expect(deps.loadCanonicalRules).toHaveBeenCalledTimes(2);
   });
 
   it('ends the entire orchestration by eight seconds without retrying or starting sources', async () => {
@@ -381,7 +381,7 @@ describe('runCanonicalCurbOrchestrator', () => {
 
 // Public-computation lifecycle contracts only: no account, auth decision,
 // candidate proof, credentials or external transport participates in these cases.
-describe('T937C shared public work lifecycle contract', () => {
+describe('T937C lifecycle scenarios under approved T937F independent requests', () => {
   let workers, controllers, pending;
   const deferred = () => {
     let resolve, reject;
@@ -423,21 +423,21 @@ describe('T937C shared public work lifecycle contract', () => {
     const context = scope(deps);
     const first = track(runCanonicalCurbOrchestrator(request(), context.deps));
     const second = track(runCanonicalCurbOrchestrator(request(), context.deps));
-    expect(deps.inFlight.size).toBe(1);
+    expect(deps.inFlight.size).toBe(0);
     worker.resolve(authenticPrimary);
     expect((await Promise.all([first.result, second.result])).map(value => value.status)).toEqual(['high_confidence', 'high_confidence']);
     expect(deps.inFlight.size).toBe(0);
-    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
-    expect((await runCanonicalCurbOrchestrator(request(), context.deps)).status).toBe('high_confidence');
     expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect((await runCanonicalCurbOrchestrator(request(), context.deps)).status).toBe('high_confidence');
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(3);
     expect(deps.inFlight.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('cleans failed shared work, returns a coarse error and permits a fresh attempt', async () => {
+  it('cleans failed independent work, returns a coarse error and permits a fresh attempt', async () => {
     const worker = deferred();
     const deps = dependencies({ resolveCanonicalCurb: vi.fn().mockImplementationOnce(() => worker.promise)
-      .mockResolvedValue(authenticPrimary) });
+      .mockImplementationOnce(() => worker.promise).mockResolvedValue(authenticPrimary) });
     const context = scope(deps);
     const first = track(runCanonicalCurbOrchestrator(request(), context.deps));
     const second = track(runCanonicalCurbOrchestrator(request(), context.deps));
@@ -449,7 +449,7 @@ describe('T937C shared public work lifecycle contract', () => {
     expect(deps.inFlight.size).toBe(0);
     expect(deps.loadCanonicalRules).not.toHaveBeenCalled();
     expect((await runCanonicalCurbOrchestrator(request(), context.deps)).status).toBe('high_confidence');
-    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -467,7 +467,7 @@ describe('T937C shared public work lifecycle contract', () => {
       cancelledStatus: results[cancelled].status, otherStatus: results[1 - cancelled].status }).toEqual({
       cancelledSettled: true, otherSettled: false, cancelledStatus: 'unsupported', otherStatus: 'high_confidence',
     });
-    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
     expect(deps.inFlight.size).toBe(0);
   });
 
@@ -485,11 +485,11 @@ describe('T937C shared public work lifecycle contract', () => {
       expiredStatus: results[expired].status, liveStatus: results[1 - expired].status }).toEqual({
       expiredSettled: true, liveSettled: false, expiredStatus: 'unsupported', liveStatus: 'high_confidence',
     });
-    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
     expect(deps.inFlight.size).toBe(0);
   });
 
-  it('cleans every internally allocated request timer when shared work finishes', async () => {
+  it('cleans every internally allocated request timer when independent work finishes', async () => {
     const worker = deferred();
     const deps = dependencies({ resolveCanonicalCurb: vi.fn(() => worker.promise) });
     const first = track(runCanonicalCurbOrchestrator(request(), deps));
@@ -509,16 +509,188 @@ describe('T937C shared public work lifecycle contract', () => {
     first.controller.abort();
     expect((await oldRequest.result).status).toBe('unsupported');
     const replacement = track(runCanonicalCurbOrchestrator(request(), scope(deps).deps));
-    const entry = [...deps.inFlight.values()][0];
+    expect(deps.inFlight.size).toBe(0);
     oldWorker.resolve(authenticPrimary);
     await vi.advanceTimersByTimeAsync(0);
-    expect([...deps.inFlight.values()]).toEqual([entry]);
+    expect([...deps.inFlight.values()]).toEqual([]);
     expect(replacement.settled()).toBe(false);
     expect(deps.loadCanonicalRules).not.toHaveBeenCalled();
     newWorker.resolve(authenticPrimary);
     expect((await replacement.result).status).toBe('high_confidence');
     expect(deps.inFlight.size).toBe(0);
     expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// Both historical registry configurations are retained. T937D preserves the
+// original 1-versus-2 comparison; Architecture A ignores either registry.
+describe('T937D performance compatibility checkpoint', () => {
+  it.each([true, false])('counts publication-mode work with shared registry=%s', async shared => {
+    const registry = new Map();
+    const resolve = vi.fn(async () => authenticPrimary);
+    const load = vi.fn(async () => ({ state: 'complete', selected: selectedRules,
+      sources: { dot: { state: 'complete' } } }));
+    const persist = vi.fn(async () => ({ success: true }));
+    const first = dependencies({ resolveCanonicalCurb: resolve, loadCanonicalRules: load,
+      persistCanonicalCurb: persist, publishUserResolution: true, inFlight: registry,
+      signal: new AbortController().signal, deadlineAt: Date.now() + OVERALL_DEADLINE_MS,
+      persistAllowed: () => true });
+    const second = { ...first, inFlight: shared ? registry : new Map(),
+      signal: new AbortController().signal };
+    const results = await Promise.all([
+      runCanonicalCurbOrchestrator(request(), first),
+      runCanonicalCurbOrchestrator(request(), second),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['high_confidence', 'high_confidence']);
+    const expected = 2;
+    expect(resolve).toHaveBeenCalledTimes(expected);
+    expect(load).toHaveBeenCalledTimes(expected);
+    expect(persist).toHaveBeenCalledTimes(expected);
+    expect(first.inFlight.size).toBe(0);
+    expect(second.inFlight.size).toBe(0);
+  });
+});
+
+describe('T937F independent request compatibility', () => {
+  let workers, pending, controllers;
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise(yes => { resolve = yes; });
+    const worker = { promise, resolve };
+    workers.push(worker);
+    return worker;
+  };
+  const track = promise => { pending.push(promise); return promise; };
+  beforeEach(() => {
+    workers = []; pending = []; controllers = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T15:00:00Z'));
+  });
+  afterEach(async () => {
+    controllers.forEach(controller => controller.abort());
+    workers.forEach(worker => worker.resolve({ state: 'UNSUPPORTED', reasons: ['fixture_cleanup'] }));
+    await Promise.allSettled(pending);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('lets a later identical request finish before the earlier worker', async () => {
+    const firstWorker = deferred(), secondWorker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn()
+      .mockImplementationOnce(() => firstWorker.promise)
+      .mockImplementationOnce(() => secondWorker.promise) });
+    let firstSettled = false;
+    const first = track(runCanonicalCurbOrchestrator(request(), deps).then(result => {
+      firstSettled = true; return result;
+    }));
+    const second = track(runCanonicalCurbOrchestrator(request(), deps));
+    secondWorker.resolve(authenticPrimary);
+    expect((await second).status).toBe('high_confidence');
+    expect(firstSettled).toBe(false);
+    firstWorker.resolve(authenticPrimary);
+    expect((await first).status).toBe('high_confidence');
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(deps.loadCanonicalRules).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps completed cache hits and response negotiation independent', async () => {
+    const proofs = [function3c(), function3c()];
+    const deps = dependencies({
+      resolveCanonicalCurb: vi.fn(async () => authenticPrimary),
+      blockfaceResolver: proofs[0].blockfaceResolver,
+      readCanonicalCache: vi.fn(async () => ({ hit: true, publicSegment: {
+        segmentId: publicCurbKey(authenticPrimary.identity), streetName: 'MARAN PLACE',
+        sideLabel: 'North', ruleSummary: { cleaningAvailable: false, rulesResolved: true },
+      } })),
+      publishUserResolution: true,
+    });
+    const [legacy, extended] = await Promise.all([
+      track(runCanonicalCurbOrchestrator(request(), deps)),
+      track(runCanonicalCurbOrchestrator(request({ responseVersion: 1 }), {
+        ...deps, blockfaceResolver: proofs[1].blockfaceResolver,
+      })),
+    ]);
+    expect(legacy).toMatchObject({ status: 'high_confidence' });
+    expect(legacy).not.toHaveProperty('cacheHit');
+    expect(legacy).not.toHaveProperty('responseVersion');
+    expect(extended).toMatchObject({ status: 'high_confidence', cacheHit: true, responseVersion: 1 });
+    // Production creates a private resolver per callable request; each local
+    // fixture has its own tuple memoization and must prove the identity once.
+    proofs.forEach(proof => expect(proof.transport).toHaveBeenCalledOnce());
+    expect(deps.readCanonicalCache).toHaveBeenCalledTimes(2);
+    expect(deps.loadCanonicalRules).not.toHaveBeenCalled();
+    expect(deps.persistCanonicalCurb).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps publication fences and failure outcomes request-owned', async () => {
+    const persist = vi.fn().mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({ success: true });
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(async () => authenticPrimary),
+      persistCanonicalCurb: persist, publishUserResolution: true, callerUid: 'synthetic-publication-caller' });
+    const results = await Promise.all([
+      track(runCanonicalCurbOrchestrator(request(), deps)),
+      track(runCanonicalCurbOrchestrator(request(), deps)),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['unsupported', 'high_confidence']);
+    expect(results[0]).toEqual({ protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' });
+    expect(persist).toHaveBeenCalledTimes(2);
+    const [first, second] = persist.mock.calls.map(([input]) => input);
+    for (const input of [first, second]) {
+      expect(input).toMatchObject({ callerUid: 'synthetic-publication-caller', allowUserPublication: true,
+        deadlineAt: Date.now() + OVERALL_DEADLINE_MS });
+      expect(input.topologyResult).toBe(authenticPrimary);
+      expect(input.selectedRules.rules).toEqual(selectedRules.rules);
+      expect(input.persistAllowed(input.persistToken)).toBe(true);
+    }
+    expect(first.signal).not.toBe(second.signal);
+    expect(first.persistToken).not.toBe(second.persistToken);
+    expect(first.persistAllowed(second.persistToken)).toBe(false);
+    expect(second.persistAllowed(first.persistToken)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cancels delayed publication without cancelling another request or permitting a late mock write', async () => {
+    const gates = [deferred(), deferred()], entered = [deferred(), deferred()];
+    const written = [];
+    let attempt = 0;
+    const persist = vi.fn(async input => {
+      const index = attempt++;
+      entered[index].resolve();
+      await gates[index].promise;
+      if (input.signal.aborted || !input.persistAllowed(input.persistToken)) return { success: false };
+      written.push(index);
+      return { success: true };
+    });
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(async () => authenticPrimary),
+      persistCanonicalCurb: persist, publishUserResolution: true });
+    const signals = [new AbortController(), new AbortController()];
+    controllers.push(...signals);
+    const removed = signals.map(controller => vi.spyOn(controller.signal, 'removeEventListener'));
+    const results = signals.map(controller => track(runCanonicalCurbOrchestrator(request(), {
+      ...deps, signal: controller.signal,
+    })));
+    await Promise.all(entered.map(worker => worker.promise));
+    signals[0].abort();
+    expect((await results[0]).status).toBe('unsupported');
+    gates[1].resolve();
+    expect((await results[1]).status).toBe('high_confidence');
+    gates[0].resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(written).toEqual([1]);
+    expect(persist).toHaveBeenCalledTimes(2);
+    removed.forEach(spy => { expect(spy).toHaveBeenCalledTimes(1); spy.mockRestore(); });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not read or mutate an obsolete injected in-flight registry', async () => {
+    const registry = new Map([['unrelated-entry', Promise.resolve('unrelated-result')]]);
+    const methods = ['get', 'set', 'delete'].map(method => vi.spyOn(registry, method));
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(async () => authenticPrimary), inFlight: registry });
+    expect((await track(runCanonicalCurbOrchestrator(request(), deps))).status).toBe('high_confidence');
+    methods.forEach(spy => { expect(spy).not.toHaveBeenCalled(); spy.mockRestore(); });
+    expect(registry.size).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 });
