@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeSafeUntil } from './streetIntelligence';
+import { computeSafeUntil, nextStreetGuidanceBoundary } from './streetIntelligence';
 import { formatMeterWindowLabel, formatMaxStay, formatMeterStatus, isMeterWindowActive } from './streetIntelMeter';
 import { countUsableStreetIntelligence, shouldCallEmptyCacheRefresh } from './streetIntelRefresh';
 
@@ -70,6 +70,25 @@ describe('meter copy and SAFE UNTIL isolation', () => {
 
 describe('R8 NYC meter calendar occurrences', () => {
   const night = { side: 'West', days: ['Mon'], startTime: '22:00', endTime: '06:00' };
+  it.each(['UTC', 'America/Los_Angeles', 'Asia/Tokyo'])('T936E dates a multiday adjoining end on a %s device', zone => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = zone;
+      const windows = [night,
+        { ...night, days: ['Tue'], startTime: '06:00', endTime: '20:00' },
+        { ...night, days: ['Tue'], startTime: '20:00', endTime: '06:00' }];
+      expect(formatMeterStatus(windows, new Date('2026-12-08T02:00:00-05:00')))
+        .toBe('Meter active · until Wed, Dec 9 at 6 AM');
+      expect(formatMeterStatus([night], new Date('2026-12-07T23:00:00-05:00'))).toBe('Meter active · until 6 AM');
+      expect(formatMeterStatus(METER, new Date('2026-12-07T10:00:00-05:00'))).toBe('Meter active · until 7 PM');
+    } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+  });
+
+  it.each([undefined, null, 'Mon', 42, [], ['Mon', 'Bogus']])('T936E invalid weekdays %j cannot replace a valid next boundary', days => {
+    const invalid = { ...night, days, startTime: '21:59', endTime: '23:00' };
+    expect(nextStreetGuidanceBoundary([invalid as unknown as typeof night, night], 'West', new Date('2026-12-07T21:58:00-05:00')))
+      .toBe(new Date('2026-12-07T22:00:00-05:00').getTime());
+  });
   it.each([
     ['2026-12-07T02:00:00-05:00', false],
     ['2026-12-07T21:59:59-05:00', false],

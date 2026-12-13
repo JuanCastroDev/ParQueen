@@ -339,6 +339,9 @@ export function nextStreetGuidanceBoundary(schedules: CleaningSchedule[], side: 
   let next = uniqueNYCInstant(addNYCDateKeyDays(today, 1), '00:00').getTime();
   for (const schedule of schedules) {
     if (schedule.side !== side || !schedule.startTime || !schedule.endTime) continue;
+    // Legacy/optional meter weekdays must not prevent other valid clocks from
+    // being scheduled. The meter evaluator keeps their presentation uncertain.
+    if (!Array.isArray(schedule.days) || !schedule.days.length || schedule.days.some(day => !DAY_NAMES.includes(day))) continue;
     const overnight = parseMinutes(schedule.endTime) < parseMinutes(schedule.startTime);
     for (const offset of [-1, 0, 1]) {
       const startKey = addNYCDateKeyDays(today, offset);

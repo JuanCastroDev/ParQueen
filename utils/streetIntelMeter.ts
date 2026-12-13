@@ -79,7 +79,13 @@ export function formatMeterStatus(windows: MeterWindow[], now: Date = new Date()
   if (activity.active) {
     if (!activity.end) return 'Meter active';
     const minutes = nycMinutesSinceMidnight(activity.end);
-    return `Meter active · until ${formatClock(`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`)}`;
+    // A merged interval may end after an earlier occurrence of this clock time.
+    // Qualify that civil date, using the card's existing explicit-NYC date copy.
+    const nextClockDate = addNYCDateKeyDays(toNYCDateKey(now), minutes < nycMinutesSinceMidnight(now) ? 1 : 0);
+    const day = toNYCDateKey(activity.end) > nextClockDate
+      ? activity.end.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }) + ' at '
+      : '';
+    return `Meter active · until ${day}${formatClock(`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`)}`;
   }
   if (windows.length && !activity.uncertain) return 'Meter not active right now';
   return 'Metered parking';
