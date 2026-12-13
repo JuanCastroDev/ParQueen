@@ -1,5 +1,5 @@
 import { formatDaysLabel } from './streetIntelDays';
-import { nycMinutesSinceMidnight, nycWeekday } from './streetIntelligence';
+import { addNYCDateKeyDays, nycMinutesSinceMidnight, toNYCDateKey, uniqueNYCInstant, weekdayOfNYCDateKey } from './streetIntelligence';
 
 export interface MeterWindow {
   side: string;
@@ -9,6 +9,7 @@ export interface MeterWindow {
 }
 
 function formatClock(time: string): string {
+  if (clockMinutes(time) === null) return typeof time === 'string' && time ? time : '—';
   const [hourText, minuteText] = time.split(':');
   const hour = Number(hourText);
   const minute = Number(minuteText);
@@ -18,30 +19,69 @@ function formatClock(time: string): string {
   return minute === 0 ? `${displayHour} ${ampm}` : `${displayHour}:${String(minute).padStart(2, '0')} ${ampm}`;
 }
 
+function clockMinutes(time: string): number | null {
+  if (typeof time !== 'string' || !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const [hour, minute] = time.split(':').map(Number);
+  return hour * 60 + minute;
+}
+
 export function formatMeterWindowLabel(window: MeterWindow): string {
   const days = formatDaysLabel(window.days);
   return `${days} · ${formatClock(window.startTime)}–${formatClock(window.endTime)}`;
 }
 
+function meterActivity(windows: MeterWindow[], now: Date): { active: boolean; uncertain: boolean; end: Date | null } {
+  if (!Number.isFinite(now.getTime())) return { active: false, uncertain: true, end: null };
+  const today = toNYCDateKey(now);
+  const intervals: Array<{ start: number; end: number }> = [];
+  let uncertain = false;
+  for (const window of windows) {
+    const start = clockMinutes(window.startTime), end = clockMinutes(window.endTime);
+    if (start === null || end === null || start === end || !Array.isArray(window.days) || !window.days.length
+      || window.days.some(day => !['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].includes(day))) {
+      uncertain = true;
+      continue;
+    }
+    // An occurrence belongs to its start date. Tomorrow also supplies windows
+    // adjoining an active overnight occurrence; never add a fixed 24 hours.
+    for (const offset of [-1, 0, 1]) {
+      const key = addNYCDateKeyDays(today, offset);
+      if (!window.days.includes(weekdayOfNYCDateKey(key))) continue;
+      try {
+        intervals.push({
+          start: uniqueNYCInstant(key, window.startTime).getTime(),
+          end: uniqueNYCInstant(addNYCDateKeyDays(key, end < start ? 1 : 0), window.endTime).getTime(),
+        });
+      } catch { uncertain = true; } // Same fail-closed DST semantics as restrictions.
+    }
+  }
+  const active = intervals.filter(interval => interval.start <= now.getTime() && now.getTime() < interval.end);
+  if (!active.length) return { active: false, uncertain, end: null };
+  let end = Math.max(...active.map(interval => interval.end));
+  // Include overlapping/adjoining windows, independent of source order.
+  for (let i = 0; i < intervals.length; i++) {
+    const extended = Math.max(end, ...intervals.filter(interval => interval.start <= end).map(interval => interval.end));
+    if (extended === end) break;
+    end = extended;
+  }
+  // Do not invent an end for an unresolved or continuously tiled schedule
+  // extending past this bounded calendar horizon.
+  return { active: true, uncertain, end: uncertain || toNYCDateKey(new Date(end)) >= addNYCDateKeyDays(today, 2)
+    ? null : new Date(end) };
+}
+
 export function isMeterWindowActive(window: MeterWindow, now: Date = new Date()): boolean {
-  const today = nycWeekday(now);
-  if (!window.days.includes(today)) return false;
-  const nowMinutes = nycMinutesSinceMidnight(now);
-  const [sh, sm] = window.startTime.split(':').map(Number);
-  const [eh, em] = window.endTime.split(':').map(Number);
-  if (![sh, sm, eh, em].every(Number.isFinite)) return false;
-  const start = sh * 60 + sm;
-  const end = eh * 60 + em;
-  if (end < start) return nowMinutes >= start || nowMinutes < end;
-  return nowMinutes >= start && nowMinutes < end;
+  return meterActivity([window], now).active;
 }
 
 export function formatMeterStatus(windows: MeterWindow[], now: Date = new Date()): string {
-  if (windows.some(window => isMeterWindowActive(window, now))) {
-    const active = windows.find(window => isMeterWindowActive(window, now));
-    return active ? `Meter active · until ${formatClock(active.endTime)}` : 'Metered parking';
+  const activity = meterActivity(windows, now);
+  if (activity.active) {
+    if (!activity.end) return 'Meter active';
+    const minutes = nycMinutesSinceMidnight(activity.end);
+    return `Meter active · until ${formatClock(`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`)}`;
   }
-  if (windows.length) return 'Meter not active right now';
+  if (windows.length && !activity.uncertain) return 'Meter not active right now';
   return 'Metered parking';
 }
 

@@ -915,6 +915,63 @@ describe('T923 mounted guidance lifecycle', () => {
         vi.useRealTimers();
     });
 
+    const meterProps = (side = 'West') => ({ resolvedPublicRules: [{ ...MELVILLE_RULE, type: 'meter',
+        schedules: [{ side, days: ['Mon'], startTime: '22:00', endTime: '06:00' }] }] });
+
+    it('R8 mounted meter crosses start, NYC midnight and end with existing refresh', async () => {
+        const view = await mount(meterProps());
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        const reads = suspensionsQueryCalls.length;
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(reads);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(reads + 1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(6 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        expect(suspensionsQueryCalls).toHaveLength(reads + 1);
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+    });
+
+    it('R8 unscoped meter boundaries update without adding a timer', async () => {
+        const view = await mount(meterProps(''));
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        const timers = vi.getTimerCount();
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(vi.getTimerCount()).toBe(timers);
+    });
+
+    it.each(['focus', 'visibility', 'native'])('R8 meter recovers after background through %s', async event => {
+        const view = await mount(meterProps());
+        await flush(() => { Object.assign(docEvents, { visibilityState: 'hidden' }); docEvents.dispatchEvent(new Event('visibilitychange')); });
+        vi.setSystemTime(new Date('2026-12-08T02:00:00-05:00'));
+        await flush(() => {
+            Object.assign(docEvents, { visibilityState: 'visible' });
+            if (event === 'focus') events.dispatchEvent(new Event('focus'));
+            else if (event === 'visibility') docEvents.dispatchEvent(new Event('visibilitychange'));
+            else nativeResumes.forEach(listener => listener());
+        });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(2);
+    });
+
+    it('R8 overlapping meters remain active as individual ends pass', async () => {
+        vi.setSystemTime(new Date('2026-12-08T05:59:00-05:00'));
+        const rules = meterProps().resolvedPublicRules;
+        const view = await mount({ resolvedPublicRules: [{ ...rules[0], schedules: [
+            ...rules[0].schedules, { side: 'West', days: ['Tue'], startTime: '00:00', endTime: '08:00' },
+        ] }] });
+        const reads = suspensionsQueryCalls.length;
+        expect(renderedText(view.renderer)).toContain('Meter active · until 8 AM');
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 8 AM');
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        expect(suspensionsQueryCalls).toHaveLength(reads);
+    });
+
     it('original T922 reproduction crosses start and recovers on foreground', async () => {
         const view = await mount();
         expect(view.getResult().movementResult.activeNow).toBe(false);
