@@ -33,6 +33,7 @@ let segmentData: any = { status: 'active' };
 let streetRuleRows: { id: string; data: any }[] = [];
 interface SuspensionsQueryCall { constraints: any[] }
 let suspensionsQueryCalls: SuspensionsQueryCall[] = [];
+const ruleAcquisitionReads: string[] = [];
 
 vi.mock('firebase/firestore', () => ({
     collection: (_db: any, ...path: string[]) => ({ __col: path }),
@@ -41,6 +42,7 @@ vi.mock('firebase/firestore', () => ({
     where: (field: string, op: string, value: any) => ({ __kind: 'where', field, op, value }),
     orderBy: (field: string, dir?: string) => ({ __kind: 'orderBy', field, dir }),
     getDoc: (ref: any) => {
+        ruleAcquisitionReads.push('document');
         const path = Array.isArray(ref?.__doc) ? ref.__doc : [];
         if (path[0] === 'streetSegmentsV2') {
             return Promise.resolve({ exists: () => false, data: () => undefined });
@@ -66,6 +68,7 @@ vi.mock('firebase/firestore', () => ({
             return Promise.resolve({ docs: filtered.map(r => ({ id: r.id, data: () => r.data })) });
         }
         if (Array.isArray(q.__col) && (q.__col[q.__col.length - 1] === 'streetRules' || q.__col[q.__col.length - 1] === 'streetRulesV2')) {
+            ruleAcquisitionReads.push('rules');
             return Promise.resolve({ docs: streetRuleRows.map(r => ({ id: r.id, data: () => r.data })) });
         }
         return Promise.resolve({ docs: [] });
@@ -913,6 +916,132 @@ describe('T923 mounted guidance lifecycle', () => {
         suspensionFailure = false;
         deferredSuspensions = null;
         vi.useRealTimers();
+    });
+
+    const meterProps = (side = 'West') => ({ resolvedPublicRules: [{ ...MELVILLE_RULE, type: 'meter',
+        schedules: [{ side, days: ['Mon'], startTime: '22:00', endTime: '06:00' }] }] });
+
+    it('T936E mounted adjoining meters distinguish Wednesday end from Tuesday morning', async () => {
+        vi.setSystemTime(new Date('2026-12-08T02:00:00-05:00'));
+        const rule = meterProps().resolvedPublicRules[0];
+        const view = await mount({ resolvedPublicRules: [{ ...rule, schedules: [...rule.schedules,
+            { side: 'West', days: ['Tue'], startTime: '06:00', endTime: '20:00' },
+            { side: 'West', days: ['Tue'], startTime: '20:00', endTime: '06:00' },
+        ] }] });
+        expect(renderedText(view.renderer)).toContain('Meter active · until Wed, Dec 9 at 6 AM');
+        const reads = suspensionsQueryCalls.length;
+        await act(async () => { await vi.advanceTimersByTimeAsync(4 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until Wed, Dec 9 at 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(reads);
+    });
+
+    it.each(['response', 'saved', 'firestore'])('T936E malformed meter weekdays survive the actual %s path without breaking valid clocks', async path => {
+        const rule = meterProps().resolvedPublicRules[0];
+        const invalid = { side: 'West', days: path === 'response' ? undefined : path === 'saved' ? null : 42,
+            startTime: '21:59', endTime: '23:00' };
+        const rules = [{ ...rule, schedules: [...rule.schedules, invalid] }];
+        let overrides: Record<string, unknown>;
+        if (path === 'response') {
+            const { parseCanonicalCurbResponse } = await import('../../utils/canonicalCurbClient');
+            const response = parseCanonicalCurbResponse({ protocolVersion: 2, responseVersion: 1, status: 'high_confidence',
+                segmentId: 'curb2_' + 'a'.repeat(32), streetName: 'TEST PLACE', sideLabel: 'West',
+                ruleSummary: { cleaningAvailable: false, meterAvailability: 'shown' }, identityConfidence: 'high',
+                regulationStatus: 'verified', regulationCompleteness: 'complete', regulationAvailability: 'available',
+                publicRules: [{ type: 'meter', source: 'admin', schedules: rules[0].schedules }] });
+            expect(response.status).toBe('high_confidence');
+            overrides = { resolvedPublicRules: response.status === 'high_confidence' ? response.publicRules : [] };
+        } else if (path === 'saved') {
+            const { readSavedSpot, SAVED_SPOT_KEY } = await import('../../utils/savedSpot');
+            localStorage.setItem(SAVED_SPOT_KEY, JSON.stringify({ ownerUid: 'test-owner', sessionId: 'meter-session',
+                lat: 40.7, lng: -74, savedAt: Date.now(), parkingSide: 'West', publicRules: rules, regulationStatus: 'verified' }));
+            const spot = readSavedSpot(Date.now(), 'test-owner')!;
+            expect(spot.publicRules?.[0].schedules?.[1].days).toBeNull();
+            overrides = { resolvedPublicRules: spot.publicRules, resolvedRegulationStatus: spot.regulationStatus };
+            localStorage.removeItem(SAVED_SPOT_KEY);
+        } else {
+            segmentExists = true; segmentData = SUPPORTED_ADMIN_SEGMENT;
+            streetRuleRows = rules.map((data, index) => ({ id: `meter_${index}`, data }));
+            overrides = { resolvedPublicRules: null, resolvedRegulationStatus: null };
+        }
+        const view = await mount(overrides);
+        const reads = { suspensions: suspensionsQueryCalls.length, acquisition: ruleAcquisitionReads.length };
+        const timers = vi.getTimerCount(), listeners = nativeResumes.size;
+        expect(renderedText(view.renderer)).toContain('Metered parking');
+        expect(renderedText(view.renderer)).not.toContain('Meter not active right now');
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active');
+        expect(renderedText(view.renderer)).not.toContain('Meter active · until');
+        await act(async () => { await vi.advanceTimersByTimeAsync(8 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Metered parking');
+        for (const event of ['focus', 'visibility', 'native']) {
+            await flush(() => {
+                Object.assign(docEvents, { visibilityState: 'hidden' }); docEvents.dispatchEvent(new Event('visibilitychange'));
+                vi.setSystemTime(new Date('2026-12-08T02:00:00-05:00'));
+                Object.assign(docEvents, { visibilityState: 'visible' });
+                if (event === 'focus') events.dispatchEvent(new Event('focus'));
+                else if (event === 'visibility') docEvents.dispatchEvent(new Event('visibilitychange'));
+                else nativeResumes.forEach(listener => listener());
+            });
+            expect(renderedText(view.renderer)).toContain('Meter active');
+        }
+        expect(suspensionsQueryCalls).toHaveLength(reads.suspensions + 1); // NYC midnight only.
+        expect(ruleAcquisitionReads).toHaveLength(reads.acquisition);
+        expect(vi.getTimerCount()).toBe(timers);
+        expect(nativeResumes.size).toBe(listeners);
+    });
+
+    it('R8 mounted meter crosses start, NYC midnight and end with existing refresh', async () => {
+        const view = await mount(meterProps());
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        const reads = suspensionsQueryCalls.length;
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(reads);
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(reads + 1);
+        await act(async () => { await vi.advanceTimersByTimeAsync(6 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        expect(suspensionsQueryCalls).toHaveLength(reads + 1);
+        expect(view.getResult().movementResult.activeNow).toBe(false);
+    });
+
+    it('R8 unscoped meter boundaries update without adding a timer', async () => {
+        const view = await mount(meterProps(''));
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        const timers = vi.getTimerCount();
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(vi.getTimerCount()).toBe(timers);
+    });
+
+    it.each(['focus', 'visibility', 'native'])('R8 meter recovers after background through %s', async event => {
+        const view = await mount(meterProps());
+        await flush(() => { Object.assign(docEvents, { visibilityState: 'hidden' }); docEvents.dispatchEvent(new Event('visibilitychange')); });
+        vi.setSystemTime(new Date('2026-12-08T02:00:00-05:00'));
+        await flush(() => {
+            Object.assign(docEvents, { visibilityState: 'visible' });
+            if (event === 'focus') events.dispatchEvent(new Event('focus'));
+            else if (event === 'visibility') docEvents.dispatchEvent(new Event('visibilitychange'));
+            else nativeResumes.forEach(listener => listener());
+        });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 6 AM');
+        expect(suspensionsQueryCalls).toHaveLength(2);
+    });
+
+    it('R8 overlapping meters remain active as individual ends pass', async () => {
+        vi.setSystemTime(new Date('2026-12-08T05:59:00-05:00'));
+        const rules = meterProps().resolvedPublicRules;
+        const view = await mount({ resolvedPublicRules: [{ ...rules[0], schedules: [
+            ...rules[0].schedules, { side: 'West', days: ['Tue'], startTime: '00:00', endTime: '08:00' },
+        ] }] });
+        const reads = suspensionsQueryCalls.length;
+        expect(renderedText(view.renderer)).toContain('Meter active · until 8 AM');
+        await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+        expect(renderedText(view.renderer)).toContain('Meter active · until 8 AM');
+        await act(async () => { await vi.advanceTimersByTimeAsync(2 * 3600000); });
+        expect(renderedText(view.renderer)).toContain('Meter not active right now');
+        expect(suspensionsQueryCalls).toHaveLength(reads);
     });
 
     it('original T922 reproduction crosses start and recovers on foreground', async () => {

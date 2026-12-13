@@ -284,7 +284,7 @@ export function addNYCDateKeyDays(key: string, days: number): string {
 }
 
 /** The weekday of a "YYYY-MM-DD" calendar date — pure calendar math, no timezone involved (a date has one weekday everywhere). */
-function weekdayOfNYCDateKey(key: string): string {
+export function weekdayOfNYCDateKey(key: string): string {
   const [y, m, d] = key.split('-').map(Number);
   return DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
 }
@@ -324,7 +324,7 @@ function parseMinutes(timeStr: string): number {
 // NYC has a one-hour DST gap/fold. Require a unique round-tripping instant
 // instead of accepting the converter's arbitrary guess at either boundary.
 // The card catches this error and withholds affirmative parking guidance.
-function uniqueNYCInstant(dateKey: string, timeStr: string): Date {
+export function uniqueNYCInstant(dateKey: string, timeStr: string): Date {
   const guess = nycWallClockToInstant(dateKey, timeStr);
   const matches = [-1, 0, 1].map(hours => new Date(guess.getTime() + hours * 3600000))
     .filter(date => toNYCDateKey(date) === dateKey
@@ -339,6 +339,9 @@ export function nextStreetGuidanceBoundary(schedules: CleaningSchedule[], side: 
   let next = uniqueNYCInstant(addNYCDateKeyDays(today, 1), '00:00').getTime();
   for (const schedule of schedules) {
     if (schedule.side !== side || !schedule.startTime || !schedule.endTime) continue;
+    // Legacy/optional meter weekdays must not prevent other valid clocks from
+    // being scheduled. The meter evaluator keeps their presentation uncertain.
+    if (!Array.isArray(schedule.days) || !schedule.days.length || schedule.days.some(day => !DAY_NAMES.includes(day))) continue;
     const overnight = parseMinutes(schedule.endTime) < parseMinutes(schedule.startTime);
     for (const offset of [-1, 0, 1]) {
       const startKey = addNYCDateKeyDays(today, offset);

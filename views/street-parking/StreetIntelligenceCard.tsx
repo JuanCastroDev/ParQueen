@@ -301,7 +301,9 @@ export const StreetIntelligenceCard = ({
           return;
         }
 
-        cache = { movement, cleaning: allSchedules, boundaries: [...movement, ...meters, ...timeLimited],
+        cache = { movement, cleaning: allSchedules, boundaries: [
+          ...movement, ...meters.map(window => ({ ...window, side: window.side || effectiveSide })), ...timeLimited,
+        ],
           suspensions, date: todayKey };
         clock.recheck();
       } catch {
