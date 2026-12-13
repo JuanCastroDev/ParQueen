@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'module';
 
 const require = createRequire(import.meta.url);
@@ -28,6 +28,8 @@ const identity = Object.freeze({
   side: { cardinal: 'North' },
   resolution: { method: 'automatic', evidenceVersion: 'curb-v2' },
 });
+
+
 const location = Object.freeze({
   lat: 40.7,
   lng: -73.9999,
@@ -374,5 +376,149 @@ describe('runCanonicalCurbOrchestrator', () => {
     const deps = dependencies();
     await expect(runCanonicalCurbOrchestrator({ lat: 40.7, lng: -74 }, deps)).resolves.toBeNull();
     expect(deps.resolveCanonicalCurb).not.toHaveBeenCalled();
+  });
+});
+
+// Public-computation lifecycle contracts only: no account, auth decision,
+// candidate proof, credentials or external transport participates in these cases.
+describe('T937C shared public work lifecycle contract', () => {
+  let workers, controllers, pending;
+  const deferred = () => {
+    let resolve, reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    const worker = { promise, resolve, reject };
+    workers.push(worker);
+    return worker;
+  };
+  const track = promise => {
+    let settled = false;
+    const result = promise.then(value => { settled = true; return value; });
+    pending.push(result);
+    return { result, settled: () => settled };
+  };
+  const scope = (deps, duration = 1000) => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    return { controller, deps: { ...deps, signal: controller.signal,
+      deadlineAt: Date.now() + duration, persistAllowed: () => true } };
+  };
+  beforeEach(() => {
+    workers = []; controllers = []; pending = [];
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-13T15:00:00Z'));
+  });
+  afterEach(async () => {
+    // Deterministic fixture teardown also runs for unsupported target contracts.
+    controllers.forEach(controller => controller.abort());
+    workers.forEach(worker => worker.resolve({ state: 'UNSUPPORTED', reasons: ['fixture_cleanup'] }));
+    await Promise.allSettled(pending);
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it('removes completed public work and starts fresh work without retaining a response cache', async () => {
+    const worker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn().mockImplementationOnce(() => worker.promise)
+      .mockResolvedValue(authenticPrimary) });
+    const context = scope(deps);
+    const first = track(runCanonicalCurbOrchestrator(request(), context.deps));
+    const second = track(runCanonicalCurbOrchestrator(request(), context.deps));
+    expect(deps.inFlight.size).toBe(1);
+    worker.resolve(authenticPrimary);
+    expect((await Promise.all([first.result, second.result])).map(value => value.status)).toEqual(['high_confidence', 'high_confidence']);
+    expect(deps.inFlight.size).toBe(0);
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect((await runCanonicalCurbOrchestrator(request(), context.deps)).status).toBe('high_confidence');
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(deps.inFlight.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('cleans failed shared work, returns a coarse error and permits a fresh attempt', async () => {
+    const worker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn().mockImplementationOnce(() => worker.promise)
+      .mockResolvedValue(authenticPrimary) });
+    const context = scope(deps);
+    const first = track(runCanonicalCurbOrchestrator(request(), context.deps));
+    const second = track(runCanonicalCurbOrchestrator(request(), context.deps));
+    worker.reject(new Error('synthetic worker failure'));
+    expect(await Promise.all([first.result, second.result])).toEqual([
+      { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' },
+      { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' },
+    ]);
+    expect(deps.inFlight.size).toBe(0);
+    expect(deps.loadCanonicalRules).not.toHaveBeenCalled();
+    expect((await runCanonicalCurbOrchestrator(request(), context.deps)).status).toBe('high_confidence');
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([0, 1])('request %i cancellation leaves the other live consumer able to finish', async cancelled => {
+    const worker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(() => worker.promise) });
+    const contexts = [scope(deps), scope(deps)];
+    const requests = contexts.map(context => track(runCanonicalCurbOrchestrator(request(), context.deps)));
+    contexts[cancelled].controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const atCancellation = requests.map(item => item.settled());
+    worker.resolve(authenticPrimary);
+    const results = await Promise.all(requests.map(item => item.result));
+    expect({ cancelledSettled: atCancellation[cancelled], otherSettled: atCancellation[1 - cancelled],
+      cancelledStatus: results[cancelled].status, otherStatus: results[1 - cancelled].status }).toEqual({
+      cancelledSettled: true, otherSettled: false, cancelledStatus: 'unsupported', otherStatus: 'high_confidence',
+    });
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect(deps.inFlight.size).toBe(0);
+  });
+
+  it.each([[100, 1000], [1000, 100]])('consumer deadlines %i/%i stay independent of join order', async (firstMs, secondMs) => {
+    const worker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(() => worker.promise) });
+    const contexts = [scope(deps, firstMs), scope(deps, secondMs)];
+    const requests = contexts.map(context => track(runCanonicalCurbOrchestrator(request(), context.deps)));
+    await vi.advanceTimersByTimeAsync(100);
+    const atDeadline = requests.map(item => item.settled());
+    worker.resolve(authenticPrimary);
+    const results = await Promise.all(requests.map(item => item.result));
+    const expired = firstMs === 100 ? 0 : 1;
+    expect({ expiredSettled: atDeadline[expired], liveSettled: atDeadline[1 - expired],
+      expiredStatus: results[expired].status, liveStatus: results[1 - expired].status }).toEqual({
+      expiredSettled: true, liveSettled: false, expiredStatus: 'unsupported', liveStatus: 'high_confidence',
+    });
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledOnce();
+    expect(deps.inFlight.size).toBe(0);
+  });
+
+  it('cleans every internally allocated request timer when shared work finishes', async () => {
+    const worker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn(() => worker.promise) });
+    const first = track(runCanonicalCurbOrchestrator(request(), deps));
+    const second = track(runCanonicalCurbOrchestrator(request(), deps));
+    worker.resolve(authenticPrimary);
+    await Promise.all([first.result, second.result]);
+    expect(deps.inFlight.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ignores late completion of cancelled work without removing a newer registry entry', async () => {
+    const oldWorker = deferred(), newWorker = deferred();
+    const deps = dependencies({ resolveCanonicalCurb: vi.fn()
+      .mockImplementationOnce(() => oldWorker.promise).mockImplementationOnce(() => newWorker.promise) });
+    const first = scope(deps);
+    const oldRequest = track(runCanonicalCurbOrchestrator(request(), first.deps));
+    first.controller.abort();
+    expect((await oldRequest.result).status).toBe('unsupported');
+    const replacement = track(runCanonicalCurbOrchestrator(request(), scope(deps).deps));
+    const entry = [...deps.inFlight.values()][0];
+    oldWorker.resolve(authenticPrimary);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([...deps.inFlight.values()]).toEqual([entry]);
+    expect(replacement.settled()).toBe(false);
+    expect(deps.loadCanonicalRules).not.toHaveBeenCalled();
+    newWorker.resolve(authenticPrimary);
+    expect((await replacement.result).status).toBe('high_confidence');
+    expect(deps.inFlight.size).toBe(0);
+    expect(deps.resolveCanonicalCurb).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
