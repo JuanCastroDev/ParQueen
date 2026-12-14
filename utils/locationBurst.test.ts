@@ -140,9 +140,9 @@ const position = (
 });
 
 describe('location burst timing isolation', () => {
-  it('keeps the production window and exposes the QA window only by explicit flag', () => {
-    expect(LOCATION_BURST_POLICY.maximumDurationMs).toBe(1_800);
-    expect(locationBurstMaximumDurationMs(false)).toBe(1_800);
+  it('uses the ten-second acquisition window for production and QA', () => {
+    expect(LOCATION_BURST_POLICY.maximumDurationMs).toBe(10_000);
+    expect(locationBurstMaximumDurationMs(false)).toBe(10_000);
     expect(locationBurstMaximumDurationMs(true)).toBe(STREET_INTEL_QA_BURST_MAXIMUM_DURATION_MS);
     expect(STREET_INTEL_QA_BURST_MAXIMUM_DURATION_MS).toBe(10_000);
     expect(LOCATION_BURST_POLICY.minimumTargetSamples).toBe(3);
@@ -151,10 +151,12 @@ describe('location burst timing isolation', () => {
     expect(LOCATION_BURST_POLICY.maximumCanonicalConsistencyMeters).toBe(12);
     expect(LOCATION_BURST_POLICY.maximumSeedAgeMs).toBe(5_000);
     expect(LOCATION_BURST_POLICY.maximumSampleAgeMs).toBe(10_000);
-    expect(locationBurstWatchOptions(false, 1_800)).toEqual({
+    expect(locationBurstWatchOptions(false, 10_000)).toEqual({
       enableHighAccuracy: true,
       maximumAge: 0,
-      timeout: 1_800,
+      timeout: 10_000,
+      interval: STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS,
+      minimumUpdateInterval: STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS,
     });
     expect(locationBurstWatchOptions(true, 10_000)).toEqual({
       enableHighAccuracy: true,
@@ -446,7 +448,35 @@ describe('collectLocationBurst', () => {
     expect(clear).toHaveBeenCalledOnce();
   });
 
-  it('does not request a faster Android interval for the production burst', async () => {
+  it('uses the ten-second Android window when Check again omits the QA flag', async () => {
+    vi.useFakeTimers();
+    let seen: AppPositionOptions | undefined;
+    const startWatch = (
+      _callback: (value: AppPosition) => void,
+      _onError?: (error: LocationPositionError) => void,
+      options?: AppPositionOptions,
+    ): LocationWatchHandle => {
+      seen = options;
+      return { clear: vi.fn() };
+    };
+
+    const resultPromise = collectLocationBurst({ now: () => NOW, startWatch });
+    const settled = resultPromise.then(
+      () => ({ failed: false }),
+      (error: unknown) => ({ failed: true, message: error instanceof Error ? error.message : '' }),
+    );
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(settled).resolves.toEqual({ failed: true, message: 'No valid location samples' });
+    expect(seen).toEqual({
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 10_000,
+      interval: 2_000,
+      minimumUpdateInterval: 1_000,
+    });
+  });
+
+  it('gives production the ten-second Android window and still rejects one sample', async () => {
     vi.useFakeTimers();
     let seen: AppPositionOptions | undefined;
     const startWatch = (
@@ -460,13 +490,17 @@ describe('collectLocationBurst', () => {
     };
 
     const resultPromise = collectLocationBurst({ now: () => NOW, startWatch, qaBuild: false });
-    await vi.advanceTimersByTimeAsync(1_800);
+    await vi.advanceTimersByTimeAsync(10_000);
 
-    await expect(resultPromise).resolves.toMatchObject({ sampleCount: 1 });
+    const result = await resultPromise;
+    expect(result.sampleCount).toBe(1);
+    expect(isCanonicalLocationReady(result)).toBe(false);
     expect(seen).toEqual({
       enableHighAccuracy: true,
       maximumAge: 0,
-      timeout: 1_800,
+      timeout: 10_000,
+      interval: 2_000,
+      minimumUpdateInterval: 1_000,
     });
   });
 
