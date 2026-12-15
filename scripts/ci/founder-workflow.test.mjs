@@ -14,6 +14,7 @@ import {
 } from './provenance-evidence.mjs';
 import { assertRemote, cleanEnvironment, createWorkflow, hash, physical, privateCounts, recordedProcess } from './founder-workflow-core.mjs';
 import { reportArguments } from './private-provenance-report.mjs';
+import { OUTSIDE, INSIDE, INDETERMINATE } from './founder-repository-location.mjs';
 
 const temporary = [];
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -49,7 +50,7 @@ async function fixture(options = {}) {
       publicKey: keys.publicKey.export({ type: 'spki', format: 'pem' }) }] }));
   const prompt = vi.fn(async (label) => label.startsWith('CONFIRMATION') ? 'SIGN PR900001' : path.join(parent, 'synthetic-key-locator'));
   const ports = {
-    snapshot: vi.fn(async () => structuredClone(inputs)), inRepository: () => false, prompt,
+    snapshot: vi.fn(async () => structuredClone(inputs)), repositoryLocation: () => OUTSIDE, prompt,
     run: vi.fn(async (kind, input, dir, args) => {
       expect(process.env.PARQUEEN_PROVENANCE_SIGNING_KEY).toBeUndefined();
       writeFileSync(path.join(dir, 'output.log'), kind === 'sign' ? 'FOUNDER_EVIDENCE_SIGNED\n' : 'synthetic worker\n');
@@ -210,7 +211,7 @@ describe('inconsistent and stale records fail closed', () => {
   it('refuses an output parent inside a checkout or any detected repository', async () => {
     const f = await fixture();
     await expect(f.workflow.prepare(f.request, f.candidate)).rejects.toThrow('OUTPUT_IN_CHECKOUT');
-    const blocked = createWorkflow({ ...f.ports, inRepository: () => true });
+    const blocked = createWorkflow({ ...f.ports, repositoryLocation: () => INSIDE });
     await expect(blocked.prepare(f.request, f.parent)).rejects.toThrow('OUTPUT_MUST_BE_OUTSIDE_REPOSITORIES');
   });
   it('never accepts arbitrary validation paths or a symlinked receipt', async () => {
@@ -219,6 +220,58 @@ describe('inconsistent and stale records fail closed', () => {
     const real = path.join(f.parent, 'target'); mkdirSync(real);
     const link = path.join(f.session, 'validation-junction'); symlinkSync(real, link, 'junction');
     await expect(f.workflow.sign(f.session, link)).rejects.toThrow('UNSAFE_ATTEMPT');
+  });
+});
+
+describe('candidate lifecycle across controller instances in one storage root', () => {
+  it('returns the same immutable session on repeated preparation', async () => {
+    const f = await fixture(); const before = readFileSync(path.join(f.session, 'manifest.json'));
+    const other = createWorkflow(f.ports);
+    expect(await other.prepare(f.request, f.parent)).toEqual({ status: 'EXISTING_SESSION', session: f.session });
+    expect(readFileSync(path.join(f.session, 'manifest.json')).equals(before)).toBe(true);
+    expect(readdirSync(f.parent).filter((name) => name.startsWith('candidate-'))).toHaveLength(1);
+  });
+  it('retirement cannot be bypassed by another prepare in the same root', async () => {
+    const f = await fixture(); await f.workflow.retire(f.session);
+    await expect(createWorkflow(f.ports).prepare(f.request, f.parent)).rejects.toThrow('RETIRED');
+    expect(f.ports.run).not.toHaveBeenCalled();
+  });
+  it('an interrupted lock remains binding across another preparation', async () => {
+    const f = await fixture(); writeFileSync(path.join(f.session, 'phase.lock'), 'preserved lock');
+    await expect(createWorkflow(f.ports).prepare(f.request, f.parent)).rejects.toThrow('CANDIDATE_SESSION_LOCKED');
+    expect(readFileSync(path.join(f.session, 'phase.lock'), 'utf8')).toBe('preserved lock');
+  });
+  it('unknown signing history remains binding after repeated preparation', async () => {
+    const f = await fixture(); const v = await f.validation();
+    const unknown = path.join(f.session, 'signing-unknown'); mkdirSync(unknown); writeFileSync(path.join(unknown, 'partial.log'), 'preserve');
+    const other = createWorkflow(f.ports);
+    expect((await other.prepare(f.request, f.parent)).session).toBe(f.session);
+    await expect(other.sign(f.session, v.attempt)).rejects.toThrow('SIGNING_ATTEMPT_EXISTS');
+    expect(f.ports.prompt).not.toHaveBeenCalled(); expect(readFileSync(path.join(unknown, 'partial.log'), 'utf8')).toBe('preserve');
+  });
+  it('rejects changed request inputs instead of creating another candidate session', async () => {
+    const f = await fixture();
+    await expect(f.workflow.prepare({ ...f.request, pr: 900002 }, f.parent)).rejects.toThrow('STALE_EXISTING_SESSION');
+    expect(readdirSync(f.parent).filter((name) => name.startsWith('candidate-'))).toHaveLength(1);
+  });
+  it('blocks duplicate legacy same-candidate history without rewriting it', async () => {
+    const f = await fixture(); const v = await f.validation();
+    const legacy = path.join(f.parent, 'pr900001-retained'); mkdirSync(legacy);
+    const bytes = JSON.stringify({ schema: 'parqueen-founder-workflow/v1', root: legacy, inputs: f.inputs });
+    writeFileSync(path.join(legacy, 'manifest.json'), bytes);
+    await expect(f.workflow.prepare(f.request, f.parent)).rejects.toThrow('DUPLICATE_OR_LEGACY_CANDIDATE_HISTORY');
+    await expect(f.workflow.sign(f.session, v.attempt)).rejects.toThrow('DUPLICATE_OR_LEGACY_CANDIDATE_HISTORY');
+    expect(readFileSync(path.join(legacy, 'manifest.json'), 'utf8')).toBe(bytes);
+  });
+  it('blocks incomplete preparation rather than overwriting or repairing its manifest', async () => {
+    const f = await fixture(); const parent = temp();
+    const incomplete = path.join(parent, `candidate-${f.inputs.head}`); mkdirSync(incomplete);
+    await expect(f.workflow.prepare(f.request, parent)).rejects.toThrow();
+    expect(readdirSync(incomplete)).toEqual([]);
+  });
+  it.each([INDETERMINATE, null, undefined])('does not prepare when external location is unconfirmed: %s', async (location) => {
+    const f = await fixture(); const blocked = createWorkflow({ ...f.ports, repositoryLocation: () => location });
+    await expect(blocked.prepare(f.request, f.parent)).rejects.toThrow('REPOSITORY_LOCATION_INDETERMINATE');
   });
 });
 

@@ -6,16 +6,19 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import {
-  createWorkflow, assertArtifact, assertRemote, cleanEnvironment, clearSigningEnvironment, hash, physical, inside, recordedProcess, safeReason,
+  createWorkflow, assertArtifact, assertRemote, cleanEnvironment, clearSigningEnvironment, hash, physical, recordedProcess, safeReason,
 } from './founder-workflow-core.mjs';
+import { repositoryLocation } from './founder-repository-location.mjs';
+import { executionCommand, verifyExecutionEvidence } from './founder-workflow-adapters.mjs';
 import {
-  loadTrustAnchor, REPOSITORY, REQUIRED_TESTS,
+  loadTrustAnchor, REPOSITORY,
   RUNNER_PATH, SIGNING_KEY_ENV, SUITE_PATH,
 } from './provenance-evidence.mjs';
 
 const ROOT = physical(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'));
 const POLICY = [
   'scripts/ci/founder-workflow.mjs', 'scripts/ci/founder-workflow-core.mjs',
+  'scripts/ci/founder-workflow-adapters.mjs', 'scripts/ci/founder-repository-location.mjs',
   'scripts/ci/provenance-evidence.mjs', 'scripts/ci/provenance-change-guard.mjs',
   'scripts/ci/provenance-trust-anchor.json',
 ];
@@ -82,46 +85,16 @@ async function snapshot(request) {
   return { head: request.head, base: request.base, tree: request.tree, candidate, trusted: ROOT,
     artifact, keyId: request.keyId, criticalPaths, changed, hashes, nodeVersion: process.version };
 }
-function inRepository(file) {
-  return spawnSync('git', ['rev-parse', '--git-dir'], { cwd: file, env: cleanEnvironment(), windowsHide: true }).status === 0;
-}
 function run(kind, inputs, dir, options = {}) {
-  const env = cleanEnvironment();
-  let cwd, args;
-  if (kind === 'validate') {
-    cwd = inputs.candidate;
-    env.PARQUEEN_PROVENANCE_SUCCESSOR = inputs.artifact;
-    args = [physical(path.join(cwd, RUNNER_PATH)), '--report-dir', path.join(dir, 'report')];
-  } else {
-    cwd = inputs.trusted;
-    const key = physical(options.key);
-    for (const root of [inputs.trusted, inputs.candidate, path.dirname(dir)]) {
-      requireValue(!inside(root, key), 'KEY_MUST_STAY_OUTSIDE_CHECKOUTS_AND_SESSION');
-    }
-    env[SIGNING_KEY_ENV] = key;
-    args = [physical(path.join(cwd, 'scripts/ci/provenance-evidence.mjs')), 'sign',
-      '--head', inputs.head, '--base', inputs.base, '--out', path.join(dir, 'signed.json'), '--key-id', inputs.keyId,
-      '--executed-at', options.receipt.completedAt,
-      ...Object.entries(REQUIRED_TESTS).flatMap(([key, value]) => [key === 'exitCode' ? '--exit-code' : `--${key}`, String(value)]),
-    ];
-  }
+  const { cwd, args, env } = executionCommand(kind, inputs, dir, options);
   try {
     return recordedProcess(process.execPath, args, cwd, dir, env);
   } finally { delete env[SIGNING_KEY_ENV]; clearSigningEnvironment(); }
 }
 async function verify(inputs, bytes, receipt) {
   clearSigningEnvironment();
-  const evidence = await import(pathToFileURL(physical(path.join(ROOT, 'scripts/ci/provenance-evidence.mjs'))).href);
-  const anchor = evidence.loadTrustAnchor(readFileSync(path.join(ROOT, 'scripts/ci/provenance-trust-anchor.json'), 'utf8'));
-  const verdict = evidence.verifyFounderEvidence(bytes.toString('utf8'), {
-    head: inputs.head, base: inputs.base, tree: inputs.tree, criticalPaths: inputs.criticalPaths,
-    runnerSha256: inputs.hashes[`candidate:${RUNNER_PATH}`], suiteSha256: inputs.hashes[`candidate:${SUITE_PATH}`],
-    trustAnchor: anchor, now: Date.now(),
-  });
-  requireValue(verdict.ok, 'PUBLIC_VERIFICATION_REJECTED');
-  const signed = JSON.parse(bytes.toString('utf8'));
-  requireValue(signed.keyId === inputs.keyId && signed.payload.executedAt === receipt.completedAt, 'RECEIPT_BINDING_FAILED');
-  return verdict;
+  const anchor = loadTrustAnchor(readFileSync(path.join(ROOT, 'scripts/ci/provenance-trust-anchor.json'), 'utf8'));
+  return verifyExecutionEvidence(inputs, bytes, receipt, anchor);
 }
 function parse(argv) {
   const [command, ...rest] = argv;
@@ -146,7 +119,7 @@ if (process.argv.length === 3 && process.argv[2] === '--help') {
   try {
     requireValue(process.env.GITHUB_ACTIONS !== 'true', 'LOCAL_FOUNDER_EXECUTION_ONLY');
     const { command, flags } = parse(process.argv.slice(2));
-    const workflow = createWorkflow({ snapshot, inRepository, run, verify, prompt: async (text) => {
+    const workflow = createWorkflow({ snapshot, repositoryLocation, run, verify, prompt: async (text) => {
       requireValue(process.stdin.isTTY && process.stdout.isTTY, 'INTERACTIVE_FOUNDER_REQUIRED');
       terminal ??= createInterface({ input: process.stdin, output: process.stdout });
       return terminal.question(text);

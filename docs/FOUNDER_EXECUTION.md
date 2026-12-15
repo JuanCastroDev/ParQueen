@@ -10,7 +10,11 @@ Run the controller from a **clean physical trusted-main checkout**, with both lo
 
 Required inputs: installed Node/Git/GitHub CLI, authenticated read access to the repository, exact reviewed open PR/head/base/tree, clean candidate checkout with locked dependencies installed, candidate objects available in the trusted checkout, genuine successor in founder-controlled storage and the active public key ID from the existing trust anchor. Normal repository governance still applies. The controller will refuse missing, dirty, obsolete or changed inputs; it will not fetch, reconcile or repair them.
 
-Use an existing output parent outside **every** repository checkout, such as a founder-controlled local application-data directory. Resolve junctions/symlinks before supplying paths. Every preparation creates a unique directory; each execution uses a new attempt. Keep this local storage private and backed up. It contains local paths and execution logs; sanitize review handoffs. Do not put a private key in the candidate, trusted checkout or execution directory.
+Designate one stable founder-controlled output parent outside **every** repository checkout, such as a local application-data directory. Use that same root for every operation on a candidate. Resolve junctions/symlinks before supplying paths. Each head has one exclusive `candidate-<head>` directory within that root; repeated preparation returns `EXISTING_SESSION` instead of creating a replacement. Each execution attempt still has a unique UUID and preserves prior attempts. Keep this storage private and backed up. It contains local paths and execution logs; sanitize review handoffs. Do not put a private key in a checkout or execution directory.
+
+Location checks must positively establish that the parent is outside a repository. Missing Git, process failure, permissions, dubious ownership and unknown diagnostics block preparation/reporting. A generic nonzero exit is not proof of an external location. Correct the environment through ordinary reviewed procedures; do not override the check.
+
+Candidate lifecycle enforcement is scoped to this designated storage root. It is not a machine-wide or cross-device registry. The founder must inventory all prior roots/attempts before preparation and must never choose a different root to bypass retirement, a lock or unknown signing history. Old PR/UUID sessions for the same head in the selected root block automatic adoption. Operational manifests/receipts now use workflow schema v2; old records are preserved, not converted or rebound. The signed provenance evidence schema remains v1 and is unchanged.
 
 ## Prepare (no private validation or signing)
 
@@ -29,12 +33,12 @@ $Tree = Read-Host 'Exact reviewed tree SHA'
 $Candidate = Read-Host 'Physical clean candidate checkout path'
 $Successor = Read-Host 'Existing genuine successor artifact path'
 $KeyId = Read-Host 'Active public signing key identifier (not a key path)'
-$OutputRoot = Read-Host 'Existing physical output parent outside all checkouts'
+$OutputRoot = Read-Host 'Designated stable physical output parent outside all checkouts (never a bypass root)'
 & $Node $Controller prepare --pr $Pr --head $Head --base $Base --tree $Tree --candidate $Candidate --successor $Successor --key-id $KeyId --output-root $OutputRoot
 if ($LASTEXITCODE -ne 0) { throw 'Preparation blocked; inspect the reason. Do not continue.' }
 ```
 
-Save the returned `session` path. It contains an immutable manifest binding candidate and trusted code, changed files, runner/suite, package/lock identities, installed runner entry, Node and genuine artifact. Manifest/receipts are unsigned operational records; they do not replace signed v1 evidence or prove a compromised workstation trustworthy.
+Save the returned `session` path. `EXISTING_SESSION` means resume that exact history, not permission to sign again. Retirement or an outstanding phase lock refuses repeated preparation. Incomplete manifests, duplicate/legacy same-candidate directories and changed request inputs require controlled review. No automatic repair/import is performed. The immutable manifest binds candidate and trusted code, changed files, runner/suite, package/lock identities, installed runner entry, Node and genuine artifact. These unsigned records do not replace signed v1 evidence or prove a compromised workstation trustworthy.
 
 ## Validate (separate founder action)
 
@@ -81,6 +85,10 @@ $Signing = Read-Host 'Exact existing signing attempt path'
 - Changed head/base/main, inputs, active key, expired receipt, merged/closed PR or retirement: execution refuses. Equal trees do not authorize a new identity. Retired sessions remain readable; historical cryptographic inspection uses the existing public verifier separately and is not current release approval.
 
 On POSIX, invoke the same absolute Node/controller paths with quoted arguments from the physical trusted checkout. No PowerShell wrapper is required. Windows junction/argument behavior is covered by focused tests; Linux must pass its own platform checks before cross-platform support is claimed.
+
+The existing PR Gate classification does not select these tooling-only tests, and the separate root-unit workflow has no matching path trigger. A green overall Gate is therefore insufficient evidence of Linux execution. Adoption remains blocked pending independent approval and implementation of explicit tooling routing in the existing Gate, followed by actual exact-head Linux results. No workflow change or CI execution is included in this candidate.
+
+A global candidate registry would be needed to enforce lifecycle history across arbitrary roots/devices. That would add durable global ownership, migration/backup and concurrency decisions. It is outside this small controller. Until separately approved, the single-root rule is an operational responsibility, not a claimed technical global guarantee.
 
 ## Publication handoff
 

@@ -1,9 +1,9 @@
 // Optional reporting only; this module cannot select a suite or admit an artifact.
-import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { repositoryLocation, requireOutsideRepository } from './founder-repository-location.mjs';
 
-export function reportArguments(argv, root) {
+export function reportArguments(argv, root, probe = repositoryLocation) {
   if (argv.length === 0) return [];
   if (argv.length !== 2 || argv[0] !== '--report-dir' || !path.isAbsolute(argv[1])) throw new Error('INVALID_REPORT_ARGUMENTS');
   const dir = path.resolve(argv[1]);
@@ -14,9 +14,7 @@ export function reportArguments(argv, root) {
   if (relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))) {
     throw new Error('REPORT_MUST_STAY_OUTSIDE_CHECKOUT');
   }
-  if (spawnSync('git', ['rev-parse', '--git-dir'], { cwd: parent, windowsHide: true }).status === 0) {
-    throw new Error('REPORT_MUST_STAY_OUTSIDE_REPOSITORIES');
-  }
+  requireOutsideRepository(probe(parent));
   mkdirSync(dir, { mode: 0o700 });
   return ['--reporter=default', '--reporter=json', `--outputFile=${path.join(dir, 'vitest.json')}`];
 }

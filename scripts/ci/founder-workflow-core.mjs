@@ -7,12 +7,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
+import { requireOutsideRepository } from './founder-repository-location.mjs';
 import {
   ARTIFACT_SHA256, ARTIFACT_SIZE, DEFAULT_EVIDENCE_LIFETIME_MS, REQUIRED_TESTS,
   SUITE_PATH, REPOSITORY, parseStrictJson,
 } from './provenance-evidence.mjs';
 
-const SCHEMA = 'parqueen-founder-workflow/v1';
+const SCHEMA = 'parqueen-founder-workflow/v2';
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 export const cleanEnvironment = (source = process.env) => Object.fromEntries(
@@ -69,7 +70,9 @@ export function privateCounts(report, candidate) {
 function loadSession(root) {
   requireValue(physical(root) === path.resolve(root), 'USE_PHYSICAL_SESSION_PATH');
   const manifest = json(path.join(root, 'manifest.json'));
-  requireValue(manifest.schema === SCHEMA && manifest.root === root, 'MANIFEST_REJECTED');
+  requireValue(manifest.schema === SCHEMA && manifest.root === root
+    && /^[0-9a-f]{40}$/.test(manifest.inputs?.head)
+    && path.basename(root) === `candidate-${manifest.inputs.head}`, 'MANIFEST_REJECTED');
   return { root, manifest, digest: hash(regular(path.join(root, 'manifest.json'))) };
 }
 function attempts(root, kind) {
@@ -78,6 +81,19 @@ function attempts(root, kind) {
     requireValue(lstatSync(dir).isDirectory() && !lstatSync(dir).isSymbolicLink(), 'UNSAFE_ATTEMPT');
     return dir;
   });
+}
+function rejectDuplicateHistory(parent, head, expectedRoot) {
+  // Recognize both this layout and the unreleased T938A PR/UUID layout.
+  // Unknown or redirected session history is not permission to start again.
+  for (const name of readdirSync(parent)) {
+    if (!name.startsWith('candidate-') && !/^pr\d+-/.test(name)) continue;
+    const dir = path.join(parent, name);
+    if (dir === expectedRoot) continue;
+    requireValue(lstatSync(dir).isDirectory() && physical(dir) === dir, 'AMBIGUOUS_SESSION_HISTORY');
+    const manifest = json(path.join(dir, 'manifest.json'));
+    requireValue(/^[0-9a-f]{40}$/.test(manifest.inputs?.head), 'AMBIGUOUS_SESSION_HISTORY');
+    requireValue(manifest.inputs.head !== head, 'DUPLICATE_OR_LEGACY_CANDIDATE_HISTORY');
+  }
 }
 function freshReceipt(session, dir, now) {
   requireValue(path.dirname(dir) === session.root && path.basename(dir).startsWith('validation-'), 'INVALID_ATTEMPT');
@@ -107,6 +123,7 @@ function freshReceipt(session, dir, now) {
 export function createWorkflow(ports) {
   async function current(session) {
     requireValue(!existsSync(path.join(session.root, 'retired.json')), 'RETIRED');
+    rejectDuplicateHistory(path.dirname(session.root), session.manifest.inputs.head, session.root);
     const observed = await ports.snapshot(session.manifest.request);
     requireValue(same(observed, session.manifest.inputs), 'STALE_INPUTS');
   }
@@ -169,11 +186,21 @@ export function createWorkflow(ports) {
       clearSigningEnvironment();
       requireValue(path.isAbsolute(outputRoot), 'ABSOLUTE_OUTPUT_ROOT_REQUIRED');
       const parent = physical(outputRoot);
-      requireValue(!ports.inRepository(parent), 'OUTPUT_MUST_BE_OUTSIDE_REPOSITORIES');
+      requireOutsideRepository(ports.repositoryLocation(parent));
       const inputs = await ports.snapshot(request);
+      requireValue(/^[0-9a-f]{40}$/.test(inputs.head), 'INVALID_CANDIDATE_IDENTITY');
       for (const checkout of [inputs.candidate, inputs.trusted]) requireValue(!inside(checkout, parent), 'OUTPUT_IN_CHECKOUT');
-      const root = path.join(parent, `pr${request.pr}-${randomUUID()}`);
-      mkdirSync(root, { mode: 0o700 });
+      const root = path.join(parent, `candidate-${inputs.head}`);
+      rejectDuplicateHistory(parent, inputs.head, root);
+      try { mkdirSync(root, { mode: 0o700 }); }
+      catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        const session = loadSession(root);
+        requireValue(!existsSync(path.join(root, 'retired.json')), 'RETIRED');
+        requireValue(!existsSync(path.join(root, 'phase.lock')), 'CANDIDATE_SESSION_LOCKED');
+        requireValue(same(session.manifest.request, request) && same(session.manifest.inputs, inputs), 'STALE_EXISTING_SESSION');
+        return { status: 'EXISTING_SESSION', session: root };
+      }
       newJson(path.join(root, 'manifest.json'), { schema: SCHEMA, root, request, inputs });
       return { status: 'PREPARED', session: root };
     },
