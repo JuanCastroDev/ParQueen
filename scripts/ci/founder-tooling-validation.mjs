@@ -13,6 +13,7 @@ export const SELECTED_SUITES = Object.freeze({
   'scripts/ci/provenance-evidence.test.mjs': 16,
   'scripts/ci/provenance-change-guard.test.mjs': 15,
   'scripts/ci/founder-tooling-validation.test.mjs': 11,
+  'scripts/ci/founder-workflow-file-read.test.mjs': 9,
 });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const SHA = /^[0-9a-f]{40}$/;

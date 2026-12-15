@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,7 +45,8 @@ function checkRouting(fixtures) {
 function sample(checkout) {
   const total = Object.values(SELECTED_SUITES).reduce((a, b) => a + b, 0);
   return { success: true, numTotalTests: total, numPassedTests: total, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0,
-    numTotalTestSuites: 5, numPassedTestSuites: 5, numFailedTestSuites: 0, numPendingTestSuites: 0,
+    numTotalTestSuites: Object.keys(SELECTED_SUITES).length, numPassedTestSuites: Object.keys(SELECTED_SUITES).length,
+    numFailedTestSuites: 0, numPendingTestSuites: 0,
     testResults: Object.entries(SELECTED_SUITES).map(([file, count]) => ({ name: path.join(checkout, file), status: 'passed',
       assertionResults: Array.from({ length: count }, () => ({ status: 'passed' })) })) };
 }
@@ -104,11 +105,11 @@ describe('explicit Linux tooling integration contracts', () => {
     expect(upload.with.path).toBe('${{ steps.tooling.outputs.report-directory }}'); expect(upload.with['if-no-files-found']).toBe('error');
     expect(steps.find((item) => item.name === 'Nothing applicable').if).toContain("run_tooling == 'false'");
     expect(Object.values(SELECTED_SUITES).slice(0, 4).reduce((a, b) => a + b, 0)).toBe(127);
-    expect(Object.values(SELECTED_SUITES).reduce((a, b) => a + b, 0)).toBe(138);
+    expect(Object.values(SELECTED_SUITES).reduce((a, b) => a + b, 0)).toBe(147);
   });
   it('accepts only the complete fixed selection and records all actual counts', () => {
     const dir = temp(); expect(validateFocusedReport(sample(dir), dir)).toEqual({
-      executed: 138, passed: 138, failed: 0, skipped: 0, files: Object.keys(SELECTED_SUITES),
+      executed: 147, passed: 147, failed: 0, skipped: 0, files: Object.keys(SELECTED_SUITES),
     });
   });
   it('rejects missing, failed, skipped, duplicate, wrong-file and inconsistent structured results', () => {
@@ -135,7 +136,7 @@ describe('explicit Linux tooling integration contracts', () => {
     vi.stubEnv('PARQUEEN_PROVENANCE_SIGNING_KEY', 'SYNTHETIC'); vi.stubEnv('PARQUEEN_PROVENANCE_SUCCESSOR', 'SYNTHETIC');
     const capture = (binary, args, cwd, records, env) => {
       expect(binary).toBe(process.execPath); expect(cwd).toBe(f.checkout);
-      expect(args.slice(2, 7)).toEqual(Object.keys(SELECTED_SUITES)); expect(args).toContain('--maxWorkers=2');
+      expect(args.slice(2, 2 + Object.keys(SELECTED_SUITES).length)).toEqual(Object.keys(SELECTED_SUITES)); expect(args).toContain('--maxWorkers=2');
       expect(env.PARQUEEN_PROVENANCE_SIGNING_KEY).toBeUndefined(); expect(env.PARQUEEN_PROVENANCE_SUCCESSOR).toBeUndefined();
       const code = `require('node:fs').writeFileSync(${JSON.stringify(path.join(records, 'focused.json'))},${JSON.stringify(JSON.stringify(sample(cwd)))});console.log('synthetic report worker');`;
       return recordedProcess(binary, ['-e', code], cwd, records, env);

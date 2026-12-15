@@ -1,6 +1,6 @@
 // Local orchestration only. Existing provenance code remains the authority.
 import {
-  closeSync, copyFileSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync,
+  closeSync, copyFileSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync,
   openSync, readFileSync, readdirSync, realpathSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,10 +28,29 @@ export function inside(root, file) {
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 export function physical(file) { return realpathSync.native(file); }
-function regular(file) {
-  requireValue(lstatSync(file).isFile() && !lstatSync(file).isSymbolicLink()
-    && physical(file) === path.resolve(file), 'UNSAFE_FILE');
-  return readFileSync(file);
+export function regular(file) {
+  // Pin the object being read. POSIX flags are conditional; Windows still
+  // requires the same fail-closed path/type/identity checks before any read.
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    requireValue(before.isFile() && typeof before.ino === 'bigint' && before.ino > 0n
+      && typeof before.dev === 'bigint' && typeof before.size === 'bigint'
+      && typeof before.mtimeNs === 'bigint' && typeof before.ctimeNs === 'bigint', 'UNSAFE_FILE');
+    const checkName = () => {
+      const named = lstatSync(file, { bigint: true });
+      requireValue(named.isFile() && !named.isSymbolicLink() && named.dev === before.dev && named.ino === before.ino
+        && physical(file) === path.resolve(file), 'UNSAFE_FILE');
+    };
+    checkName();
+    const bytes = readFileSync(fd);
+    const after = fstatSync(fd, { bigint: true });
+    requireValue(after.isFile() && after.dev === before.dev && after.ino === before.ino
+      && after.size === before.size && after.size === BigInt(bytes.length)
+      && after.mtimeNs === before.mtimeNs && after.ctimeNs === before.ctimeNs, 'FILE_CHANGED_DURING_READ');
+    checkName();
+    return bytes;
+  } finally { closeSync(fd); }
 }
 function json(file) { return parseStrictJson(regular(file).toString('utf8')); }
 function newFile(file, bytes) {
