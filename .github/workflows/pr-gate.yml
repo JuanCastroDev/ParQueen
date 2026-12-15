@@ -147,6 +147,7 @@ jobs:
           run_functions=false
           run_firestore=false
           run_storage=false
+          run_tooling=false
           mode="diff"
 
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -155,6 +156,7 @@ jobs:
             run_functions=true
             run_firestore=true
             run_storage=true
+            run_tooling=true
           else
             BASE_SHA="${{ github.event.pull_request.base.sha }}"
             HEAD_SHA="${{ github.event.pull_request.head.sha }}"
@@ -171,6 +173,7 @@ jobs:
               run_functions=true
               run_firestore=true
               run_storage=true
+              run_tooling=true
             else
               mode="diff ($BASE_SHA...$HEAD_SHA)"
               echo "Changed files:"
@@ -182,6 +185,7 @@ jobs:
                 run_functions=true
                 run_firestore=true
                 run_storage=true
+                run_tooling=true
               fi
 
               # firebase.json / .firebaserc affect every Firebase-emulator-driven
@@ -196,6 +200,11 @@ jobs:
               # CLIENT
               if echo "$CHANGED_FILES" | grep -qE '^(views/|components/|hooks/|services/|utils/|i18n/|e2e/)|^(App\.tsx|ErrorBoundary\.tsx|index\.tsx|database\.ts|types\.ts|firebase\.ts|firebaseConfig\.ts|vite\.config\.ts|playwright\.config\.ts|assets\.d\.ts)$'; then
                 run_client=true
+              fi
+
+              # TOOLING — explicit synthetic founder-controller coverage.
+              if echo "$CHANGED_FILES" | grep -qE '^scripts/ci/|^(vite\.config\.ts|productionBuildConfig\.ts|sentryRelease\.ts|tsconfig\.json)$'; then
+                run_tooling=true
               fi
 
               # FUNCTIONS — functions/** is a full wildcard on purpose: the
@@ -224,6 +233,7 @@ jobs:
             echo "run_functions=$run_functions"
             echo "run_firestore=$run_firestore"
             echo "run_storage=$run_storage"
+            echo "run_tooling=$run_tooling"
           } >> "$GITHUB_OUTPUT"
 
           summary() {
@@ -238,15 +248,34 @@ jobs:
             summary "FUNCTIONS" "$run_functions"
             summary "FIRESTORE" "$run_firestore"
             summary "STORAGE" "$run_storage"
+            summary "TOOLING" "$run_tooling"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/setup-node/git/ref/tags/v4 --jq .object.sha
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.classify.outputs.run_client == 'true' || steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true'
+        if: steps.classify.outputs.run_client == 'true' || steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true' || steps.classify.outputs.run_tooling == 'true'
         with:
           node-version: 22
+
+      - name: TOOLING — Linux founder validation (exact candidate)
+        id: tooling
+        if: steps.classify.outputs.run_tooling == 'true'
+        shell: bash
+        env:
+          TOOLING_HEAD_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.head_sha || github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          node scripts/ci/founder-tooling-validation.mjs --head "$TOOLING_HEAD_SHA" --output-parent "$RUNNER_TEMP"
+
+      - name: TOOLING — Preserve exact-head validation records
+        if: (success() || failure()) && steps.classify.outputs.run_tooling == 'true' && steps.tooling.outputs.report-directory != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: founder-tooling-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: ${{ steps.tooling.outputs.report-directory }}
 
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/setup-java/git/ref/tags/v6.2.0 --jq .object.sha
@@ -450,5 +479,5 @@ jobs:
         run: npm run test:storage:rules
 
       - name: Nothing applicable
-        if: steps.classify.outputs.run_client == 'false' && steps.classify.outputs.run_functions == 'false' && steps.classify.outputs.run_firestore == 'false' && steps.classify.outputs.run_storage == 'false'
-        run: echo "No CLIENT/FUNCTIONS/FIRESTORE/STORAGE-relevant paths changed — gate passes with nothing to verify."
+        if: steps.classify.outputs.run_client == 'false' && steps.classify.outputs.run_functions == 'false' && steps.classify.outputs.run_firestore == 'false' && steps.classify.outputs.run_storage == 'false' && steps.classify.outputs.run_tooling == 'false'
+        run: echo "No CLIENT/FUNCTIONS/FIRESTORE/STORAGE/TOOLING-relevant paths changed — no tooling execution is claimed."
