@@ -8,11 +8,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ARTIFACT_SHA256, ARTIFACT_SIZE, DEFAULT_EVIDENCE_LIFETIME_MS, EVIDENCE_CLASS, EVIDENCE_SCHEMA, REPOSITORY,
+  ARTIFACT_SHA256, ARTIFACT_SIZE, EVIDENCE_CLASS, EVIDENCE_SCHEMA, REPOSITORY,
   REQUIRED_TESTS, RUNNER_PATH, SUITE_PATH, TRUST_ANCHOR_SCHEMA,
   loadTrustAnchor, signFounderPayload, verifyFounderEvidence,
 } from './provenance-evidence.mjs';
-import { assertRemote, cleanEnvironment, createWorkflow, hash, physical, privateCounts, recordedProcess } from './founder-workflow-core.mjs';
+import { DEFAULT_EVIDENCE_LIFETIME_MS, assertRemote, cleanEnvironment, createWorkflow, hash, physical, privateCounts, recordedProcess } from './founder-workflow-core.mjs';
 import { reportArguments } from './private-provenance-report.mjs';
 import { OUTSIDE, INSIDE, INDETERMINATE } from './founder-repository-location.mjs';
 

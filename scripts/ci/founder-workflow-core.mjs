@@ -9,9 +9,14 @@ import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { requireOutsideRepository } from './founder-repository-location.mjs';
 import {
-  ARTIFACT_SHA256, ARTIFACT_SIZE, DEFAULT_EVIDENCE_LIFETIME_MS, REQUIRED_TESTS,
+  ARTIFACT_SHA256, ARTIFACT_SIZE, REQUIRED_TESTS,
   SUITE_PATH, REPOSITORY, parseStrictJson,
 } from './provenance-evidence.mjs';
+
+// Conservative receipt-reuse cap matching the trusted signer's existing 14-day
+// default. Keep this local: signer/verifier bytes are release-policy pinned.
+// Signing and public verification remain authoritative for evidence validity.
+export const DEFAULT_EVIDENCE_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
 
 const SCHEMA = 'parqueen-founder-workflow/v2';
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

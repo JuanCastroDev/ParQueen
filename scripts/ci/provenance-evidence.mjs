@@ -38,7 +38,6 @@ export const REQUIRED_TESTS = Object.freeze({
   skipped: 0,
   exitCode: 0,
 });
-export const DEFAULT_EVIDENCE_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
 export const MAX_EVIDENCE_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 export const MAX_EVIDENCE_BYTES = 65536;
 
@@ -578,7 +577,7 @@ async function signCommand(argv) {
     if (criticalPaths.length === 0) refuse('there is no provenance-critical change to sign');
     const executedAt = argValue(argv, '--executed-at') || new Date().toISOString();
     const expiresAt = argValue(argv, '--expires-at')
-      || new Date(Date.parse(executedAt) + DEFAULT_EVIDENCE_LIFETIME_MS).toISOString();
+      || new Date(Date.parse(executedAt) + 14 * 24 * 60 * 60 * 1000).toISOString();
     const payload = {
       schema: EVIDENCE_SCHEMA,
       evidenceClass: EVIDENCE_CLASS,
