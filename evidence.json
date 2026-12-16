@@ -1,0 +1,52 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "ff9d67821e38947550796fc75a57fa11e29a82ac",
+    "tree": "e09b891387e21ca77f62b4922fdcf0de322ed24f",
+    "base": "01f710ce7975e6535c831b57d619f2c0009606d3",
+    "criticalPaths": [
+      ".github/workflows/pr-gate.yml",
+      "scripts/ci/founder-repository-location.mjs",
+      "scripts/ci/founder-tooling-validation.mjs",
+      "scripts/ci/founder-tooling-validation.test.mjs",
+      "scripts/ci/founder-workflow-adapters.mjs",
+      "scripts/ci/founder-workflow-adapters.test.mjs",
+      "scripts/ci/founder-workflow-core.mjs",
+      "scripts/ci/founder-workflow-file-read.test.mjs",
+      "scripts/ci/founder-workflow.mjs",
+      "scripts/ci/founder-workflow.test.mjs",
+      "scripts/ci/private-provenance-report.mjs",
+      "scripts/ci/private-provenance-suite.mjs",
+      "scripts/ci/provenance-evidence.mjs"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-16T02:55:00.300Z",
+    "attestationId": "28cdf16a-751c-49a0-8215-2d6d5d254c28",
+    "expiresAt": "2026-12-30T02:55:00.300Z"
+  },
+  "signature": "x4+KQ5f6zw89kIrMDgaUVmMewMEAA5EjG0vpDViA8k6sVp/i5xIO4oLC/MZh/4xYL6egnjyVbpODoWHetIwYBQ=="
+}
