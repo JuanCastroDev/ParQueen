@@ -1,0 +1,51 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "edccedd51a6216df7d8f96b89f3703168503d6a6",
+    "tree": "1f1b423797b8ed6e7dd8b2b2069fece84984edc1",
+    "base": "01f710ce7975e6535c831b57d619f2c0009606d3",
+    "criticalPaths": [
+      ".github/workflows/pr-gate.yml",
+      "scripts/ci/founder-repository-location.mjs",
+      "scripts/ci/founder-tooling-validation.mjs",
+      "scripts/ci/founder-tooling-validation.test.mjs",
+      "scripts/ci/founder-workflow-adapters.mjs",
+      "scripts/ci/founder-workflow-adapters.test.mjs",
+      "scripts/ci/founder-workflow-core.mjs",
+      "scripts/ci/founder-workflow-file-read.test.mjs",
+      "scripts/ci/founder-workflow.mjs",
+      "scripts/ci/founder-workflow.test.mjs",
+      "scripts/ci/private-provenance-report.mjs",
+      "scripts/ci/private-provenance-suite.mjs"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-16T17:16:08.085Z",
+    "attestationId": "0b00fac8-d902-4985-a8a1-c8f9348bc326",
+    "expiresAt": "2026-12-30T17:16:08.085Z"
+  },
+  "signature": "v6ZR/JilzI2FQ3+0Kya1S/l5YKP3sDlJR8TLPduufvTJAHorfjWuTwuLkyXpWwxLuIyHt60lENJe6Cf6xO+GAA=="
+}
