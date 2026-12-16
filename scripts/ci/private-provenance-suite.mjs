@@ -5,6 +5,7 @@
 // This command does not upload the artifact and does not print its contents.
 
 import { spawnSync } from 'node:child_process';
+import { reportArguments } from './private-provenance-report.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -42,10 +43,15 @@ console.log('PRIVATE PROVENANCE SUITE');
 console.log(`SUCCESSOR_SHA256: ${SUCCESSOR_SHA256}`);
 console.log('Digest verified. Running the 11 genuine provenance cases.');
 
+let reportArgs;
+try { reportArgs = reportArguments(process.argv.slice(2), ROOT); }
+catch { failClosed('Optional report output must be a new directory outside repositories with a physical parent.'); }
+
 const child = spawnSync(process.execPath, [
   VITEST,
   'run',
   PRIVATE_SUITE,
+  ...reportArgs,
 ], {
   cwd: ROOT,
   stdio: 'inherit',
