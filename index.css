@@ -2071,7 +2071,7 @@ html, body, #root {
 
 .pq-smart-chip {
   position: relative;
-  height: 36px;
+  min-height: 36px; /* grows with larger text instead of clipping */
   padding: 0 14px;
   border-radius: 9999px;
   white-space: nowrap;
