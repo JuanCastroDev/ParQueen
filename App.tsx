@@ -849,7 +849,6 @@ export default function App() {
   };
 
   const handleMessageUser = (userId: string, context: string, returnSpotId?: string) => {
-    console.log(`Starting chat with ${userId} about ${context}`);
     setActiveChatContext({ userId, context });
     setChatReturnSpotId(returnSpotId ?? null);
     setCurrentView(AppView.MESSAGES);
