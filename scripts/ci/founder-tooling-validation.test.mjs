@@ -77,18 +77,19 @@ describe('explicit Linux tooling integration contracts', () => {
       expect(check.status, check.stderr).toBe(0);
     }
   });
-  it('routes tooling, shared and relevant configuration paths without reducing any old category', () => {
-    checkRouting(['scripts/ci/new.mjs', '.github/workflows/pr-gate.yml', 'package.json', 'package-lock.json']
-      .map((files) => ({ files, tooling: true })));
-  });
-  it('routes each relevant root configuration path with the same baseline category assertions', () => {
-    checkRouting(['vite.config.ts', 'productionBuildConfig.ts', 'sentryRelease.ts', 'tsconfig.json']
-      .map((files) => ({ files, tooling: true })));
-  });
-  it('preserves legacy application categories and does not claim tooling for unrelated paths', () => {
-    checkRouting(['utils/example.ts', 'functions/example.js', 'firestore.rules', 'storage.rules', 'firebase.json',
-      'README.md', 'docs/FOUNDER_EXECUTION.md'].map((files) => ({ files, tooling: false })));
-  });
+  it.each(['scripts/ci/new.mjs', '.github/workflows/pr-gate.yml', 'package.json', 'package-lock.json'])(
+    'routes tooling, shared and relevant configuration paths without reducing any old category: %s', (files) => {
+      checkRouting([{ files, tooling: true }]);
+    });
+  it.each(['vite.config.ts', 'productionBuildConfig.ts', 'sentryRelease.ts', 'tsconfig.json'])(
+    'routes each relevant root configuration path with the same baseline category assertions: %s', (files) => {
+      checkRouting([{ files, tooling: true }]);
+    });
+  it.each(['utils/example.ts', 'functions/example.js', 'firestore.rules', 'storage.rules', 'firebase.json',
+    'README.md', 'docs/FOUNDER_EXECUTION.md'])(
+    'preserves legacy application categories and does not claim tooling for unrelated paths: %s', (files) => {
+      checkRouting([{ files, tooling: false }]);
+    });
   it('keeps all old categories and tooling enabled for failure, empty diff, missing base and dispatch', () => {
     checkRouting([{ files: 'README.md', gitStatus: 1, tooling: true }, { files: '', tooling: true },
       { files: 'README.md', base: '', tooling: true }, { event: 'workflow_dispatch', tooling: true }]);
@@ -109,11 +110,11 @@ describe('explicit Linux tooling integration contracts', () => {
     expect(upload.with.path).toBe('${{ steps.tooling.outputs.report-directory }}'); expect(upload.with['if-no-files-found']).toBe('error');
     expect(steps.find((item) => item.name === 'Nothing applicable').if).toContain("run_tooling == 'false'");
     expect(Object.values(SELECTED_SUITES).slice(0, 4).reduce((a, b) => a + b, 0)).toBe(127);
-    expect(Object.values(SELECTED_SUITES).reduce((a, b) => a + b, 0)).toBe(148);
+    expect(Object.values(SELECTED_SUITES).reduce((a, b) => a + b, 0)).toBe(160);
   });
   it('accepts only the complete fixed selection and records all actual counts', () => {
     const dir = temp(); expect(validateFocusedReport(sample(dir), dir)).toEqual({
-      executed: 148, passed: 148, failed: 0, skipped: 0, files: Object.keys(SELECTED_SUITES),
+      executed: 160, passed: 160, failed: 0, skipped: 0, files: Object.keys(SELECTED_SUITES),
     });
   });
   it('rejects missing, failed, skipped, duplicate, wrong-file and inconsistent structured results', () => {

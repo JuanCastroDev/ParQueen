@@ -12,7 +12,7 @@ export const SELECTED_SUITES = Object.freeze({
   'scripts/ci/founder-workflow-adapters.test.mjs': 23,
   'scripts/ci/provenance-evidence.test.mjs': 16,
   'scripts/ci/provenance-change-guard.test.mjs': 15,
-  'scripts/ci/founder-tooling-validation.test.mjs': 12,
+  'scripts/ci/founder-tooling-validation.test.mjs': 24,
   'scripts/ci/founder-workflow-file-read.test.mjs': 9,
 });
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
