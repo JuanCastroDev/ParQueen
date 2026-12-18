@@ -769,11 +769,27 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   // opened this chat from (contextPingId, passed with activeChatContext). A
   // Ping is never inferred from the other driver. A thread opened from the
   // inbox has no Ping and shows no quick replies.
-  const contextPingId = activeChatContext ? contextPingIdProp : null;
   const contextCounterpartId = activeChatContext?.userId || null;
   const contextPingChatId = user?.id && contextCounterpartId
     ? chatIdForPair(user.id, contextCounterpartId)
     : null;
+  // The Ping belongs only to the thread opened from it, once. When that thread is
+  // left inside Messages by any route (deleted, blocked, removed by the other
+  // driver, back to the inbox, another conversation), the Ping is released for
+  // this entry: reopening the same pair later shows no Ping replies. A new Ping
+  // tap gives a new activeChatContext and starts again.
+  const [releasedPingContext, setReleasedPingContext] = useState<object | null>(null);
+  const pingThreadShownRef = useRef<object | null>(null);
+  useEffect(() => {
+    if (!activeChatContext) { pingThreadShownRef.current = null; return; }
+    if (activeConversationId && activeConversationId === contextPingChatId) {
+      if (releasedPingContext !== activeChatContext) pingThreadShownRef.current = activeChatContext;
+    } else if (pingThreadShownRef.current === activeChatContext) {
+      pingThreadShownRef.current = null;
+      setReleasedPingContext(activeChatContext);
+    }
+  }, [activeChatContext, activeConversationId, contextPingChatId, releasedPingContext]);
+  const contextPingId = activeChatContext && releasedPingContext !== activeChatContext ? contextPingIdProp : null;
   // One key per (account, conversation, Ping). Anything delivered for an older
   // key is ignored, so a late result can never populate another conversation.
   const quickReplyKey = user?.id && contextPingId && activeConversationId && activeConversationId === contextPingChatId
@@ -788,8 +804,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     let active = true;
     // Metadata changes are included so a cached (possibly out-of-date) Ping is
     // treated as stale until the server confirms it, as the approved stage rule requires.
-    // Only the fields the stage needs are kept (toQuickReplyPing); the Ping's
-    // location and other details are never stored here.
+    // The subscription receives the whole spots/{id} document (Firestore has no
+    // field-restricted document reads). Only the seven fields the stage needs are
+    // retained (toQuickReplyPing); the Ping's location and other details are not.
     const unsubscribe = onSnapshot(
       doc(db, 'spots', contextPingId),
       { includeMetadataChanges: true },

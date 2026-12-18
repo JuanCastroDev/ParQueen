@@ -2492,6 +2492,160 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         act(() => renderer.unmount());
     });
 
+    // ── Scope correction: the Ping belongs only to the thread opened from it ──
+
+    /** The same pair reopened from the inbox, with its history loaded. */
+    async function reopenFromInbox(renderer: TestRenderer.ReactTestRenderer, index = 0) {
+        openConversationAt(renderer, index);
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(true);
+    }
+    async function expectPingReleased(renderer: TestRenderer.ReactTestRenderer) {
+        // No new Ping read, the original listener is closed, and a late delivery
+        // from it (a claim by this driver) populates nothing.
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), false, 0);
+        act(() => { spotSnapshotCalls[0].onError!(Object.assign(new Error('late'), { code: 'unavailable' })); });
+        await act(async () => { await flush(); });
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        // Ordinary manual messaging still works in the reopened thread.
+        await typeAndSend(renderer, 'Fictional: manual note');
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toHaveLength(1);
+        expectNoAiProcessing();
+    }
+    async function typeAndSend(renderer: TestRenderer.ReactTestRenderer, text: string) {
+        const input = getMessageInput(renderer);
+        act(() => { input.props.onChange({ target: { value: text } }); });
+        await act(async () => { clickButtonWithAriaLabel(renderer, t('messages.send_aria')); await flush(); });
+    }
+    async function openFromPingWithReplies() {
+        const renderer = await openFromPing('ping-1', [incoming('h1', T0)]);
+        emitPing(livePing());
+        await act(async () => { await flush(); });
+        expect(quickReplies(renderer)).toEqual(['Is the spot still available?', 'When are you leaving?', 'Which car?']);
+        return renderer;
+    }
+
+    it('scope · remote removal: the same pair reopened from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        emitChats([]); // the other driver removed the conversation
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]); // they write again: same pair, same chat id
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · local deletion: the same pair reopened from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        openDeleteConfirm(renderer);
+        await act(async () => { clickButtonWithText(renderer, 'Delete'); await flush(); });
+        expect(callableCalls.filter(c => c.name === 'deleteChat')).toHaveLength(1);
+        expect(isInConversationDetail(renderer)).toBe(false);
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · blocking: the same pair reopened later from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        // Unblocked again (the mock keeps blockedUsers empty), the thread is in the inbox.
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · switching to another conversation and back keeps the Ping released; a new Ping tap starts afresh', async () => {
+        const renderer = await openFromPingWithReplies();
+        emitChats([]);
+        await act(async () => { await flush(); });
+        emitChats([
+            chatDoc(pingChatId, ['me', 'alice'], { lastMessageTimestampMs: T0 + 2000 }),
+            chatDoc('bob_me', ['me', 'bob'], { lastMessageTimestampMs: T0 + 1000 }),
+        ]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer, 1); // Bob
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        emitChats([chatDoc(pingChatId, ['me', 'alice'], { lastMessageTimestampMs: T0 + 2000 })]); // Bob's thread removed
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        await reopenFromInbox(renderer, 0); // back to Alice
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        // A new explicit Ping tap is a new entry: it reads that Ping and shows its stage.
+        await act(async () => {
+            renderer.update(React.createElement(MessagesView, {
+                user: { id: 'me', blockedUsers: [] }, activeChatContext: pingContext(), contextPingId: 'ping-1', onBack: () => {},
+            }));
+            await flush();
+        });
+        expect(spotSnapshotCalls).toHaveLength(2);
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), false, 1);
+        expect(quickReplies(renderer)).toEqual(['On my way!', "I'm nearby.", 'Which car?']);
+        expectNoAiProcessing();
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · an account change releases the Ping entry, also when the first account returns', async () => {
+        const ctx = pingContext();
+        const renderer = await renderMessages({ activeChatContext: ctx, contextPingId: 'ping-1' });
+        await act(async () => { await flush(); });
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        emitPing(livePing(), false, 0);
+        expect(quickReplies(renderer)).toHaveLength(3);
+        for (const id of ['account-b', 'me']) {
+            await act(async () => {
+                renderer.update(React.createElement(MessagesView, {
+                    user: { id, blockedUsers: [] }, activeChatContext: ctx, contextPingId: 'ping-1', onBack: () => {},
+                }));
+                await flush();
+            });
+            emitChats([chatDoc([id, 'alice'].sort().join('_'), [id, 'alice'])]);
+            await act(async () => { await flush(); });
+            if (isInConversationDetail(renderer)) emitMessages(messagesSnapshotCalls.length - 1, [], []);
+            await act(async () => { await flush(); });
+            emitPing(livePing({ status: 'interested', interestedUserId: id, claimState: 'heading' }), false, 0);
+            expect(quickReplyGroup(renderer)).toBeUndefined();
+        }
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('scope · a contradictory Ping state in the thread shows no replies, and a valid one still does', async () => {
+        const renderer = await openFromPingWithReplies();
+        for (const bad of [
+            livePing({ interestedUserId: 'me' }), // available, but names this driver
+            livePing({ status: 'interested', interestedUserId: null, claimState: 'heading' }),
+            livePing({ status: 'interested', interestedUserId: 'me', claimState: 'weird' }),
+            livePing({ claimState: 'arrived_pending_outcome', interestedUserId: 'me' }), // arrival without a claim
+            livePing({ pingMode: 'later', reportedAt: now() + 60 * 60_000, expiresAt: now() + 30 * 60_000 }),
+        ]) {
+            emitPing(bad);
+            expect(quickReplyGroup(renderer)).toBeUndefined();
+        }
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'arrived_pending_outcome' }));
+        expect(quickReplies(renderer)).toEqual(['Which car?', 'Thanks!']);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
     it('14 · no new persistence holds message content', async () => {
         const renderer = await openFromPing('ping-1', [incoming('h1', T0)]);
         emitPing(livePing());

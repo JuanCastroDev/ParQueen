@@ -30,12 +30,35 @@ export interface QuickReplyPing extends PingTiming {
 }
 
 const PING_STATUSES = new Set(['available', 'interested', 'occupied']);
+// claimState values a claimed (interested) Ping can carry under the supported claim
+// contracts: none (legacy claims), committed/heading (claimSpot), en_route (legacy),
+// and arrived_pending_outcome (legacy H1 arrival shape). See functions/claimSpot.js and
+// functions/deletedUserClaimRelease.js (H1_ACTIVE_STATES).
+const CLAIMED_STATES = new Set([null, 'committed', 'heading', 'en_route', 'arrived_pending_outcome']);
 const optionalId = (value: unknown): string | null | undefined =>
   value === undefined || value === null ? null : typeof value === 'string' && value ? value : undefined;
 
 /**
- * Keeps only the fields the quick-reply stage needs from a spots/{id} document:
- * never its location, address, names, vehicle details or anything else. Returns
+ * Whether status, claimant and claimState agree with the supported Ping contracts.
+ * Quick-reply eligibility only: the shared Ping lifecycle is unchanged. An available
+ * Ping has no claimant and no claimState (claimSpot, cancelClaim, finderCancelSpot);
+ * a claimed Ping names its claimant and carries a known claimState. Anything else
+ * cannot establish the parking context reliably, so it shows no quick replies.
+ */
+function lifecycleFieldsAgree(ping: QuickReplyPing): boolean {
+  const interestedUserId = ping.interestedUserId ?? null;
+  const claimState = ping.claimState ?? null;
+  // reportedAt is the (scheduled) start; a Ping that expires at or before it starts is impossible.
+  if (timestampToMillis(ping.expiresAt) <= timestampToMillis(ping.reportedAt)) return false;
+  if (ping.status === 'available') return interestedUserId === null && claimState === null;
+  if (ping.status === 'interested') return interestedUserId !== null && CLAIMED_STATES.has(claimState);
+  return ping.status === 'occupied'; // ended for quick replies either way.
+}
+
+/**
+ * Client-side data minimisation: the app receives the whole spots/{id} document,
+ * and this retains only the seven fields the quick-reply stage needs, never its
+ * location, address, names, vehicle details or anything else. Returns
  * null when a needed field is missing or malformed, so an uncertain Ping shows
  * no quick replies.
  */
@@ -51,7 +74,7 @@ export function toQuickReplyPing(data: unknown): QuickReplyPing | null {
   const reportedAt = timestampToMillis(d.reportedAt);
   const expiresAt = timestampToMillis(d.expiresAt);
   if (!Number.isFinite(reportedAt) || !Number.isFinite(expiresAt) || reportedAt <= 0 || expiresAt <= 0) return null;
-  return {
+  const ping: QuickReplyPing = {
     finderId: d.finderId,
     status: d.status as QuickReplyPing['status'],
     interestedUserId,
@@ -60,13 +83,15 @@ export function toQuickReplyPing(data: unknown): QuickReplyPing | null {
     reportedAt,
     expiresAt,
   };
+  return lifecycleFieldsAgree(ping) ? ping : null;
 }
 
 /**
  * The approved stage for this viewer, or null when no stage-specific replies apply.
  *
  * Mirrors the approved `stageOf`:
- * - nothing for an ended, expired or stale Ping, or one whose state is unknown;
+ * - nothing for an ended, expired or stale Ping, or one whose state is unknown or
+ *   contradictory (see lifecycleFieldsAgree);
  * - the sharer: `share-claimed` while the other driver holds the claim, else `share`;
  * - the claimer: `arrived` after arrival, `reserved` for a later Ping, else `claim`;
  * - a driver who has not claimed: `before`, while the Ping can still be claimed.
@@ -82,6 +107,8 @@ export function quickReplyStageForPing(
   stale = false,
 ): QuickReplyStage | null {
   if (!ping || stale || !viewerId || !counterpartId || viewerId === counterpartId) return null;
+  // Contradictory status, claimant, claimState or timing: no parking context, no replies.
+  if (!lifecycleFieldsAgree(ping)) return null;
   const lifecycle = derivePingLifecycle(ping, nowMs, viewerId);
   if (lifecycle.expired) return null;
 
@@ -93,6 +120,8 @@ export function quickReplyStageForPing(
   if (ping.finderId !== counterpartId) return null;
 
   if (lifecycle.isClaimant) {
+    // Claimant replies need a real claim: status interested naming this viewer.
+    if (!lifecycle.claimed) return null;
     if (ping.claimState === 'arrived_pending_outcome') return 'arrived';
     return lifecycle.phase === 'scheduled' ? 'reserved' : 'claim';
   }

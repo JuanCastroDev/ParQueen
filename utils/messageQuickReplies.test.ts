@@ -125,7 +125,7 @@ describe('quickReplyStageForPing (approved stageOf)', () => {
   });
 });
 
-describe('toQuickReplyPing (temporary Ping bridge, read minimisation)', () => {
+describe('toQuickReplyPing (temporary Ping bridge, client-side data minimisation)', () => {
   const ts = (ms: number) => ({ toMillis: () => ms });
   const fullDoc = {
     finderId: SHARER, status: 'interested', interestedUserId: FINDER, claimState: 'heading', pingMode: 'now',
@@ -167,6 +167,76 @@ describe('toQuickReplyPing (temporary Ping bridge, read minimisation)', () => {
     expect(p.claimState).toBeNull();
     expect(p.pingMode).toBeNull();
     expect(quickReplyStageForPing(p, FINDER, SHARER, NOW)).toBe('before');
+  });
+});
+
+// Supported shapes, from the claim writers: claimSpot (available → interested with
+// committed/heading), cancelClaim / finderCancelSpot (claim fields cleared), and the
+// legacy H1 shapes deletedUserClaimRelease still accepts (no claimState, en_route,
+// interested + arrived_pending_outcome). Anything else is contradictory for the bridge.
+describe('contradictory, malformed or impossible Ping lifecycle states (fail-closed)', () => {
+  const ts = (ms: number) => ({ toMillis: () => ms });
+  const doc = (overrides: Record<string, unknown> = {}) => ({
+    finderId: SHARER, status: 'available', interestedUserId: null, claimState: null, pingMode: 'now',
+    reportedAt: ts(NOW - 5 * MIN), expiresAt: ts(NOW + 25 * MIN), ...overrides,
+  });
+  const claimedDoc = (overrides: Record<string, unknown> = {}) =>
+    doc({ status: 'interested', interestedUserId: FINDER, claimState: 'heading', ...overrides });
+  // Stage for the finder (FINDER) talking to the sharer, and for the sharer talking to the finder.
+  const asFinder = (d: unknown) => quickReplyStageForPing(toQuickReplyPing(d), FINDER, SHARER, NOW);
+  const asSharer = (d: unknown) => quickReplyStageForPing(toQuickReplyPing(d), SHARER, FINDER, NOW);
+
+  it.each([
+    ['available, but this driver is named as claimant', doc({ interestedUserId: FINDER })],
+    ['available, with a claimState', doc({ claimState: 'heading' })],
+    ['available, named claimant and arrival', doc({ interestedUserId: FINDER, claimState: 'arrived_pending_outcome' })],
+    ['claimed, with no claimant', claimedDoc({ interestedUserId: null })],
+    ['claimed, with an unknown claimState', claimedDoc({ claimState: 'weird' })],
+    ['claimed, with a terminal claimState (unconfirmed)', claimedDoc({ claimState: 'unconfirmed' })],
+    ['claimed, with a terminal claimState (completed)', claimedDoc({ claimState: 'completed' })],
+    ['claimed, with an empty claimState', claimedDoc({ claimState: '' })],
+    ['expires before it starts (live)', doc({ expiresAt: ts(NOW - 6 * MIN) })],
+    ['expires before its scheduled departure (later)', doc({ pingMode: 'later', reportedAt: ts(NOW + 60 * MIN), expiresAt: ts(NOW + 30 * MIN) })],
+    ['expires exactly when it starts', doc({ pingMode: 'later', reportedAt: ts(NOW + 30 * MIN), expiresAt: ts(NOW + 30 * MIN) })],
+    ['claimed, expiring before its scheduled departure', claimedDoc({ pingMode: 'later', claimState: 'committed', reportedAt: ts(NOW + 60 * MIN), expiresAt: ts(NOW + 30 * MIN) })],
+  ])('%s: rejected by the bridge, no replies for either side', (_label, d) => {
+    expect(toQuickReplyPing(d)).toBeNull();
+    expect(asFinder(d)).toBeNull();
+    expect(asSharer(d)).toBeNull();
+  });
+
+  it('arrival needs a valid claim by this driver', () => {
+    // Claimed by someone else: neither the finder nor the sharer-to-finder pairing qualifies.
+    expect(asFinder(claimedDoc({ interestedUserId: THIRD, claimState: 'arrived_pending_outcome' }))).toBeNull();
+    expect(asSharer(claimedDoc({ interestedUserId: THIRD, claimState: 'arrived_pending_outcome' }))).toBeNull();
+    // Current arrival shape (status occupied): the Ping has ended for quick replies.
+    expect(asFinder(doc({ status: 'occupied', interestedUserId: FINDER, claimState: 'arrived_pending_outcome' }))).toBeNull();
+    expect(asFinder(doc({ status: 'occupied', interestedUserId: FINDER }))).toBeNull();
+  });
+
+  it('the stage itself fails closed for a contradictory Ping that bypassed the bridge', () => {
+    expect(quickReplyStageForPing(ping({ interestedUserId: FINDER }), FINDER, SHARER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(ping({ interestedUserId: FINDER }), SHARER, FINDER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(ping({ interestedUserId: FINDER, claimState: 'arrived_pending_outcome' }), FINDER, SHARER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(claimed({ interestedUserId: null }), SHARER, FINDER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(claimed({ claimState: 'weird' }), FINDER, SHARER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(ping({ status: 'paused' }), FINDER, SHARER, NOW)).toBeNull();
+    expect(quickReplyStageForPing(ping({ expiresAt: NOW - 6 * MIN }), FINDER, SHARER, NOW)).toBeNull();
+  });
+
+  it('valid supported stages are unchanged, including legacy and transitional shapes', () => {
+    expect(asFinder(doc())).toBe('before');
+    expect(asFinder(doc({ pingMode: 'later', reportedAt: ts(NOW + 20 * MIN), expiresAt: ts(NOW + 50 * MIN) }))).toBe('before');
+    expect(asFinder(claimedDoc())).toBe('claim');
+    expect(asFinder(claimedDoc({ claimState: 'committed' }))).toBe('claim');
+    expect(asFinder(claimedDoc({ claimState: 'en_route' }))).toBe('claim'); // legacy
+    expect(asFinder(claimedDoc({ claimState: null }))).toBe('claim'); // legacy claim with no claimState
+    expect(asFinder(claimedDoc({ claimState: undefined }))).toBe('claim');
+    expect(asFinder(claimedDoc({ pingMode: 'later', claimState: 'committed', reportedAt: ts(NOW + 20 * MIN), expiresAt: ts(NOW + 50 * MIN) }))).toBe('reserved');
+    expect(asFinder(claimedDoc({ claimState: 'arrived_pending_outcome' }))).toBe('arrived'); // legacy H1 arrival
+    expect(asSharer(doc())).toBe('share');
+    expect(asSharer(claimedDoc())).toBe('share-claimed');
+    expect(asSharer(claimedDoc({ claimState: 'arrived_pending_outcome' }))).toBe('share-claimed');
   });
 });
 
