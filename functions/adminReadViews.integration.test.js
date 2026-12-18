@@ -746,7 +746,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
         const callStart = indexSrc.indexOf("exports.generateSmartReplies = onCall(");
         expect(callStart).toBeGreaterThan(-1);
-        const optionsSlice = indexSrc.slice(callStart, callStart + 400);
+        const optionsSlice = indexSrc.slice(callStart, indexSrc.indexOf('async (request)', callStart));
 
         expect(optionsSlice).toMatch(/serviceAccount:\s*'parqueen-ai@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com'/);
         expect(optionsSlice).not.toMatch(/secrets:/);
