@@ -8,9 +8,7 @@ const require = createRequire(import.meta.url);
 process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', storageBucket: 'demo.appspot.com' });
 process.env.GCLOUD_PROJECT = 'demo';
 const {
-  _parseSmartReplies,
   _parseListingDescription,
-  _smartRepliesConfig,
   _listingDescriptionConfig,
   _signAnalysisConfig,
 } = require('./index.js');
@@ -18,92 +16,11 @@ const {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const INDEX_SRC = readFileSync(resolve(HERE, 'index.js'), 'utf-8');
 
-const FENCE = '`'.repeat(3);
 const sliceFn = (name) => {
   const start = INDEX_SRC.indexOf(`exports.${name} = onCall`);
   const end = INDEX_SRC.indexOf('\nexports.', start + 10);
   return INDEX_SRC.slice(start, end === -1 ? undefined : end);
 };
-
-const okReplies = (r) => JSON.stringify({ replies: r });
-
-describe('_parseSmartReplies — valid output', () => {
-  it('returns the three suggestions in order', () => {
-    const r = _parseSmartReplies(okReplies(['Yes, still available.', 'On my way!', 'Thanks!']));
-    expect(r).toEqual(['Yes, still available.', 'On my way!', 'Thanks!']);
-  });
-
-  it('keeps replies that contain commas intact', () => {
-    // The old implementation split the model's prose on "," and would have
-    // turned this single reply into two fragments.
-    const r = _parseSmartReplies(okReplies(['Yes, it is free', 'Sounds good', 'Thank you']));
-    expect(r[0]).toBe('Yes, it is free');
-    expect(r).toHaveLength(3);
-  });
-
-  it('trims surrounding whitespace', () => {
-    expect(_parseSmartReplies(okReplies(['  Sure thing  ', 'Ok', 'Thanks']))[0]).toBe('Sure thing');
-  });
-
-  it('tolerates a markdown-fenced object', () => {
-    const r = _parseSmartReplies(FENCE + 'json\n' + okReplies(['A', 'B', 'C']) + '\n' + FENCE);
-    expect(r).toEqual(['A', 'B', 'C']);
-  });
-});
-
-describe('_parseSmartReplies — never emits a broken suggestion', () => {
-  it('drops empty and whitespace-only replies', () => {
-    expect(_parseSmartReplies(okReplies(['', '   ', 'Thanks!']))).toEqual(['Thanks!']);
-  });
-
-  it('returns [] for the empty-response case that used to render a blank pill', () => {
-    // "".split(",") produced [""], and MessagesView renders each entry as a
-    // tappable button that sends the text — so a blank pill sent an empty message.
-    expect(_parseSmartReplies('')).toEqual([]);
-    expect(_parseSmartReplies('   ')).toEqual([]);
-  });
-
-  it('de-duplicates case-insensitively', () => {
-    expect(_parseSmartReplies(okReplies(['Thanks!', 'thanks!', 'Sure']))).toEqual(['Thanks!', 'Sure']);
-  });
-
-  it('bounds an overlong reply', () => {
-    const r = _parseSmartReplies(okReplies(['x'.repeat(500), 'Ok', 'Thanks']));
-    expect(r[0]).toHaveLength(_smartRepliesConfig.maxReplyLength);
-  });
-
-  it('never returns more than the configured count', () => {
-    const r = _parseSmartReplies(okReplies(['a', 'b', 'c', 'd', 'e', 'f']));
-    expect(r).toHaveLength(_smartRepliesConfig.replyCount);
-  });
-
-  it('rejects malformed JSON', () => {
-    expect(_parseSmartReplies('{"replies": [,,]}')).toEqual([]);
-    expect(_parseSmartReplies('not json')).toEqual([]);
-  });
-
-  it('rejects model prose instead of structured data', () => {
-    expect(_parseSmartReplies('Here are three replies: Yes, No, Maybe')).toEqual([]);
-  });
-
-  it('rejects a truncated object', () => {
-    expect(_parseSmartReplies('{"replies":["Yes, still ava')).toEqual([]);
-  });
-
-  it('rejects a blocked or absent response', () => {
-    for (const t of [undefined, null, 42, {}]) expect(_parseSmartReplies(t)).toEqual([]);
-  });
-
-  it('rejects a wrong-shaped payload', () => {
-    expect(_parseSmartReplies('{"replies":"Yes"}')).toEqual([]);
-    expect(_parseSmartReplies('{"suggestions":["Yes"]}')).toEqual([]);
-    expect(_parseSmartReplies('["Yes","No","Maybe"]')).toEqual([]);
-  });
-
-  it('skips non-string entries rather than forwarding them', () => {
-    expect(_parseSmartReplies(okReplies([1, { a: 1 }, 'Thanks']))).toEqual(['Thanks']);
-  });
-});
 
 describe('_parseListingDescription', () => {
   const ok = (d) => JSON.stringify({ description: d });
@@ -144,14 +61,12 @@ describe('callable wiring — truncation, fallback and contracts', () => {
   const smart = sliceFn('generateSmartReplies');
   const listing = sliceFn('generateListingDescription');
 
-  it('rejects a MAX_TOKENS finish outright in both callables', () => {
-    for (const src of [smart, listing]) {
-      expect(src).toContain('finishReason === "MAX_TOKENS"');
-    }
+  it('rejects a MAX_TOKENS finish outright in the listing callable', () => {
+    expect(listing).toContain('finishReason === "MAX_TOKENS"');
   });
 
-  it('smart replies degrade to an empty array, never a partial suggestion', () => {
-    expect(smart).toContain('return { replies };');
+  it('smart replies (retired, WP-01b) always answer an empty array, never a suggestion', () => {
+    expect(smart).toContain('return { replies: [] };');
     expect(smart).not.toContain('.split(",")');
   });
 
@@ -161,30 +76,22 @@ describe('callable wiring — truncation, fallback and contracts', () => {
   });
 
   it('preserves the existing client contracts', () => {
-    expect(smart).toMatch(/return \{ replies \}/);
+    expect(smart).toMatch(/return \{ replies: \[\] \}/);
     expect(listing).toMatch(/return \{ description: /);
   });
 
   it('sends the intended schema, mime type and thinking budget', () => {
-    expect(smart).toContain('responseSchema: SMART_REPLIES_SCHEMA');
-    expect(smart).toContain('thinkingConfig: { thinkingBudget: SMART_REPLIES_THINKING_BUDGET }');
     expect(listing).toContain('responseSchema: LISTING_DESCRIPTION_SCHEMA');
     expect(listing).toContain('thinkingConfig: { thinkingBudget: LISTING_DESCRIPTION_THINKING_BUDGET }');
   });
 
   it('uses the measured token caps, with thinking disabled', () => {
     // Complete answers measured 43 and 45 output tokens with thinking off.
-    expect(_smartRepliesConfig.thinkingBudget).toBe(0);
-    expect(_smartRepliesConfig.maxOutputTokens).toBe(192);
     expect(_listingDescriptionConfig.thinkingBudget).toBe(0);
     expect(_listingDescriptionConfig.maxOutputTokens).toBe(256);
   });
 
   it('describes exactly the client shape in each schema', () => {
-    expect(Object.keys(_smartRepliesConfig.schema.properties)).toEqual(['replies']);
-    expect(_smartRepliesConfig.schema.properties.replies.type).toBe('ARRAY');
-    expect(_smartRepliesConfig.schema.properties.replies.minItems).toBe('3');
-    expect(_smartRepliesConfig.schema.properties.replies.maxItems).toBe('3');
     expect(Object.keys(_listingDescriptionConfig.schema.properties)).toEqual(['description']);
   });
 });
@@ -236,7 +143,6 @@ describe('no cross-callable configuration leakage', () => {
   it('each callable references only its own schema and budget', () => {
     const pairs = [
       ['analyzeSign', 'SIGN_ANALYSIS', ['SMART_REPLIES', 'LISTING_DESCRIPTION']],
-      ['generateSmartReplies', 'SMART_REPLIES', ['SIGN_ANALYSIS', 'LISTING_DESCRIPTION']],
       ['generateListingDescription', 'LISTING_DESCRIPTION', ['SIGN_ANALYSIS', 'SMART_REPLIES']],
     ];
     for (const [fn, own, foreign] of pairs) {
@@ -244,18 +150,56 @@ describe('no cross-callable configuration leakage', () => {
       expect(src).toContain(own + '_SCHEMA');
       for (const other of foreign) expect(src).not.toContain(other + '_SCHEMA');
     }
+    expect(sliceFn('generateSmartReplies')).not.toMatch(/_SCHEMA/);
   });
 
-  it('all three still share the one model constant and the one secret', () => {
+  it('the two remaining AI callables share the one model constant and the one secret', () => {
     expect(INDEX_SRC).toContain('const GEMINI_MODEL = "gemini-3.5-flash";');
-    for (const fn of ['analyzeSign', 'generateSmartReplies', 'generateListingDescription']) {
+    for (const fn of ['analyzeSign', 'generateListingDescription']) {
       expect(sliceFn(fn)).toContain('secrets: [geminiApiKey]');
     }
+    expect(sliceFn('generateSmartReplies')).not.toMatch(/secrets:|geminiApiKey/);
     expect(INDEX_SRC).toContain('defineSecret("GEMINI_API_KEY")');
   });
 
-  it('keeps the existing rate limits on both callables', () => {
-    expect(sliceFn('generateSmartReplies')).toMatch(/checkRateLimit\([^)]*'generateSmartReplies'[^)]*limit: 20/s);
+  it('keeps the existing rate limit on the listing callable', () => {
     expect(sliceFn('generateListingDescription')).toMatch(/checkRateLimit\([^)]*'generateListingDescription'[^)]*limit: 20/s);
+  });
+});
+
+describe('generateSmartReplies is retired without breaking older clients (WP-01b)', () => {
+  const smart = sliceFn('generateSmartReplies');
+
+  it('never reaches Gemini or any other model, and holds no Gemini secret', () => {
+    for (const forbidden of ['GoogleGenAI', 'generateContent', 'geminiApiKey', 'GEMINI_MODEL', 'smartRepliesResponse', 'fetch(', 'https.request', 'ImageAnnotatorClient']) {
+      expect(smart).not.toContain(forbidden);
+    }
+    expect(smart).not.toMatch(/secrets:/);
+  });
+
+  it('never reads, logs or stores the request', () => {
+    expect(smart).not.toMatch(/request\.data|lastMessage|context\b/);
+    expect(smart).not.toMatch(/console\.|logger\./);
+    expect(smart).not.toMatch(/checkRateLimit|\.set\(|\.add\(|\.update\(|runTransaction|collection\(|\.doc\(/);
+  });
+
+  it('leaves no smart-reply parser, schema, config export or provider hook behind', () => {
+    const mod = require('./index.js');
+    expect(mod._parseSmartReplies).toBeUndefined();
+    expect(mod._smartRepliesConfig).toBeUndefined();
+    expect(INDEX_SRC).not.toMatch(/SMART_REPL|_parseSmartReplies|smartRepliesResponse|MAX_REPLY_LENGTH/);
+  });
+
+  it('keeps sign-in and product access, and returns exactly the empty suggestions shape', () => {
+    expect(smart).toContain('if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");');
+    expect(smart).toContain('await assertProductAccess(request.auth.uid);');
+    expect(smart.match(/return /g)).toHaveLength(1);
+    expect(smart).toContain('return { replies: [] };');
+    expect(smart).not.toMatch(/throw new HttpsError\((?!"unauthenticated")/);
+  });
+
+  it('keeps its runtime identity and App Check posture (older clients have no App Check token)', () => {
+    expect(smart).toMatch(/serviceAccount:\s*'parqueen-ai@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com'/);
+    expect(smart).toMatch(/enforceAppCheck:\s*false/);
   });
 });

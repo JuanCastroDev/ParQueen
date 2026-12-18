@@ -742,14 +742,14 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         expect(indexSrc.match(/consumeAppCheckToken:\s*true/g) || []).toHaveLength(0);
     });
 
-    it("AR-36: Runtime-IAM canary config-contract — generateSmartReplies's serviceAccount is the dedicated AI-runtime identity, secret/App-Check config unaffected", () => {
+    it("AR-36: Runtime-IAM canary config-contract — generateSmartReplies's serviceAccount is the dedicated AI-runtime identity; retired (WP-01b), so it binds no Gemini secret; App-Check config unaffected", () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
         const callStart = indexSrc.indexOf("exports.generateSmartReplies = onCall(");
         expect(callStart).toBeGreaterThan(-1);
         const optionsSlice = indexSrc.slice(callStart, callStart + 400);
 
         expect(optionsSlice).toMatch(/serviceAccount:\s*'parqueen-ai@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com'/);
-        expect(optionsSlice).toMatch(/secrets:\s*\[geminiApiKey\]/);
+        expect(optionsSlice).not.toMatch(/secrets:/);
         expect(optionsSlice).toMatch(/enforceAppCheck:\s*false/);
         expect(optionsSlice).not.toMatch(/consumeAppCheckToken/);
         expectReviewedAppCheckFleet(indexSrc);
