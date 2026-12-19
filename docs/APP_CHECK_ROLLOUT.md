@@ -6,8 +6,9 @@ bridge) does not change enforcement.
 
 ## Current enforcement (source of truth: `functions/index.js`)
 
-Exactly **four** callables currently declare `enforceAppCheck: true`. Do not
-treat this list as “all callables” or “none”. `sendMessage` declares
+The table lists the App Check rollout callables. It is not the complete set:
+at this revision 11 `onCall` exports declare `enforceAppCheck: true`, including
+the claim and Ping callables. `functions/index.js` is authoritative. `sendMessage` declares
 `enforceAppCheck: true` again. The 2026-10-03 release hotfix that set it to
 `false` (after signed-in web and TestFlight iOS clients received HTTP 401 at the
 callable verification boundary) was never the deployed source: the live

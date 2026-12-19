@@ -382,7 +382,11 @@ describe('sendMessage — authoritative chat message write path', () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
         const callStart = indexSrc.indexOf('exports.sendMessage = onCall(');
         expect(callStart).toBeGreaterThan(-1);
-        const optionsSlice = indexSrc.slice(callStart, indexSrc.indexOf('\n  },', callStart));
+        const optionsEnd = indexSrc.indexOf('\n  },', callStart);
+        // Without the end of the options object the slice would run on into other
+        // callables, whose own settings could satisfy the assertions below.
+        expect(optionsEnd).toBeGreaterThan(callStart);
+        const optionsSlice = indexSrc.slice(callStart, optionsEnd);
         expect(optionsSlice).toMatch(/enforceAppCheck:\s*true/);
         expect(optionsSlice).not.toMatch(/enforceAppCheck:\s*false/);
         expect(optionsSlice).not.toMatch(/consumeAppCheckToken/);
