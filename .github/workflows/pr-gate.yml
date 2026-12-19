@@ -252,6 +252,15 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Provenance Option 1: the Firebase deploy surface outside scripts/ci/ (firebase.json minus
+      # hosting, other root firebase*.json, .firebaserc, the waitlist predeploy guard) is pinned in
+      # scripts/ci/deploy-surface-pins.json. Unconditional and dependency-free: a change to that
+      # surface fails here unless the provenance-critical pins change with it. Hosting-only
+      # firebase.json edits are not pinned, so the narrow Hosting route is unaffected.
+      - name: DEPLOY SURFACE — pinned Firebase deploy configuration
+        shell: bash
+        run: node scripts/ci/deploy-surface-check.mjs
+
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/setup-node/git/ref/tags/v4 --jq .object.sha
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -288,6 +297,16 @@ jobs:
       - name: Install root dependencies
         if: steps.classify.outputs.run_client == 'true' || steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true'
         run: npm ci
+
+      # The Functions deploy guard, its read-only production adapters and the deploy-surface
+      # check, all mocked (no network, no deploy). Runs for scripts/ci/ changes and for
+      # firebase.json/.firebaserc/functions changes, which are the inputs the guard checks.
+      - name: DEPLOY GUARD — Functions deploy guard tests
+        if: steps.classify.outputs.run_tooling == 'true' || steps.classify.outputs.run_functions == 'true'
+        run: |
+          # Root dependencies are already installed for FUNCTIONS; a TOOLING-only change installs them here.
+          [ -f node_modules/vitest/vitest.mjs ] || npm ci
+          node node_modules/vitest/vitest.mjs run scripts/ci/deploy-surface-check.test.mjs scripts/ci/functions-single-deploy.test.mjs scripts/ci/functions-deploy-live.test.mjs scripts/release-preflight/waitlist-deploy-guard.test.mjs
 
       # ── CLIENT ──────────────────────────────────────────────────────────
       # The root vitest suite globs in functions/*.test.js, and two of those —

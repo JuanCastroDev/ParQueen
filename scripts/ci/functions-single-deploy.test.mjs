@@ -21,10 +21,10 @@ const ENV = { WAITLIST_CONFIRM_BASE_URL: 'x' };
 const ENV_DIGEST = envDigest(ENV);
 
 const RUNTIME = {
-  serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com', memory: '256Mi', cpu: '1', timeout: 60,
+  serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com', memory: 256, cpu: 1, timeout: 60,
   minInstances: 0, maxInstances: 20, concurrency: 80, ingress: 'ALLOW_ALL', secrets: [], envKeys: ['WAITLIST_CONFIRM_BASE_URL'], envDigest: ENV_DIGEST,
 };
-const row = (fn, extra = {}) => ({ fn, region: 'us-central1', state: 'ACTIVE', hash: `h-${fn}`, revision: `${fn}-00001-abc`, updateTime: 't0', sourceGeneration: '1', runtime: 'nodejs22', trigger: 'https', ...RUNTIME, ...extra });
+const row = (fn, extra = {}) => ({ fn, region: 'us-central1', state: 'ACTIVE', hash: `h-${fn}`, revision: `${fn}-00001-abc`, updateTime: 't0', sourceGeneration: '1', runtime: 'nodejs22', trigger: 'https', ...RUNTIME, traffic: [{ revision: `${fn}-00001-abc`, percent: 100 }], ...extra });
 const others = Array.from({ length: 52 }, (_, i) => row(`fn${String(i).padStart(2, '0')}`));
 
 function fixture({ planOverrides = {}, extraFiles = {}, firebaseJson = { functions: { source: 'functions', predeploy: ['node hook'] } } } = {}) {
@@ -100,7 +100,7 @@ describe('prepare: refusals before any CLI run', () => {
     const f = fixture();
     const r = await prepare(f.input, f.deps);
     expect(r.args).toEqual(['deploy', '--project', PROJECT, '--only', 'functions:sendMessage', '--non-interactive']);
-    expect(r.approval).toMatch(/^FOUNDER GO parkqueen-46475363-ccf36 functions:sendMessage [0-9a-f]{40} [0-9a-f]{16}$/);
+    expect(r.approval).toMatch(/^FOUNDER GO parkqueen-46475363-ccf36 functions:sendMessage [0-9a-f]{40} plan:[0-9a-f]{16} live:[0-9a-f]{16}$/);
   });
   it('refuses extra input, a plan outside the plan directory and a dirty or untracked upload', async () => {
     const f = fixture();
@@ -135,7 +135,8 @@ describe('prepare: refusals before any CLI run', () => {
   });
   it('refuses when the bytes that would upload do not produce the planned hash', async () => {
     const f = fixture();
-    expect(await code(prepare(f.input, { ...f.deps, liveEnv: async () => ({ ...ENV, EXTRA: '1' }) }))).toBe('predicted-hash-mismatch');
+    // Same user env, different CLI-added env: the reads agree, but the hashed env is not the planned one.
+    expect(await code(prepare(f.input, { ...f.deps, liveEnv: async () => ({ ...ENV, GCLOUD_PROJECT: 'other' }) }))).toBe('predicted-hash-mismatch');
   });
   it('refuses without verified founder evidence', async () => {
     const f = fixture();
@@ -151,6 +152,22 @@ describe('prepare: refusals before any CLI run', () => {
     process.env.LOCALAPPDATA = realpathSync(mkdtempSync(join(tmpdir(), 'pq-no-cli-')));
     try { expect(await code(execute(f.input, approval, { ...f.deps }))).toBe('cli-version'); }
     finally { process.env.LOCALAPPDATA = saved; }
+  });
+  it('refuses a target that is not ACTIVE, serves split traffic, or whose env reads disagree', async () => {
+    const f = fixture();
+    const live = (over) => ({ ...f.deps, listFunctions: async () => f.before.map(r => r.fn === 'sendMessage' ? { ...r, ...over } : { ...r }) });
+    expect(await code(prepare(f.input, live({ state: 'DEPLOYING' })))).toBe('target-not-active');
+    expect(await code(prepare(f.input, live({ traffic: [{ revision: 'sendMessage-00001-abc', percent: 50 }, { revision: 'sendMessage-00000-old', percent: 50 }] })))).toBe('target-traffic');
+    expect(await code(prepare(f.input, live({ traffic: [{ revision: 'sendMessage-00000-old', percent: 100 }] })))).toBe('target-traffic');
+    expect(await code(prepare(f.input, { ...f.deps, liveEnv: async () => ({ ...ENV, EXTRA: '1' }) }))).toBe('live-env-inconsistent');
+  });
+  it('an approval prepared against one live inventory is refused once anything in production changes', async () => {
+    const f = fixture();
+    const first = await prepare(f.input, f.deps);
+    const moved = { ...f.deps, listFunctions: async () => f.before.map(r => r.fn === 'fn11' ? { ...r, updateTime: 't7' } : { ...r }) };
+    const second = await prepare(f.input, moved);
+    expect(second.approval).not.toBe(first.approval);
+    expect(await code(execute(f.input, first.approval, moved))).toBe('approval-mismatch');
   });
   it('refuses founder evidence that does not cover the functions source being deployed', async () => {
     let f = fixture();
@@ -195,7 +212,7 @@ describe('prepare: refusals before any CLI run', () => {
 describe('inventory comparison', () => {
   const plan = { function: 'sendMessage', expectedHash: 'new', runtime: { ...RUNTIME, maxInstances: null } };
   const before = [...others, row('sendMessage')];
-  const good = () => [...others.map(r => ({ ...r })), row('sendMessage', { hash: 'new', revision: 'sendMessage-00002-xyz', updateTime: 't1', sourceGeneration: '2', maxInstances: null })];
+  const good = () => [...others.map(r => ({ ...r })), row('sendMessage', { hash: 'new', revision: 'sendMessage-00002-xyz', updateTime: 't1', sourceGeneration: '2', maxInstances: null, traffic: [{ revision: 'sendMessage-00002-xyz', percent: 100 }] })];
   it('passes when only the target changed, as planned', () => {
     expect(compareInventories(before, good(), plan)).toEqual({ ok: true, problems: [] });
   });
@@ -212,9 +229,18 @@ describe('inventory comparison', () => {
   });
   it('flags any function left serving a refused revision (for example after a traffic rollback)', () => {
     for (const rev of REFUSED_REVISIONS) {
-      const t = good(); t[52] = { ...t[52], revision: rev };
-      expect(compareInventories(before, t, plan).problems).toContain(`sendMessage.revision ${rev} is refused`);
+      const t = good(); t[52] = { ...t[52], revision: rev, traffic: [{ revision: rev, percent: 100 }] };
+      expect(compareInventories(before, t, plan).problems).toContain(`sendMessage serves refused revision ${rev}`);
+      // Traffic shifted on a sibling's Cloud Run service, with its function record untouched.
+      const s2 = good(); s2[5] = { ...s2[5], traffic: [{ revision: rev, percent: 100 }] };
+      expect(compareInventories(before, s2, plan).problems).toEqual(expect.arrayContaining([`fn05 serves refused revision ${rev}`, 'fn05.traffic changed']));
     }
+  });
+  it('requires the target to end with all traffic on its new revision', () => {
+    const t = good(); t[52] = { ...t[52], traffic: [{ revision: 'sendMessage-00001-abc', percent: 10 }, { revision: 'sendMessage-00002-xyz', percent: 90 }] };
+    expect(compareInventories(before, t, plan).problems).toContain('sendMessage.traffic is not 100% on the new revision');
+    const old = good(); old[52] = { ...old[52], traffic: [{ revision: 'sendMessage-00001-abc', percent: 100 }] };
+    expect(compareInventories(before, old, plan).ok).toBe(false);
   });
 });
 
@@ -230,7 +256,7 @@ describe('controlled run with the real predeploy hook (mocked CLI, mocked invent
   it('the hook consumes the one-time session and the receipt verifies the after-inventory', async () => {
     const f = fixture();
     const r = await prepare(f.input, f.deps);
-    const after = f.before.map(x => x.fn === 'sendMessage' ? { ...x, hash: f.plan.expectedHash, revision: 'sendMessage-00002-new', updateTime: 't1', sourceGeneration: '2' } : { ...x });
+    const after = f.before.map(x => x.fn === 'sendMessage' ? { ...x, hash: f.plan.expectedHash, revision: 'sendMessage-00002-new', updateTime: 't1', sourceGeneration: '2', traffic: [{ revision: 'sendMessage-00002-new', percent: 100 }] } : { ...x });
     let calls = 0;
     const receipt = await runControlled(r, fakeCli(), { listFunctions: async () => (++calls, after) });
     expect(receipt).toMatchObject({ verified: true, hookConsumed: true, cliExit: 0, problems: [] });
@@ -264,7 +290,7 @@ describe('controlled run with the real predeploy hook (mocked CLI, mocked invent
   it('a partial deploy (target replaced but a sibling also changed, CLI exit 2) lists every change', async () => {
     const f = fixture();
     const r = await prepare(f.input, f.deps);
-    const after = f.before.map(x => x.fn === 'sendMessage' ? { ...x, hash: f.plan.expectedHash, revision: 'sendMessage-00002-new', updateTime: 't1', sourceGeneration: '2' }
+    const after = f.before.map(x => x.fn === 'sendMessage' ? { ...x, hash: f.plan.expectedHash, revision: 'sendMessage-00002-new', updateTime: 't1', sourceGeneration: '2', traffic: [{ revision: 'sendMessage-00002-new', percent: 100 }] }
       : x.fn === 'fn07' ? { ...x, revision: 'fn07-00002-new', updateTime: 't1' } : { ...x });
     const receipt = await runControlled(r, async (args, o) => { await fakeCli()(args, o); return 2; }, { listFunctions: async () => after });
     expect(receipt.verified).toBe(false);

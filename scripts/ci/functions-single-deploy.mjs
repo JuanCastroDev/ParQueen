@@ -43,10 +43,15 @@ export const REFUSED_REVISIONS = Object.freeze([
   'sendmessage-00010-ney',
   'generatesmartreplies-00015-qeb',
 ]);
+// The CLI adds these to the env it deploys and hashes (firebaseEnvs); they are not user env.
+export const CLI_ENV = Object.freeze(['FIREBASE_CONFIG', 'GCLOUD_PROJECT']);
+// Plan units are the read-only adapter's (scripts/ci/functions-deploy-live.mjs): memory in MiB,
+// cpu as a number, timeout in seconds, secrets as KEY@version, envDigest of the user env.
 export const RUNTIME_FIELDS = Object.freeze(['serviceAccount', 'memory', 'cpu', 'timeout', 'minInstances', 'maxInstances', 'concurrency', 'ingress', 'secrets', 'envKeys', 'envDigest']);
 // Fields a deploy of the target is expected to change. Everything else must hold.
-const TARGET_MAY_CHANGE = new Set(['hash', 'revision', 'updateTime', 'sourceGeneration']);
-const COMPARED = ['state', 'hash', 'revision', 'updateTime', 'sourceGeneration', 'runtime', ...RUNTIME_FIELDS, 'trigger', 'region'];
+const TARGET_MAY_CHANGE = new Set(['hash', 'revision', 'updateTime', 'sourceGeneration', 'traffic']);
+const COMPARED = ['state', 'hash', 'revision', 'updateTime', 'sourceGeneration', 'runtime', ...RUNTIME_FIELDS, 'trigger', 'region', 'traffic'];
+const servedRevisions = r => (Array.isArray(r.traffic) ? r.traffic.map(t => t.revision) : [r.revision]);
 const PLAN_KEYS = ['schema', 'project', 'region', 'codebase', 'function', 'functionsTree', 'expectedHash', 'current', 'runtime', 'inventory', 'founderEvidence', 'holdException'];
 
 const sha256 = b => createHash('sha256').update(b).digest('hex');
@@ -142,13 +147,15 @@ export function compareInventories(before, after, plan) {
       if (fn !== plan.function && !same) problems.push(`${fn}.${f} changed`);
       if (fn === plan.function && !TARGET_MAY_CHANGE.has(f) && !RUNTIME_FIELDS.includes(f) && !same) problems.push(`${fn}.${f} changed`);
     }
-    if (REFUSED_REVISIONS.includes(ra.revision)) problems.push(`${fn}.revision ${ra.revision} is refused`);
+    for (const rev of new Set([ra.revision, ...servedRevisions(ra)])) if (REFUSED_REVISIONS.includes(rev)) problems.push(`${fn} serves refused revision ${rev}`);
   }
   const t = a.get(plan.function);
   if (t) {
     if (t.hash !== plan.expectedHash) problems.push(`${plan.function}.hash ${t.hash} != planned`);
     if (t.state !== 'ACTIVE') problems.push(`${plan.function}.state ${t.state}`);
     if (b.get(plan.function) && t.revision === b.get(plan.function).revision) problems.push(`${plan.function}.revision unchanged`);
+    // The new revision must serve everything: no split, and no traffic left on an older revision.
+    if (stable(t.traffic) !== stable([{ revision: t.revision, percent: 100 }])) problems.push(`${plan.function}.traffic is not 100% on the new revision`);
     for (const f of RUNTIME_FIELDS) if (stable(t[f]) !== stable(plan.runtime[f])) problems.push(`${plan.function}.${f} != planned`);
   }
   return { ok: problems.length === 0, problems };
@@ -208,7 +215,9 @@ export async function prepare(input, deps) {
   const live = before.find(r => r.fn === plan.function);
   if (!live) refuse('target-not-live');
   if (live.region !== plan.region) refuse('region-mismatch');
+  if (live.state !== 'ACTIVE') refuse('target-not-active', live.state);
   if (live.hash !== plan.current.hash || live.revision !== plan.current.revision) refuse('live-state-mismatch');
+  if (stable(live.traffic) !== stable([{ revision: live.revision, percent: 100 }])) refuse('target-traffic', 'live traffic is split or not on the recorded revision');
   for (const f of ['envKeys', 'envDigest']) if (stable(live[f]) !== stable(plan.runtime[f])) refuse('env-mismatch', f);
   // The CLI hashes and deploys the env it loads from the dotenv files in the upload, not the live
   // env. Both must equal the plan, or the deploy would change env and the prediction would lie.
@@ -217,7 +226,12 @@ export async function prepare(input, deps) {
 
   const sourceHash = sourceHashOfDir(join(root, 'functions'));
   const secretVersions = Object.fromEntries(plan.runtime.secrets.map(s => s.split('@')).map(([k, v]) => [k, v || '']));
-  const predicted = predictHash({ sourceHash, env: await deps.liveEnv(plan.function), secretVersions });
+  // liveEnv is the env the CLI hashed for the live revision: user env plus the CLI's own vars.
+  // Its user part must be the env the listing described, or the two reads disagree.
+  const hashedEnv = await deps.liveEnv(plan.function);
+  const liveUser = Object.fromEntries(Object.entries(hashedEnv || {}).filter(([k]) => !CLI_ENV.includes(k)));
+  if (envDigest(liveUser) !== live.envDigest) refuse('live-env-inconsistent');
+  const predicted = predictHash({ sourceHash, env: hashedEnv, secretVersions });
   if (predicted !== plan.expectedHash) refuse('predicted-hash-mismatch', predicted);
 
   const guarded = waitlistDecide({ project: plan.project, only, source: root });
@@ -227,10 +241,13 @@ export async function prepare(input, deps) {
   if (!evidence || evidence.ok !== true) refuse('founder-evidence', evidence?.reason || 'missing');
 
   const planSha256 = sha256(planBytes);
+  // The approval names the plan bytes and the exact live inventory it was prepared against, so
+  // an edited plan or any production change after the dry run invalidates the typed approval.
+  const inventorySha256 = sha256(stable(before));
   return Object.freeze({
-    root, head, plan, planSha256, only, sourceHash, configSha256: sha256(config), before,
+    root, head, plan, planSha256, inventorySha256, only, sourceHash, configSha256: sha256(config), before,
     args: Object.freeze(['deploy', '--project', plan.project, '--only', only, '--non-interactive']),
-    approval: `FOUNDER GO ${plan.project} ${only} ${head} ${planSha256.slice(0, 16)}`,
+    approval: `FOUNDER GO ${plan.project} ${only} ${head} plan:${planSha256.slice(0, 16)} live:${inventorySha256.slice(0, 16)}`,
   });
 }
 
