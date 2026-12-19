@@ -34,7 +34,7 @@ export const FUNCTION_ID = /^[A-Za-z][A-Za-z0-9]{0,62}$/;
 // access) and private messages forwarded to Gemini (generateSmartReplies f19ec110).
 export const REFUSED_HASHES = Object.freeze([
   '7bf241d51c34e498a7c3f104730cc102bce535e6',
-  'f19ec1106e5d4ceb18ab35a38aa8a39a8cdc1fb7',
+  'f19ec1102f899804093629e875c5b386f46d98ea',
 ]);
 export const RUNTIME_FIELDS = Object.freeze(['serviceAccount', 'memory', 'cpu', 'timeout', 'minInstances', 'maxInstances', 'concurrency', 'ingress', 'secrets', 'envKeys', 'envDigest']);
 // Fields a deploy of the target is expected to change. Everything else must hold.
