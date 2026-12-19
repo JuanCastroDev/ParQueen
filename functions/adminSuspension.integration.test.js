@@ -84,9 +84,21 @@ async function callAdminReadViewHandler(idToken, data) {
 }
 
 const uidOf = (l) => `su_${l}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-const sendProbe = (token) => callFn('sendMessage', token, {
-    chatId: `nochat_${Date.now()}`, clientRequestId: `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, text: 'hi',
-});
+// sendMessage enforces App Check. The Functions emulator only decodes App Check
+// tokens, so this unsigned, structurally valid JWT clears that gate here and
+// nowhere else; the probe tests the suspension check behind it.
+const EMULATOR_APP_CHECK = (() => {
+    const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${enc({ alg: 'none', typ: 'JWT' })}.${enc({ sub: '1:000000000000:web:emulator', exp: 9999999999 })}.sig`;
+})();
+const sendProbe = async (token) => {
+    const res = await fetch(`${FUNCTIONS_BASE}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Firebase-AppCheck': EMULATOR_APP_CHECK, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ data: { chatId: `nochat_${Date.now()}`, clientRequestId: `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, text: 'hi' } }),
+    });
+    return res.json();
+};
 
 async function auditFor(target, action) {
     const snap = await db.collection('adminAuditLog').where('targetUserId', '==', target).get();

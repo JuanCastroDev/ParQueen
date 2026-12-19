@@ -2255,16 +2255,17 @@ exports._sendMessageHandler = sendMessageHandler;
 exports.sendMessage = onCall(
   {
     region: 'us-central1',
-    // TEMPORARY RELEASE HOTFIX: production web + TestFlight iOS are reaching
-    // this callable with valid Firebase Auth but are receiving HTTP 401 at
-    // the callable verification boundary. Messaging is otherwise protected
-    // by request.auth, participant membership, rate limiting, server-side
-    // moderation, and mutual block enforcement inside sendMessageHandler.
-    //
-    // Re-enable App Check only after valid-token traffic is proven on both
-    // Web/PWA and Capacitor iOS. Do not silently flip this back on as part of
-    // an unrelated hardening change.
-    enforceAppCheck: false,
+    // App Check stays enforced, matching the deployed sendMessage revision,
+    // which has enforced it since 2026-10-04 (the 2026-10-03 release hotfix
+    // that disabled it here was never the deployed source). Web/PWA uses
+    // reCAPTCHA Enterprise; Capacitor Android and iOS use the native
+    // providers (utils/appCheck.ts). App Check only attests the client app:
+    // request.auth, product access, membership, blocks, moderation and rate
+    // limits inside sendMessageHandler remain the authorization boundary.
+    enforceAppCheck: true,
+    // Explicit scaling ceiling, equal to the deployed value. Without it a
+    // redeploy clears the existing limit.
+    maxInstances: 20,
     serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
   },
   sendMessageHandler
@@ -6773,7 +6774,7 @@ Give restrictionStartsAt and restrictionEndsAt as ISO timestamps, or null when u
 );
 
 exports.generateSmartReplies = onCall(
-  { secrets: [geminiApiKey], enforceAppCheck: false, serviceAccount: 'parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  { secrets: [geminiApiKey], enforceAppCheck: false, maxInstances: 20, serviceAccount: 'parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");
     await assertProductAccess(request.auth.uid);
