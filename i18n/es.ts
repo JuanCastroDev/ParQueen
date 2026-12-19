@@ -955,7 +955,18 @@ const es: Record<string, string> = {
     'messages.loading': 'Cargando conversación…',
     'messages.thread_empty_title': 'Inicia la conversación',
     'messages.thread_empty_body': 'Saluda para coordinar la entrega.',
-    'messages.smart_replies_aria': 'Respuestas sugeridas',
+    // Respuestas rápidas locales (Messages D-04): textos fijos, nunca generados por IA.
+    'messages.quick_replies_aria': 'Respuestas rápidas. Al tocar una se escribe en el cuadro; no se envía hasta que toques Enviar.',
+    'messages.quick.still_available': '¿Sigue disponible el lugar?',
+    'messages.quick.when_leaving': '¿A qué hora te vas?',
+    'messages.quick.which_car': '¿Cuál es tu carro?',
+    'messages.quick.on_my_way': '¡Voy en camino!',
+    'messages.quick.nearby': 'Ya estoy cerca.',
+    'messages.quick.still_leaving_at': '¿Sigues saliendo a las {time}?',
+    'messages.quick.see_you': '¡Nos vemos!',
+    'messages.quick.thanks': '¡Gracias!',
+    'messages.quick.leaving_soon': 'Salgo pronto.',
+    'messages.quick.still_here': 'Sigo aquí.',
 
     // Street Intelligence — tarjeta + hoja de sesión
     'street_intel.getting_location': 'Obteniendo tu ubicación',
