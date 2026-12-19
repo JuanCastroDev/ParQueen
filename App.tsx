@@ -854,6 +854,17 @@ export default function App() {
     setCurrentView(AppView.MESSAGES);
   };
 
+  // Messages quick replies (WP-01, temporary until WP-50) read the Ping a chat
+  // was opened from. That Ping belongs to one visit to Messages by one account:
+  // drop it when Messages is left by any route (Back, the nav bar, sign-out)
+  // and whenever the signed-in account changes.
+  useEffect(() => {
+    if (currentView !== AppView.MESSAGES) setChatReturnSpotId(null);
+  }, [currentView]);
+  useEffect(() => {
+    setChatReturnSpotId(null);
+  }, [user?.id]);
+
   const handleCreateAccount = (phone: string, result: PhoneVerificationSession) => {
     setPhone(phone);
     setConfirmationResult(result);
@@ -1229,6 +1240,7 @@ export default function App() {
               <MessagesView
                 user={user}
                 activeChatContext={activeChatContext}
+                contextPingId={activeChatContext ? chatReturnSpotId : null}
                 onBack={() => {
                   setActiveChatContext(null);
                   setChatReturnSpotId(null);
