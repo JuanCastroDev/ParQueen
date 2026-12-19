@@ -348,16 +348,27 @@ describe('WP-01c sendMessage: transaction retries, idempotency and concurrent de
       const chatId = await chat(a, b);
       const ids = Array.from({ length: 12 }, (_, i) => `rc-r7-${round}-${i}`);
       const sends = ids.map((id, i) => new Promise((r) => setTimeout(r, i * 3)).then(() => send(a, chatId, `burst ${i}`, id)));
-      // Fence written the way deleteAccount writes it: inside a transaction, with the commit
-      // time recorded by the server.
+      // Fence written the way deleteAccount writes it, inside a transaction. The fence
+      // transaction also reads the conversation, so it records exactly which messages were
+      // committed before it. That is the order Firestore serialized the transactions in.
+      // Server timestamps are not used: the emulator can stamp a transaction that waited on a
+      // lock earlier than one serialized before it (measured: up to 18 ms), so comparing
+      // them says nothing about order.
+      let seenByFence = null;
       const fence = new Promise((r) => setTimeout(r, 15)).then(() => db.runTransaction(async (tx) => {
         const ref = db.doc(`accountLifecycle/${a}`);
-        if (!(await tx.get(ref)).exists) tx.set(ref, { decision: 'delete', fenceGeneration: 1, fencedAt: FieldValue.serverTimestamp(), source: 'deleteAccount' });
+        const seen = (await tx.get(db.collection(`chats/${chatId}/messages`))).docs.map((d) => d.id);
+        if (!(await tx.get(ref)).exists) {
+          tx.set(ref, { decision: 'delete', fenceGeneration: 1, fencedAt: FieldValue.serverTimestamp(), source: 'deleteAccount' });
+          seenByFence = seen;
+        }
       }));
       const outs = await Promise.all([...sends, fence]);
-      const fencedAt = (await db.doc(`accountLifecycle/${a}`).get()).data().fencedAt.toMillis();
       const msgs = await db.collection(`chats/${chatId}/messages`).get();
-      for (const m of msgs.docs) expect(m.data().timestamp.toMillis()).toBeLessThanOrEqual(fencedAt);
+      expect(seenByFence).not.toBeNull();
+      // No message committed after the fence: every message that exists was already visible
+      // to the fence transaction.
+      expect(msgs.docs.map((d) => d.id).filter((id) => !seenByFence.includes(id))).toEqual([]);
       const delivered = outs.slice(0, 12).filter((o) => o.result?.success).length;
       expect(delivered).toBe(msgs.size);
       for (const o of outs.slice(0, 12)) if (!o.result) expect(o.error.code).toBe('permission-denied');
