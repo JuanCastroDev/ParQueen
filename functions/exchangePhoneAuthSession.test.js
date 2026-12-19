@@ -170,6 +170,6 @@ describe('exchangePhoneAuthSession', () => {
     }
     const sendStart = INDEX_SRC.indexOf('exports.sendMessage');
     const sendMarker = INDEX_SRC.indexOf('enforceAppCheck:', sendStart);
-    expect(INDEX_SRC.slice(sendMarker, sendMarker + 40)).toMatch(/^enforceAppCheck:\s*false/);
+    expect(INDEX_SRC.slice(sendMarker, sendMarker + 40)).toMatch(/^enforceAppCheck:\s*true/);
   });
 });

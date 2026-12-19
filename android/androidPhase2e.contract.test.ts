@@ -15,6 +15,7 @@ const ENFORCED_CALLABLES = [
   'revokeClaimIntent',
   'finderCancelSpot',
   'completeHandoffSuccess',
+  'sendMessage',
 ];
 
 describe('Android Phase 2E App Check contracts', () => {
@@ -124,11 +125,6 @@ describe('Android Phase 2E App Check contracts', () => {
       expect(slice, name).toMatch(/enforceAppCheck:\s*true/);
       expect(slice, name).not.toMatch(/enforceAppCheck:\s*false/);
     }
-    const sendStart = functions.indexOf('exports.sendMessage = onCall(');
-    expect(sendStart).toBeGreaterThan(-1);
-    const sendSlice = functions.slice(sendStart, sendStart + 2500);
-    expect(sendSlice).toMatch(/enforceAppCheck:\s*false/);
-    expect(sendSlice).not.toMatch(/enforceAppCheck:\s*true/);
     expect(functions.match(/consumeAppCheckToken:\s*true/g) || []).toHaveLength(0);
   });
 });

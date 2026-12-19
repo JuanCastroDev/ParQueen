@@ -33,7 +33,7 @@
  *   AR-16: a garbage/foreign cursor cannot escape the intended collection scope
  *   AR-17: client-requested field lists have no effect — server always returns its fixed minimized shape
  *   AR-18: source-contract — adminReadView is present, requireCurrentAdmin-gated, and the view enum matches
- *   AR-25: App Check canary config-contract — adminReadView, updateDisplayName, deleteChat, cancelClaim, checkHydrantDistance, and createSegmentFromSweepNYC are the ONLY callables with enforceAppCheck:true; sendMessage is temporarily unenforced (claimUsername deliberately excluded — see docs/PROFILE_IDENTITY_HARDENING.md); consumeAppCheckToken is unused
+ *   AR-25: App Check canary config-contract — adminReadView, updateDisplayName, deleteChat, cancelClaim, checkHydrantDistance, createSegmentFromSweepNYC and sendMessage are among the reviewed callables with enforceAppCheck:true (claimUsername deliberately excluded — see docs/PROFILE_IDENTITY_HARDENING.md); consumeAppCheckToken is unused
  *   AR-26: App Check canary — HTTP-level: a request with a valid admin ID token but no App Check token is rejected before the handler runs (proves Layer 1; missing App Check is testable against the emulator without reaching a real attestation provider — INVALID-token verification is not, since that requires the real App Check backend)
  *   AR-27: Runtime-IAM canary config-contract — adminReadView's onCall options declare serviceAccount: parqueen-admin-read@..., and enforceAppCheck/consumeAppCheckToken remain exactly as AR-25 requires alongside it
  *   AR-29: Runtime-IAM canary config-contract — moderateAvatarUpload's onObjectFinalized options declare serviceAccount: parqueen-avatar-moderator@..., with region/memory/retry unaffected and AR-25's fleet-wide App Check invariants unchanged
@@ -211,6 +211,7 @@ const ENFORCED_APP_CHECK_CALLABLES = [
     'revokeClaimIntent',
     'finderCancelSpot',
     'completeHandoffSuccess',
+    'sendMessage',
 ];
 
 function expectReviewedAppCheckFleet(indexSrc) {
@@ -223,11 +224,6 @@ function expectReviewedAppCheckFleet(indexSrc) {
         expect(slice, name).toMatch(/enforceAppCheck:\s*true/);
         expect(slice, name).not.toMatch(/enforceAppCheck:\s*false/);
     }
-    const sendStart = indexSrc.indexOf('exports.sendMessage = onCall(');
-    expect(sendStart).toBeGreaterThan(-1);
-    const sendSlice = indexSrc.slice(sendStart, sendStart + 2500);
-    expect(sendSlice).toMatch(/enforceAppCheck:\s*false/);
-    expect(sendSlice).not.toMatch(/enforceAppCheck:\s*true/);
     expect(indexSrc.match(/consumeAppCheckToken:\s*true/g) || []).toHaveLength(0);
 }
 
@@ -510,7 +506,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         }
     });
 
-    it('AR-25: App Check canary config-contract — exactly five callables remain enforced while sendMessage is temporarily unenforced; no replay protection', () => {
+    it('AR-25: App Check canary config-contract — the reviewed enforced callable set, including sendMessage; no replay protection', () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
 
         // adminReadView (Stage 4A) + updateDisplayName
@@ -519,8 +515,9 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         // cancellation) + checkHydrantDistance (paid NYC DEP lookup
         // behind the app's Socrata token) and createSegmentFromSweepNYC
         // (Street Intelligence) are the six currently enforced callables.
-        // sendMessage is deliberately temporarily unenforced by
-        // the release hotfix after production web and TestFlight iOS hit HTTP
+        // sendMessage is enforced again, matching its deployed revision (the
+        // 2026-10-03 release hotfix that disabled it was never deployed); after
+        // production web and TestFlight iOS hit HTTP
         // 401 at the callable verification boundary. claimUsername is also
         // deliberately NOT enforced. Any growth of this set must be a
         // deliberate, reviewed enforcement decision.
@@ -549,8 +546,8 @@ describe('adminReadView — coordinated read-side session hardening', () => {
 
         expect(optionsSlice).toMatch(/serviceAccount:\s*'parqueen-admin-read@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com'/);
         // Still enforced — a serviceAccount edit must not accidentally touch
-        // the App Check config sitting right next to it. sendMessage is the
-        // deliberate temporary exception; see AR-25 for the fleet-wide count.
+        // the App Check config sitting right next to it. See AR-25 for the
+        // fleet-wide count.
         expect(optionsSlice).toMatch(/enforceAppCheck:\s*true/);
         expectReviewedAppCheckFleet(indexSrc);
         expect(indexSrc.match(/consumeAppCheckToken:\s*true/g) || []).toHaveLength(0);
