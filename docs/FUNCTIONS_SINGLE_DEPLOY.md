@@ -1,0 +1,126 @@
+# Single-function Cloud Functions deployment
+
+Status: **candidate, not approved.** It does not lift the backend deployment HOLD. A deploy
+still needs a founder-approved HOLD exception that names the plan.
+
+## What it is
+
+- **`scripts/release-preflight/functions-single-deploy.mjs`** is the only sanctioned way to
+  deploy a Cloud Function. It validates a reviewed plan, builds the CLI command itself, runs
+  it, and verifies the result.
+- **`scripts/release-preflight/functions-deploy-session-guard.mjs`** is registered in the
+  default `firebase.json` predeploy list. Any Functions deploy from the default configuration
+  that the runner did not start fails before upload.
+- **Plans** live in `release/functions-deploy-plans/<date>-<function>.json`. They are reviewed
+  and merged like code, so a plan exists only once it is on `main` with founder evidence.
+
+This builds on the Stage A handoff runner (`scripts/ci/parqueen-handoff-runner.mjs`). It reuses
+the same one-time loopback nonce consumed by a predeploy hook, the same pinned Firebase CLI
+(15.31.0, no shell) and the same exact `FOUNDER GO` authorization line. The Stage A runner keeps
+its own manifest and configuration and is unchanged.
+
+## Plan (`parqueen-functions-single-deploy-plan/v1`)
+
+| Field | Meaning |
+|---|---|
+| `project`, `region`, `codebase` | Exactly `parkqueen-46475363-ccf36`, `us-central1`, `default` |
+| `function` | One plain function id. Never `default`, `functions`, a list, a group or a prefix. |
+| `functionsTree` | `git rev-parse HEAD:functions` of the main commit that will deploy |
+| `expectedHash` | The `firebase-functions-hash` label the deploy must produce. It is predicted from the on-disk upload, the live environment and the declared secrets. |
+| `current` | The target's live hash and revision before the deploy. A plan written against a different live state is refused. |
+| `runtime` | Every runtime field the target must have **after** the deploy: service account, memory, CPU, timeout, min/max instances, concurrency, ingress, secrets, env keys, env digest. A field the source leaves unset is written as `null`. |
+| `inventory` | The live function count and a digest of the names (the other functions must stay identical) |
+| `founderEvidence` | `{pr, head, base, tree}` of the PR that merged the plan. It is verified with the same public verifier as the PR gate, against the trust anchor on the deploying commit. |
+| `holdException` | The founder's HOLD-exception reference for this one operation |
+
+## What the runner refuses before the CLI runs
+
+- input other than `{root, plan}`, or a plan outside the plan directory;
+- a checkout that is a link or junction, is dirty, or has untracked or ignored files in the
+  upload (the CLI uploads what is on disk, not what is committed);
+- `HEAD` not equal to local `main` and `origin/main`; a plan or `firebase.json` that differs
+  from `HEAD`;
+- a project absent from `.firebaserc`, a different region, or a different `functions/` tree;
+- a target that matches zero or several discovered endpoints (prefix and group rules of CLI
+  15.31.0);
+- source-declared options for the target that differ from the plan;
+- a live inventory that differs in count or names, or a live target whose hash, revision, env
+  keys or env digest differ;
+- a predicted hash that differs from `expectedHash`;
+- an `expectedHash` on the refusal list (`sendMessage` `7bf241d5…` and `generateSmartReplies`
+  `f19ec110…`);
+- the waitlist anti-downgrade guard refusing;
+- founder evidence that is missing or rejected;
+- an approval line different from the one printed, or a CLI version other than 15.31.0.
+
+The command is always `firebase deploy --project <project> --only functions:<id> --non-interactive`.
+
+## After the CLI
+
+The runner reads the full live inventory again and writes a receipt. **VERIFIED** only if all
+of these hold:
+
+- the CLI exited 0;
+- the predeploy hook consumed the session;
+- no function was added or removed;
+- every other function is identical in every recorded field;
+- the target has the planned hash, a new revision, state `ACTIVE` and exactly the planned
+  runtime fields.
+
+Anything else is **FAIL**: stop and escalate. The receipt records digests of both inventories.
+
+## Threat analysis
+
+**Prevented (accidental expansion):**
+- `firebase deploy` and `--only functions` or `functions:default` from the default
+  configuration;
+- `npm run deploy` in `functions/` (whose script is `firebase deploy --only functions`);
+- `--except hosting`;
+- a mistyped or extra selector, since the runner builds the only selector;
+- a stale or other branch, uncommitted or untracked files, a moved `main`, or a wrong project;
+- redeploying a contained revision.
+
+**Not prevented. These are deliberate bypasses by a principal who holds deploy permissions:**
+
+| Path | Why the guard cannot stop it |
+|---|---|
+| `firebase deploy --config other.json` | The CLI runs only the predeploy hooks of the configuration it loads. The receipt would show the hook was never consumed, but only if the runner started it. |
+| Setting the session variable by hand | The nonce is single-use, expires, and is accepted only by the runner process that minted it. A same-user process that reads a live runner's environment during its window could still race it. |
+| `gcloud functions deploy`, `gcloud run deploy`, the Cloud Functions or Cloud Run APIs, the console | No Firebase hook runs |
+| `gcloud run services update-traffic` to an old revision | It changes serving without a deploy. Old revisions are retained. |
+| Another Firebase CLI version or a modified CLI | It would still run the default hook, but nothing binds the selector |
+
+**The predeploy hook never sees `--only`.** CLI 15.31.0 gives hooks only `GCLOUD_PROJECT`,
+`PROJECT_DIR` and `RESOURCE_DIR`. The hook proves only that a live runner session launched the
+deploy for this project, checkout, commit, configuration and upload bytes. Exact-target
+enforcement is the runner building the argument list.
+
+## IAM (assessed separately; not changed)
+
+Deliberate bypass can be prevented only by limiting who can deploy:
+- a dedicated deployer service account holding the deploy roles;
+- people holding no direct deploy roles;
+- an Organization Policy or Cloud Audit Logs alerting on any
+  `google.cloud.functions.v2.FunctionService.UpdateFunction` or Cloud Run
+  `ReplaceService`/`UpdateService` not attributable to a recorded receipt.
+
+These are founder decisions outside this change.
+
+## Recovery without restoring contained behaviour
+
+- **Never** route traffic to, or redeploy, a revision whose hash is on the refusal list.
+- If the new revision misbehaves, deploy a corrected reviewed commit through a new plan.
+- To take a function out of service, merge a reviewed change setting
+  `ingressSettings: 'ALLOW_INTERNAL_ONLY'` and deploy it through a plan. Old clients then get
+  an error and nothing is processed.
+- Direct traffic or ingress edits are not part of this procedure: they drift from the recorded
+  source and bypass the receipt.
+
+## Interactions
+
+- **Narrow client releases** (`scripts/ci/release-exact-sha.mjs`) forbid changes to
+  `scripts/release-preflight/` and to `firebase.json` beyond hosting headers, relative to a
+  production baseline. A narrow Hosting release is cut from its baseline, so this main-line
+  change is not part of one.
+- **Founder evidence** expires after 30 days (`MAX_EVIDENCE_LIFETIME_MS`). A plan deployed
+  later needs fresh evidence.
