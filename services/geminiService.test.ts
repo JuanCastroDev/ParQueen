@@ -10,9 +10,10 @@ vi.mock('firebase/functions', () => ({
 vi.mock('firebase/app', () => ({ getApp: vi.fn(() => ({})) }));
 
 import {
-  analyzeParkingSign, generateSmartReplies, generateListingDescription, createSmartReplyRequestKey,
+  analyzeParkingSign, generateListingDescription,
   isSignAnalysisUnavailable, SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION, SIGN_ANALYSIS_UNREADABLE_EXPLANATION,
 } from './geminiService';
+import * as geminiService from './geminiService';
 import { httpsCallable } from 'firebase/functions';
 
 beforeEach(() => {
@@ -27,12 +28,6 @@ describe('callable name contract', () => {
     mockCallable.mockResolvedValue({ data: { status: 'YES', explanation: 'ok' } });
     await analyzeParkingSign('base64data');
     expect(httpsCallable).toHaveBeenCalledWith(expect.anything(), 'analyzeSign');
-  });
-
-  it('generateSmartReplies calls "generateSmartReplies"', async () => {
-    mockCallable.mockResolvedValue({ data: { replies: ['Sure!', 'Sounds good', 'Thanks'] } });
-    await generateSmartReplies('Is it available?', 'spot context');
-    expect(httpsCallable).toHaveBeenCalledWith(expect.anything(), 'generateSmartReplies');
   });
 
   it('generateListingDescription calls "generateListingDescription"', async () => {
@@ -73,13 +68,6 @@ describe('analyzeParkingSign response shape', () => {
     mockCallable.mockResolvedValue({ data: payload });
     const result = await analyzeParkingSign('img');
     expect(result).toEqual(payload);
-  });
-
-  it('generateSmartReplies passes lastMessage and context', async () => {
-    mockCallable.mockResolvedValue({ data: { replies: ['Yes!', 'Available', 'Check tomorrow'] } });
-    const result = await generateSmartReplies('Is it free?', 'Brooklyn spot');
-    expect(mockCallable).toHaveBeenCalledWith({ lastMessage: 'Is it free?', context: 'Brooklyn spot' });
-    expect(result).toEqual(['Yes!', 'Available', 'Check tomorrow']);
   });
 
   it('generateListingDescription passes features array', async () => {
@@ -173,17 +161,6 @@ describe('analyzeParkingSign error mapping', () => {
   });
 });
 
-// ─── Smart replies fallback ───────────────────────────────────────────────────
-
-describe('generateSmartReplies error fallback', () => {
-  it('returns default suggestions on any error', async () => {
-    mockCallable.mockRejectedValue(new Error('network error'));
-    const result = await generateSmartReplies('Hi', '');
-    expect(Array.isArray(result)).toBe(true);
-    expect(result.length).toBeGreaterThan(0);
-  });
-});
-
 // ─── Listing description fallback ────────────────────────────────────────────
 
 describe('generateListingDescription error fallback', () => {
@@ -195,29 +172,23 @@ describe('generateListingDescription error fallback', () => {
   });
 });
 
-// ─── Smart reply guard key contract ──────────────────────────────────────────
-// The guard in MessagesView uses `${conversationId}:${messageId}` as the
-// deduplication key. These tests verify the key construction contract without
-// requiring a DOM renderer.
+// ─── WP-01 / Messages D-04: no client path to AI smart replies ───────────────
+// Conversation content must never reach an AI service from the app. The service
+// module exposes no smart-reply client, and nothing it exports invokes the
+// generateSmartReplies callable.
 
-describe('smart reply guard key contract', () => {
-  it('same conversation + same message → same key (suppresses duplicate call)', () => {
-    expect(createSmartReplyRequestKey('conv-A', 'msg-1')).toBe(createSmartReplyRequestKey('conv-A', 'msg-1'));
+describe('no client smart-reply path (Messages D-04)', () => {
+  it('exports no smart-reply client', () => {
+    const names = Object.keys(geminiService);
+    expect(names).not.toContain('generateSmartReplies');
+    expect(names).not.toContain('createSmartReplyRequestKey');
+    expect(names.filter(name => /smart/i.test(name))).toEqual([]);
   });
 
-  it('same conversation + different message → different key (allows call)', () => {
-    expect(createSmartReplyRequestKey('conv-A', 'msg-1')).not.toBe(createSmartReplyRequestKey('conv-A', 'msg-2'));
-  });
-
-  it('different conversation + same message ID → different key (prevents cross-conversation collision)', () => {
-    expect(createSmartReplyRequestKey('conv-A', 'msg-1')).not.toBe(createSmartReplyRequestKey('conv-B', 'msg-1'));
-  });
-
-  it('switching conversations resets deduplication', () => {
-    expect(createSmartReplyRequestKey('conv-A', 'msg-99')).not.toBe(createSmartReplyRequestKey('conv-B', 'msg-1'));
-  });
-
-  it('shared message doc ID across conversations still produces different keys', () => {
-    expect(createSmartReplyRequestKey('conv-A', 'shared-id')).not.toBe(createSmartReplyRequestKey('conv-B', 'shared-id'));
+  it('never references the generateSmartReplies callable', async () => {
+    const src = await import('./geminiService?raw').catch(() => null);
+    expect(src).not.toBeNull();
+    const code = String(src!.default).replace(/^\s*\/\/.*$/gm, '');
+    expect(code).not.toMatch(/['"`]generateSmartReplies['"`]/);
   });
 });

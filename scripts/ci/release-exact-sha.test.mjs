@@ -67,25 +67,32 @@ describe('input validation', () => {
     expect(errs({ releaseSha: A, releaseBranch: 'release/x', baselineSha: A })).toMatch(/same commit/);
   });
 
-  it('ships exactly the verified live baseline with a complete reviewed verifier binding', () => {
+  it('ships exactly the verified live baselines with complete reviewed verifier bindings', () => {
     const file = JSON.parse(readFileSync(BASELINES_FILE, 'utf8'));
     expect(file.baselines.map(b => [b.sha, b.hostingVersion])).toEqual([
       ['a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab', 'f8a02be15a2e22ca'],
+      ['4b0fab57fa4a194a5fd66a84caa478edf8ad27b0', '9868ef3d932a7f84'],
     ]);
-    const { historical, currentPolicy } = file.baselines[0].verifier;
-    for (const f of VERIFIER_FILES) {
-      expect(historical[f].blob).toMatch(/^[0-9a-f]{40}$/);
-      expect(historical[f].sha256).toMatch(/^[0-9a-f]{64}$/);
-      expect(currentPolicy[f].sha256).toMatch(/^[0-9a-f]{64}$/);
+    for (const baseline of file.baselines) {
+      expect(baseline.hostingSite).toBe('parkqueen-46475363-ccf36');
+      const { historical, currentPolicy } = baseline.verifier;
+      for (const f of VERIFIER_FILES) {
+        expect(historical[f].blob).toMatch(/^[0-9a-f]{40}$/);
+        expect(historical[f].sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(currentPolicy[f].sha256).toMatch(/^[0-9a-f]{64}$/);
+      }
     }
-    expect(historical['scripts/ci/provenance-change-guard.mjs'].blob).toBe('7b0b0eea1626a7b84c0b83cf69c76335e2243ebe');
+    const guardBlob = file.baselines.map(b => b.verifier.historical['scripts/ci/provenance-change-guard.mjs'].blob);
+    expect(guardBlob).toEqual(['7b0b0eea1626a7b84c0b83cf69c76335e2243ebe', '0a9d8ac59910511035c7aa0e246c6da9ffa92d03']);
   });
 
   it('pins the current trusted policy to the guard in this checkout (LF bytes)', () => {
     const file = JSON.parse(readFileSync(BASELINES_FILE, 'utf8'));
-    for (const f of VERIFIER_FILES) {
-      const lf = readFileSync(path.join(HERE, path.basename(f)), 'utf8').replace(/\r\n/g, '\n');
-      expect(sha(lf), f).toBe(file.baselines[0].verifier.currentPolicy[f].sha256);
+    for (const baseline of file.baselines) {
+      for (const f of VERIFIER_FILES) {
+        const lf = readFileSync(path.join(HERE, path.basename(f)), 'utf8').replace(/\r\n/g, '\n');
+        expect(sha(lf), `${baseline.sha.slice(0, 7)} ${f}`).toBe(baseline.verifier.currentPolicy[f].sha256);
+      }
     }
   });
 
@@ -250,8 +257,8 @@ describe('approved test transitions (T904)', () => {
       // Each path is forbidden only as Street Intelligence, and is still forbidden without the exception.
       expect(scopeViolations(entries([t.path]), noBlob).map(v => v.why)).toEqual(['Street Intelligence']);
     }
-    // The baseline must be a registered production baseline; the registry itself is unchanged.
-    expect(JSON.parse(readFileSync(BASELINES_FILE, 'utf8')).baselines.map(b => b.sha)).toEqual(['a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab']);
+    // The baseline must be a registered production baseline; a7d53cc is still registered.
+    expect(JSON.parse(readFileSync(BASELINES_FILE, 'utf8')).baselines.map(b => b.sha)).toContain('a7d53cc8ef2738331cb5d9c8394b21b8cb3ecaab');
   });
 
   it('computes git blob ids exactly as git does', () => {

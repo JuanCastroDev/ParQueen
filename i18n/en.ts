@@ -955,7 +955,18 @@ const en: Record<string, string> = {
     'messages.loading': 'Loading conversation…',
     'messages.thread_empty_title': 'Start the conversation',
     'messages.thread_empty_body': 'Say hi to coordinate the handoff.',
-    'messages.smart_replies_aria': 'Suggested replies',
+    // Local quick replies (Messages D-04): fixed strings, never AI-generated.
+    'messages.quick_replies_aria': 'Quick replies. Tapping one fills the message box; it isn’t sent until you tap Send.',
+    'messages.quick.still_available': 'Is the spot still available?',
+    'messages.quick.when_leaving': 'When are you leaving?',
+    'messages.quick.which_car': 'Which car?',
+    'messages.quick.on_my_way': 'On my way!',
+    'messages.quick.nearby': "I'm nearby.",
+    'messages.quick.still_leaving_at': 'Still leaving at {time}?',
+    'messages.quick.see_you': 'See you then!',
+    'messages.quick.thanks': 'Thanks!',
+    'messages.quick.leaving_soon': 'Leaving soon.',
+    'messages.quick.still_here': "I'm still here.",
 
     // Street Intelligence — card + session sheet
     'street_intel.getting_location': 'Getting your location',

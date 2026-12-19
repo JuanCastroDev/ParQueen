@@ -148,7 +148,8 @@ describe('Socrata app token — scope and wiring', () => {
 
   it('does not disturb the other secret bindings', () => {
     expect(INDEX_SRC).toMatch(/secrets: \[sendgridApiKey, emailRateLimitPepper\]/);
-    expect((INDEX_SRC.match(/secrets: \[geminiApiKey\]/g) || []).length).toBe(3);
+    // analyzeSign and generateListingDescription; generateSmartReplies is retired (WP-01b) and binds no secret.
+    expect((INDEX_SRC.match(/secrets: \[geminiApiKey\]/g) || []).length).toBe(2);
     expect(INDEX_SRC).not.toMatch(/secrets: \[[^\]]*socrataAppToken[^\]]*(geminiApiKey|sendgridApiKey)/);
   });
 

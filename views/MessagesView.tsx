@@ -2,15 +2,16 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { resolveMessagesAndroidBack } from '../utils/androidBackNavigation';
 import { AccessibleModal } from '../components/AccessibleModal';
 import { InlineLoader, SectionLoader } from '../components/LoadingScreen';
-import { Send, ChevronLeft, MoreVertical, Sparkles, ArrowLeft, MapPin, MessageSquare, CheckCheck } from 'lucide-react';
-import { generateSmartReplies, createSmartReplyRequestKey } from '../services/geminiService';
+import { Send, ChevronLeft, MoreVertical, ArrowLeft, MapPin, MessageSquare, CheckCheck } from 'lucide-react';
 import { collection, query, where, onSnapshot, addDoc, doc, setDoc, orderBy, serverTimestamp, getDoc, getDocs, limit, startAfter, updateDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
 import { db } from '../firebase';
 import { moderateMessage } from '../utils/moderation';
 import { reportCriticalActionFailure } from '../utils/errorReporting';
-import { chatShellCreatePayload, chatShellMatchesPair, ensureChatShell } from '../utils/chatShell';
+import { chatIdForPair, chatShellCreatePayload, chatShellMatchesPair, ensureChatShell } from '../utils/chatShell';
+import { QUICK_REPLY_KEYS, quickReplyStageForPing, toQuickReplyPing, type QuickReplyPing } from '../utils/messageQuickReplies';
+import { getNextPingPhaseBoundary, timestampToMillis } from '../utils/pingLifecycle';
 import { filterVisibleConversations } from '../utils/filterVisibleConversations';
 import { t, useLang } from '../i18n';
 import { AppView } from '../types';
@@ -25,6 +26,11 @@ export type MessagesAndroidBackHandle = {
 interface MessagesViewProps {
   user: any;
   activeChatContext: { userId: string; context: string } | null;
+  /**
+   * The Ping a conversation was opened from (with activeChatContext). Used only to
+   * choose which local quick replies apply (Messages D-04).
+   */
+  contextPingId?: string | null;
   onBack: () => void;
   setView?: (view: AppView) => void;
   unreadMessagesCount?: number;
@@ -39,6 +45,8 @@ interface MessagesViewProps {
 // every conversation today while bounding initial read/render cost as
 // conversations age. Not user-configurable.
 const MESSAGE_PAGE_SIZE = 30;
+// Longest wait before re-checking a Ping's quick-reply stage (see the phase-boundary timer).
+const QUICK_REPLY_RECHECK_MAX_MS = 60 * 60_000;
 
 type ConversationDraft = {
   text: string;
@@ -118,7 +126,7 @@ const Avatar: React.FC<{ name: string; url?: string | null; size: number; radius
 };
 
 export const MessagesView: React.FC<MessagesViewProps> = ({
-  user, activeChatContext, onBack, setView, unreadMessagesCount = 0, pendingUpdatesCount = 0,
+  user, activeChatContext, contextPingId: contextPingIdProp = null, onBack, setView, unreadMessagesCount = 0, pendingUpdatesCount = 0,
   androidBackRef,
 }) => {
   const lang = useLang();
@@ -176,12 +184,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const pendingSendOwnersRef = useRef<Map<string, symbol>>(new Map());
   const [pendingSendKeys, setPendingSendKeys] = useState<Set<string>>(() => new Set());
   const sending = activeDraftKey ? pendingSendKeys.has(activeDraftKey) : false;
-  const [smartReplies, setSmartReplies] = useState<string[]>([]);
   // False until the open conversation's first messages snapshot lands, so an
   // empty thread is never shown as "no messages" while it is still loading.
   const [messagesReady, setMessagesReady] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const lastSmartReplyKey = useRef<string | null>(null);
+  const composerInputRef = useRef<HTMLInputElement>(null);
 
   const setDraftText = (text: string) => {
     if (!activeDraftKey) return;
@@ -236,7 +243,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     actionToastContextRef.current = null;
     setActionToast('');
     setToastIsError(false);
-    setSmartReplies([]);
     setActiveConversationId(null);
   }, [user?.id]);
 
@@ -754,30 +760,93 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }
   }, [messages, activeConversationId]);
 
-  // Trigger Smart Replies
+  // Local quick replies (Messages D-04). Nothing here reads, sends or derives
+  // anything from message content: the replies are fixed strings chosen by the
+  // viewer's role and the stage of the Ping this conversation was opened from.
+  //
+  // Temporary bridge until per-Ping conversations (WP-50): conversations are
+  // still per pair, so the only Ping used is the one the driver explicitly
+  // opened this chat from (contextPingId, passed with activeChatContext). A
+  // Ping is never inferred from the other driver. A thread opened from the
+  // inbox has no Ping and shows no quick replies.
+  const contextCounterpartId = activeChatContext?.userId || null;
+  const contextPingChatId = user?.id && contextCounterpartId
+    ? chatIdForPair(user.id, contextCounterpartId)
+    : null;
+  // The Ping belongs only to the thread opened from it, once. When that thread is
+  // left inside Messages by any route (deleted, blocked, removed by the other
+  // driver, back to the inbox, another conversation), the Ping is released for
+  // this entry: reopening the same pair later shows no Ping replies. A new Ping
+  // tap gives a new activeChatContext and starts again.
+  const [releasedPingContext, setReleasedPingContext] = useState<object | null>(null);
+  const pingThreadShownRef = useRef<object | null>(null);
   useEffect(() => {
-    if (activeConversationId && messages.length > 0) {
-      const lastMsg = messages[messages.length - 1];
-      if (lastMsg && !lastMsg.isMe) {
-        const key = createSmartReplyRequestKey(activeConversationId, lastMsg.id);
-        if (key !== lastSmartReplyKey.current) {
-          lastSmartReplyKey.current = key;
-          let active = true;
-          generateSmartReplies(lastMsg.text, activeConversation?.relatedSpotTitle || threadSpotTitle || "Parking Spot")
-            .then(replies => { if (active) setSmartReplies(replies); })
-            .catch(err => {
-              console.warn("Gemini smart replies failed", err);
-              if (active) setSmartReplies([]);
-              // Clear key on failure so the next render can retry
-              if (lastSmartReplyKey.current === key) lastSmartReplyKey.current = null;
-            });
-          return () => { active = false; };
-        }
-      } else {
-        setSmartReplies([]);
-      }
+    if (!activeChatContext) { pingThreadShownRef.current = null; return; }
+    if (activeConversationId && activeConversationId === contextPingChatId) {
+      if (releasedPingContext !== activeChatContext) pingThreadShownRef.current = activeChatContext;
+    } else if (pingThreadShownRef.current === activeChatContext) {
+      pingThreadShownRef.current = null;
+      setReleasedPingContext(activeChatContext);
     }
-  }, [messages, activeConversationId]);
+  }, [activeChatContext, activeConversationId, contextPingChatId, releasedPingContext]);
+  const contextPingId = activeChatContext && releasedPingContext !== activeChatContext ? contextPingIdProp : null;
+  // One key per (account, conversation, Ping). Anything delivered for an older
+  // key is ignored, so a late result can never populate another conversation.
+  const quickReplyKey = user?.id && contextPingId && activeConversationId && activeConversationId === contextPingChatId
+    ? JSON.stringify([user.id, activeConversationId, contextPingId])
+    : null;
+  const [quickReplyPing, setQuickReplyPing] = useState<{ key: string; ping: QuickReplyPing | null; stale: boolean } | null>(null);
+  const [quickReplyNowMs, setQuickReplyNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    setQuickReplyPing(null);
+    if (!quickReplyKey || !contextPingId || !db) return;
+    const key = quickReplyKey;
+    let active = true;
+    // Metadata changes are included so a cached (possibly out-of-date) Ping is
+    // treated as stale until the server confirms it, as the approved stage rule requires.
+    // The subscription receives the whole spots/{id} document (Firestore has no
+    // field-restricted document reads). Only the seven fields the stage needs are
+    // retained (toQuickReplyPing); the Ping's location and other details are not.
+    const unsubscribe = onSnapshot(
+      doc(db, 'spots', contextPingId),
+      { includeMetadataChanges: true },
+      (snap: any) => {
+        if (!active) return;
+        setQuickReplyNowMs(Date.now());
+        setQuickReplyPing({
+          key,
+          ping: snap.exists() ? toQuickReplyPing(snap.data()) : null,
+          stale: !!snap.metadata?.fromCache,
+        });
+      },
+      // A missing, unreadable or inaccessible Ping simply means no quick replies.
+      () => { if (active) setQuickReplyPing({ key, ping: null, stale: false }); },
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [quickReplyKey]);
+  const currentQuickReplyPing = quickReplyPing && quickReplyPing.key === quickReplyKey ? quickReplyPing : null;
+  // Re-evaluate when the Ping crosses its next phase boundary (scheduled → live → expired).
+  useEffect(() => {
+    const ping = currentQuickReplyPing?.ping;
+    if (!ping) return;
+    const next = getNextPingPhaseBoundary([ping], quickReplyNowMs);
+    if (next === null) return;
+    // Capped so a far-off (or malformed) time can never overflow setTimeout,
+    // which would fire at once and re-render in a loop.
+    const delay = Math.min(Math.max(0, next - Date.now()) + 50, QUICK_REPLY_RECHECK_MAX_MS);
+    const timer = setTimeout(() => setQuickReplyNowMs(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [currentQuickReplyPing, quickReplyNowMs]);
+  const quickReplyStage = quickReplyStageForPing(
+    currentQuickReplyPing?.ping,
+    user?.id,
+    contextCounterpartId,
+    quickReplyNowMs,
+    currentQuickReplyPing?.stale ?? true,
+  );
 
   // 5. Send message
   const handleSend = async (text: string) => {
@@ -825,7 +894,6 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             return next;
           });
         }
-        if (activeDraftKeyRef.current === sendKey) setSmartReplies([]);
     } catch (e: any) {
         if (accountSessionRef.current.token !== sendSessionToken) return;
         const code: string = e?.code ?? '';
@@ -856,6 +924,28 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     ? actionToast
     : '';
   const visibleModerationError = moderationErrorContextRef.current === activeDraftKey ? moderationError : '';
+
+  const quickReplyLeaveAt = quickReplyStage === 'reserved'
+    ? new Date(timestampToMillis(currentQuickReplyPing?.ping?.reportedAt)).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })
+    : '';
+  const quickReplyTexts = quickReplyStage
+    ? QUICK_REPLY_KEYS[quickReplyStage].map(key => t(key, { time: quickReplyLeaveAt }))
+    : [];
+  const showQuickReplies = quickReplyTexts.length > 0
+    && messagesReady
+    && !inputText
+    && !visibleModerationError
+    && !(visibleActionToast && toastIsError);
+
+  // A quick reply only fills the empty message box; it is never sent from here.
+  const fillQuickReply = (text: string) => {
+    if (inputText) return;
+    moderationErrorGenerationRef.current++;
+    moderationErrorContextRef.current = null;
+    setModerationError('');
+    setDraftText(text);
+    composerInputRef.current?.focus();
+  };
 
   if (activeConversationId) {
     const displayName = userProfilesCache[threadOtherUserId]?.name
@@ -971,12 +1061,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Smart Replies */}
-        {smartReplies.length > 0 && (
-          <div role="group" aria-label={t('messages.smart_replies_aria')} className="shrink-0 px-4 pt-1 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-            <Sparkles size={15} aria-hidden="true" className="pq-accent-text shrink-0" />
-            {smartReplies.map((reply, idx) => (
-              <button key={idx} onClick={() => handleSend(reply)} className="pq-smart-chip shrink-0">
+        {/* Local quick replies (Messages D-04): shown only while the message box is
+            empty and no failure is showing, so a tap can never overwrite what the
+            driver typed. A tap fills the box; sending is always a separate tap. */}
+        {showQuickReplies && (
+          <div role="group" aria-label={t('messages.quick_replies_aria')} className="shrink-0 px-4 pt-1 pb-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {quickReplyTexts.map(reply => (
+              <button key={reply} type="button" onClick={() => fillQuickReply(reply)} className="pq-smart-chip shrink-0">
                 {reply}
               </button>
             ))}
@@ -1050,6 +1141,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             <input
               type="text"
               key={activeConversationId}
+              ref={composerInputRef}
               value={inputText}
               onChange={(e) => setDraftText(e.target.value)}
               onFocus={() => { composerFocusedRef.current = true; }}
