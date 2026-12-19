@@ -6,10 +6,6 @@ import { getApp } from "firebase/app";
 
 const getFns = () => getFunctions(getApp());
 
-export function createSmartReplyRequestKey(conversationId: string, messageId: string): string {
-  return `${conversationId}:${messageId}`;
-}
-
 export interface SignAnalysisResult {
   status: "YES" | "NO" | "CONDITIONAL" | "ERROR";
   explanation: string;
@@ -64,19 +60,7 @@ export const generateListingDescription = async (features: string[]): Promise<st
   }
 };
 
-export const generateSmartReplies = async (
-  lastMessage: string,
-  context: string
-): Promise<string[]> => {
-  try {
-    const fn = httpsCallable<
-      { lastMessage: string; context: string },
-      { replies: string[] }
-    >(getFns(), "generateSmartReplies");
-    const result = await fn({ lastMessage, context });
-    return result.data.replies;
-  } catch (error) {
-    console.error("Gemini Chat Error:", error);
-    return ["I'm interested!", "Is it available?", "Thanks!"];
-  }
-};
+// Messages D-04: conversation content is never sent to an AI service. The app has
+// no client for the generateSmartReplies callable; quick replies are local
+// (utils/messageQuickReplies.ts). Retiring the callable itself is a separate
+// backend change (WP-01b).
