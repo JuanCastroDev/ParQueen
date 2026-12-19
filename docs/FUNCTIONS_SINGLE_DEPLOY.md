@@ -5,13 +5,13 @@ still needs a founder-approved HOLD exception that names the plan.
 
 ## What it is
 
-- **`scripts/release-preflight/functions-single-deploy.mjs`** is the only sanctioned way to
+- **`scripts/ci/functions-single-deploy.mjs`** is the only sanctioned way to
   deploy a Cloud Function. It validates a reviewed plan, builds the CLI command itself, runs
   it, and verifies the result.
-- **`scripts/release-preflight/functions-deploy-session-guard.mjs`** is registered in the
+- **`scripts/ci/functions-deploy-session-guard.mjs`** is registered in the
   default `firebase.json` predeploy list. Any Functions deploy from the default configuration
   that the runner did not start fails before upload.
-- **Plans** live in `release/functions-deploy-plans/<date>-<function>.json`. They are reviewed
+- **Plans** live in `scripts/ci/functions-deploy-plans/<date>-<function>.json`. They are reviewed
   and merged like code, so a plan exists only once it is on `main` with founder evidence.
 
 This builds on the Stage A handoff runner (`scripts/ci/parqueen-handoff-runner.mjs`). It reuses

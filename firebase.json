@@ -118,7 +118,7 @@
     "source": "functions",
     "predeploy": [
       "node \"$PROJECT_DIR/scripts/release-preflight/waitlist-deploy-guard.mjs\"",
-      "node \"$PROJECT_DIR/scripts/release-preflight/functions-deploy-session-guard.mjs\""
+      "node \"$PROJECT_DIR/scripts/ci/functions-deploy-session-guard.mjs\""
     ]
   },
   "storage": {

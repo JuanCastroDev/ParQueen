@@ -39,7 +39,7 @@ export async function check(env = process.env, { fetchImpl = fetch, git = (root,
 const invokedDirectly = Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 if (invokedDirectly) {
   check().catch(() => {
-    console.error('Functions deploy refused: use scripts/release-preflight/functions-single-deploy.mjs with a reviewed plan (see docs/FUNCTIONS_SINGLE_DEPLOY.md).');
+    console.error('Functions deploy refused: use scripts/ci/functions-single-deploy.mjs with a reviewed plan (see docs/FUNCTIONS_SINGLE_DEPLOY.md).');
     process.exitCode = 1;
   });
 }

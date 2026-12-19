@@ -15,7 +15,7 @@ import { check as hookCheck } from './functions-deploy-session-guard.mjs';
 // environment, endpoint discovery and founder evidence are all mocks.
 const HOOK = fileURLToPath(new URL('./functions-deploy-session-guard.mjs', import.meta.url));
 const PROJECT = 'parkqueen-46475363-ccf36';
-const PLAN_PATH = 'release/functions-deploy-plans/test-plan.json';
+const PLAN_PATH = 'scripts/ci/functions-deploy-plans/test-plan.json';
 const g = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], { encoding: 'utf8' }).trim();
 const ENV = { WAITLIST_CONFIRM_BASE_URL: 'x' };
 const ENV_DIGEST = envDigest(ENV);
@@ -30,7 +30,7 @@ const others = Array.from({ length: 52 }, (_, i) => row(`fn${String(i).padStart(
 function fixture({ planOverrides = {}, extraFiles = {}, firebaseJson = { functions: { source: 'functions', predeploy: ['node hook'] } } } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'pq-single-deploy-')));
   mkdirSync(join(root, 'functions'), { recursive: true });
-  mkdirSync(join(root, 'release', 'functions-deploy-plans'), { recursive: true });
+  mkdirSync(join(root, 'scripts', 'ci', 'functions-deploy-plans'), { recursive: true });
   writeFileSync(join(root, '.firebaserc'), JSON.stringify({ projects: { app: PROJECT } }));
   writeFileSync(join(root, 'firebase.json'), JSON.stringify(firebaseJson));
   writeFileSync(join(root, 'functions', 'index.js'), "exports.sendMessage = 1;\n");
@@ -323,7 +323,7 @@ describe('the predeploy hook alone (any deploy from the default firebase.json)',
     const cfg = JSON.parse(readFileSync(fileURLToPath(new URL('../../firebase.json', import.meta.url)), 'utf8'));
     expect(cfg.functions.predeploy).toEqual([
       'node "$PROJECT_DIR/scripts/release-preflight/waitlist-deploy-guard.mjs"',
-      'node "$PROJECT_DIR/scripts/release-preflight/functions-deploy-session-guard.mjs"',
+      'node "$PROJECT_DIR/scripts/ci/functions-deploy-session-guard.mjs"',
     ]);
   });
 });

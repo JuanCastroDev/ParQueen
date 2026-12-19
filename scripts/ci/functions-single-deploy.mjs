@@ -22,12 +22,12 @@ import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { join, resolve, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decide as waitlistDecide } from './waitlist-deploy-guard.mjs';
-import { verifyFounderEvidence, loadTrustAnchor, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from '../ci/provenance-evidence.mjs';
-import { decisionForPath, pathsFromNameStatus } from '../ci/provenance-change-guard.mjs';
+import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
+import { verifyFounderEvidence, loadTrustAnchor, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from './provenance-evidence.mjs';
+import { decisionForPath, pathsFromNameStatus } from './provenance-change-guard.mjs';
 
 export const PLAN_SCHEMA = 'parqueen-functions-single-deploy-plan/v1';
-export const PLAN_DIR = 'release/functions-deploy-plans/';
+export const PLAN_DIR = 'scripts/ci/functions-deploy-plans/';
 export const SESSION_ENV = 'PARQUEEN_FUNCTIONS_DEPLOY_SESSION';
 export const CLI_VERSION = '15.31.0';
 export const FUNCTION_ID = /^[A-Za-z][A-Za-z0-9]{0,62}$/;
