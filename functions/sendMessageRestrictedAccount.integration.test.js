@@ -23,7 +23,7 @@
 const { readFileSync } = require('fs');
 const { join } = require('path');
 const { initializeApp, getApps } = require('firebase-admin/app');
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { initializeTestEnvironment, assertFails } = require('@firebase/rules-unit-testing');
 const { doc, setDoc, updateDoc, collection, addDoc } = require('firebase/firestore');
@@ -326,6 +326,56 @@ describe('WP-01c sendMessage: restriction committed after the entry check (trans
     const chatId = await chat(a, b);
     await db.doc(`users/${a}`).update({ status: 'Active' });
     await expectDeniedNoDelivery(a, chatId, 'hello', 'permission-denied');
+  });
+});
+
+describe('WP-01c sendMessage: transaction retries, idempotency and concurrent deletion', () => {
+  it('R6 concurrent identical retries (same clientRequestId) create exactly one message and all return its id', async () => {
+    const a = await user('r6', { status: 'Active' });
+    const b = await user('peer', { status: 'Active' });
+    const chatId = await chat(a, b);
+    const outs = await Promise.all(Array.from({ length: 6 }, () => send(a, chatId, 'same request', 'rc-r6-same')));
+    for (const out of outs) expect(out.result).toEqual({ id: 'rc-r6-same', success: true });
+    const s = await state(chatId);
+    expect(s.messages).toEqual([{ id: 'rc-r6-same', senderId: a, text: 'same request' }]);
+    expect(s.chat.lastMessage).toBe('same request');
+  });
+
+  it('R7 a deletion fence committed in the middle of a burst of sends: no message is created after the fence commit', async () => {
+    for (let round = 0; round < 3; round++) {
+      const a = await user(`r7_${round}`, { status: 'Active' });
+      const b = await user('peer', { status: 'Active' });
+      const chatId = await chat(a, b);
+      const ids = Array.from({ length: 12 }, (_, i) => `rc-r7-${round}-${i}`);
+      const sends = ids.map((id, i) => new Promise((r) => setTimeout(r, i * 3)).then(() => send(a, chatId, `burst ${i}`, id)));
+      // Fence written the way deleteAccount writes it: inside a transaction, with the commit
+      // time recorded by the server.
+      const fence = new Promise((r) => setTimeout(r, 15)).then(() => db.runTransaction(async (tx) => {
+        const ref = db.doc(`accountLifecycle/${a}`);
+        if (!(await tx.get(ref)).exists) tx.set(ref, { decision: 'delete', fenceGeneration: 1, fencedAt: FieldValue.serverTimestamp(), source: 'deleteAccount' });
+      }));
+      const outs = await Promise.all([...sends, fence]);
+      const fencedAt = (await db.doc(`accountLifecycle/${a}`).get()).data().fencedAt.toMillis();
+      const msgs = await db.collection(`chats/${chatId}/messages`).get();
+      for (const m of msgs.docs) expect(m.data().timestamp.toMillis()).toBeLessThanOrEqual(fencedAt);
+      const delivered = outs.slice(0, 12).filter((o) => o.result?.success).length;
+      expect(delivered).toBe(msgs.size);
+      for (const o of outs.slice(0, 12)) if (!o.result) expect(o.error.code).toBe('permission-denied');
+      // Every send that starts after the fence commit is denied and writes nothing.
+      await expectDeniedNoDelivery(a, chatId, 'after fence', 'permission-denied');
+    }
+  });
+
+  it('R8 a retry of an already-delivered message by an account whose deletion has begun is denied and writes nothing', async () => {
+    const a = await user('r8', { status: 'Active' });
+    const b = await user('peer', { status: 'Active' });
+    const chatId = await chat(a, b);
+    expect((await send(a, chatId, 'before deletion', 'rc-r8-same')).result?.success).toBe(true);
+    await writeFence(a);
+    const before = await state(chatId);
+    const out = await send(a, chatId, 'before deletion', 'rc-r8-same');
+    expect(out.error?.code).toBe('permission-denied');
+    expect(await state(chatId)).toEqual(before);
   });
 });
 
