@@ -16,6 +16,7 @@
 //
 // Every external effect is injected. Tests use mocks; nothing here runs at import time.
 import { createHash, randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { readFileSync, readdirSync, lstatSync, realpathSync, existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
@@ -36,6 +37,12 @@ export const REFUSED_HASHES = Object.freeze([
   '7bf241d51c34e498a7c3f104730cc102bce535e6',
   'f19ec1102f899804093629e875c5b386f46d98ea',
 ]);
+// The Cloud Run revisions those hashes serve today. A recovery must never shift traffic back to
+// them; the post-run inventory flags them if the target ends up serving one.
+export const REFUSED_REVISIONS = Object.freeze([
+  'sendmessage-00010-ney',
+  'generatesmartreplies-00015-qeb',
+]);
 export const RUNTIME_FIELDS = Object.freeze(['serviceAccount', 'memory', 'cpu', 'timeout', 'minInstances', 'maxInstances', 'concurrency', 'ingress', 'secrets', 'envKeys', 'envDigest']);
 // Fields a deploy of the target is expected to change. Everything else must hold.
 const TARGET_MAY_CHANGE = new Set(['hash', 'revision', 'updateTime', 'sourceGeneration']);
@@ -47,6 +54,8 @@ const sha1 = b => createHash('sha1').update(b).digest('hex');
 const lf = s => String(s).replace(/\r\n/g, '\n');
 const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
 export const sessionDigest = value => sha256(stable(value));
+// Same digest the read-only evidence scripts record for live env (keys sorted, values included).
+export const envDigest = env => sha256(JSON.stringify(Object.keys(env || {}).sort().map(k => [k, env[k]]))).slice(0, 16);
 
 export class Refusal extends Error {
   constructor(code, detail = '') { super(`${code}${detail ? `: ${detail}` : ''}`); this.code = code; }
@@ -133,6 +142,7 @@ export function compareInventories(before, after, plan) {
       if (fn !== plan.function && !same) problems.push(`${fn}.${f} changed`);
       if (fn === plan.function && !TARGET_MAY_CHANGE.has(f) && !RUNTIME_FIELDS.includes(f) && !same) problems.push(`${fn}.${f} changed`);
     }
+    if (REFUSED_REVISIONS.includes(ra.revision)) problems.push(`${fn}.revision ${ra.revision} is refused`);
   }
   const t = a.get(plan.function);
   if (t) {
@@ -171,6 +181,17 @@ export async function prepare(input, deps) {
   if (git('rev-parse', 'HEAD:functions') !== plan.functionsTree) refuse('functions-tree-mismatch');
   const config = readFileSync(join(root, 'firebase.json'));
   if (lf(deps.git(root, ['show', 'HEAD:firebase.json'])) !== lf(config.toString('utf8'))) refuse('config-not-committed');
+  // CLI 15.31.0 parseFunctionSelector: a selector naming a codebase deploys that whole codebase.
+  // Require the single default codebase, which validateFunctionId already refuses by name.
+  const fnConfig = JSON.parse(config.toString('utf8')).functions;
+  const codebases = (Array.isArray(fnConfig) ? fnConfig : [fnConfig]).filter(Boolean).map(c => c.codebase || 'default');
+  if (codebases.length !== 1 || codebases[0] !== plan.codebase) refuse('config-codebases', codebases.join(','));
+
+  // The founder evidence must cover exactly the functions source being deployed. A squash or
+  // merge commit on main has another commit id, so bind the functions tree, not ancestry.
+  let evidenceTree = '';
+  try { evidenceTree = git('rev-parse', `${plan.founderEvidence.head}:functions`); } catch { refuse('evidence-head-missing'); }
+  if (evidenceTree !== plan.functionsTree) refuse('evidence-functions-tree');
 
   const discovered = await deps.discover(root);
   const only = checkSelector(plan.function, discovered.map(d => d.id));
@@ -189,6 +210,10 @@ export async function prepare(input, deps) {
   if (live.region !== plan.region) refuse('region-mismatch');
   if (live.hash !== plan.current.hash || live.revision !== plan.current.revision) refuse('live-state-mismatch');
   for (const f of ['envKeys', 'envDigest']) if (stable(live[f]) !== stable(plan.runtime[f])) refuse('env-mismatch', f);
+  // The CLI hashes and deploys the env it loads from the dotenv files in the upload, not the live
+  // env. Both must equal the plan, or the deploy would change env and the prediction would lie.
+  const userEnv = await deps.userEnv(root, plan);
+  if (stable(Object.keys(userEnv || {}).sort()) !== stable(plan.runtime.envKeys) || envDigest(userEnv) !== plan.runtime.envDigest) refuse('user-env-mismatch');
 
   const sourceHash = sourceHashOfDir(join(root, 'functions'));
   const secretVersions = Object.fromEntries(plan.runtime.secrets.map(s => s.split('@')).map(([k, v]) => [k, v || '']));
@@ -233,16 +258,22 @@ export async function runControlled(receipt, launch, deps, { lifetimeMs = 15 * 6
     await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
     const env = { ...process.env, [SESSION_ENV]: JSON.stringify({ nonce, port: server.address().port, expires, binding }) };
     delete env.PARQUEEN_STAGE_A_SESSION;
-    const code = await launch([...receipt.args], { cwd: receipt.root, env });
-    const after = await deps.listFunctions();
-    const comparison = compareInventories(receipt.before, after, receipt.plan);
+    // A failed, interrupted or partial deploy still gets a receipt with the after-inventory, so
+    // whatever did change is visible and never reported as verified.
+    let code = null; let launchError = null;
+    try { code = await launch([...receipt.args], { cwd: receipt.root, env }); } catch (e) { launchError = e; }
+    let after = null; let comparison = { ok: false, problems: [] };
+    try { after = await deps.listFunctions(); comparison = compareInventories(receipt.before, after, receipt.plan); }
+    catch { comparison.problems.push('after-inventory unavailable: verify the live inventory manually before anything else'); }
     const result = {
       schema: 'parqueen-functions-single-deploy-receipt/v1', at: new Date(deps.now ? deps.now() : Date.now()).toISOString(),
       project: receipt.plan.project, only: receipt.only, head: receipt.head, planSha256: receipt.planSha256,
-      cliExit: code, hookConsumed: consumed, beforeDigest: sha256(stable(receipt.before)), afterDigest: sha256(stable(after)),
-      verified: code === 0 && consumed && comparison.ok, problems: comparison.problems,
+      cliExit: code, hookConsumed: consumed, beforeDigest: sha256(stable(receipt.before)), afterDigest: after ? sha256(stable(after)) : null,
+      verified: launchError === null && code === 0 && consumed && after !== null && comparison.ok, problems: comparison.problems,
     };
-    if (code !== 0 || !consumed) result.problems.unshift(code !== 0 ? 'firebase command failed' : 'predeploy authorization was not consumed');
+    if (!consumed) result.problems.unshift('predeploy authorization was not consumed');
+    if (launchError) result.problems.unshift('firebase command interrupted');
+    else if (code !== 0) result.problems.unshift('firebase command failed');
     return result;
   } finally {
     server.closeAllConnections();
@@ -280,6 +311,20 @@ export function evidenceAdapter(root, git = gitAdapter, now = new Date()) {
         runnerSha256: blobSha(RUNNER_PATH), suiteSha256: blobSha(SUITE_PATH), trustAnchor: anchor, now,
       });
     } catch { return { ok: false, reason: 'missing' }; }
+  };
+}
+
+// Default user-env adapter: the pinned CLI's own dotenv loader (lib/functions/env.js), with the
+// project alias from .firebaserc, minus secret references (partitionUserEnvs in prepare.js).
+export function cliUserEnvAdapter(toolsRoot) {
+  const pkg = JSON.parse(readFileSync(join(toolsRoot, 'package.json'), 'utf8'));
+  if (pkg.version !== CLI_VERSION) refuse('cli-version');
+  const { loadUserEnvs } = createRequire(join(toolsRoot, 'package.json'))('./lib/functions/env.js');
+  return async (root, plan) => {
+    const rc = JSON.parse(readFileSync(join(root, '.firebaserc'), 'utf8'));
+    const projectAlias = Object.entries(rc.projects || {}).find(([, v]) => v === plan.project)?.[0];
+    const env = loadUserEnvs({ functionsSource: join(root, 'functions'), projectId: plan.project, projectAlias, projectDir: root });
+    return Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('FIREBASE_SECRET_REF_')));
   };
 }
 

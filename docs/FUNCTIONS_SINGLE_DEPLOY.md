@@ -41,11 +41,17 @@ its own manifest and configuration and is unchanged.
 - `HEAD` not equal to local `main` and `origin/main`; a plan or `firebase.json` that differs
   from `HEAD`;
 - a project absent from `.firebaserc`, a different region, or a different `functions/` tree;
+- a `firebase.json` with any functions codebase other than the single `default` one (CLI
+  15.31.0 treats a selector that names a codebase as the whole codebase);
+- founder evidence whose PR head is absent locally or has a different `functions/` tree from
+  the one being deployed (tree equality, not ancestry, so squash merges still bind);
 - a target that matches zero or several discovered endpoints (prefix and group rules of CLI
   15.31.0);
 - source-declared options for the target that differ from the plan;
 - a live inventory that differs in count or names, or a live target whose hash, revision, env
   keys or env digest differ;
+- dotenv files in the upload that, loaded by the pinned CLI's own loader, give env keys or an
+  env digest different from the plan (the CLI deploys and hashes that env, not the live env);
 - a predicted hash that differs from `expectedHash`;
 - an `expectedHash` on the refusal list (`sendMessage` `7bf241d5…` and `generateSmartReplies`
   `f19ec110…`);
@@ -68,6 +74,20 @@ of these hold:
   runtime fields.
 
 Anything else is **FAIL**: stop and escalate. The receipt records digests of both inventories.
+
+A failed CLI run, an interrupted run (the launcher throws) and a partial deploy still produce a
+receipt: the runner always reads the after-inventory and lists every change, and marks the run
+unverified. If the after-inventory cannot be read, the receipt says so and the live inventory
+must be checked by hand before anything else. Any function left serving a refused revision
+(`sendmessage-00010-ney`, `generatesmartreplies-00015-qeb`) is a problem in the receipt.
+
+## Not yet implemented (required before any use)
+
+The candidate injects the live inventory (`listFunctions`), endpoint discovery (`discover`) and
+live env (`liveEnv`) and has only test mocks for them. Production adapters (read-only Cloud
+Functions v2 and Cloud Run GETs, and discovery through the pinned CLI) must be written and
+reviewed, and a dry run of `prepare` against production must be recorded, before the runner is
+used. `cliUserEnvAdapter`, `evidenceAdapter` and `gitAdapter` exist.
 
 ## Threat analysis
 
