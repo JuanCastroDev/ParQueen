@@ -382,7 +382,7 @@ describe('sendMessage — authoritative chat message write path', () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
         const callStart = indexSrc.indexOf('exports.sendMessage = onCall(');
         expect(callStart).toBeGreaterThan(-1);
-        const optionsSlice = indexSrc.slice(callStart, indexSrc.indexOf('sendMessageHandler', callStart));
+        const optionsSlice = indexSrc.slice(callStart, indexSrc.indexOf('\n  },', callStart));
         expect(optionsSlice).toMatch(/enforceAppCheck:\s*true/);
         expect(optionsSlice).not.toMatch(/enforceAppCheck:\s*false/);
         expect(optionsSlice).not.toMatch(/consumeAppCheckToken/);
