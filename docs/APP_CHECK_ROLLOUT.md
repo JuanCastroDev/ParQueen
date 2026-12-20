@@ -6,17 +6,19 @@ bridge) does not change enforcement.
 
 ## Current enforcement (source of truth: `functions/index.js`)
 
-Exactly **four** callables currently declare `enforceAppCheck: true`. Do not
-treat this list as “all callables” or “none”. `sendMessage` is temporarily
-unenforced as a production release hotfix because valid signed-in web and
-TestFlight iOS clients were receiving HTTP 401 at the callable verification
-boundary. Re-enable it only after valid App Check traffic is proven on both
-surfaces:
+The table lists the App Check rollout callables. It is not the complete set:
+at this revision 11 `onCall` exports declare `enforceAppCheck: true`, including
+the claim and Ping callables. `functions/index.js` is authoritative. `sendMessage` declares
+`enforceAppCheck: true` again. The 2026-10-03 release hotfix that set it to
+`false` (after signed-in web and TestFlight iOS clients received HTTP 401 at the
+callable verification boundary) was never the deployed source: the live
+`sendMessage` revision has enforced App Check since 2026-10-04. Source now
+matches production. Deploying it still waits for the iOS proof below.
 
 | Callable | Status |
 | --- | --- |
 | `deleteChat` | **Enforced now** |
-| `sendMessage` | **Temporarily unenforced — release hotfix** |
+| `sendMessage` | **Enforced** (source matches the deployed revision; deploy gated on iOS proof) |
 | `updateDisplayName` | **Enforced now** |
 | `adminReadView` | **Enforced now** (Stage 4A admin canary) |
 | `checkHydrantDistance` | **Enforced now** |
@@ -74,14 +76,14 @@ Do **not** combine these with the Android bridge spike:
    - `claimUsername` (only after fresh post-App-Check-client traffic)
 5. Deploy Functions only after that observation window.
    `firebase deploy --only functions` — not part of Phase 2E.
-6. iOS App Attest is now the native iOS provider; keep `sendMessage` unenforced until physical TestFlight traffic proves valid tokens.
+6. iOS App Attest is the native iOS provider. Physical TestFlight traffic must show valid tokens before a `sendMessage` deploy.
 
 Rollback for a newly enforced callable: set that callable's
 `enforceAppCheck` back to `false` and redeploy Functions. Do not roll back
 the four current canaries as a bundle unless metrics show they are blocking
-legitimate traffic. For `sendMessage`, the forward path is the opposite:
-prove valid App Check tokens from both web/PWA and iOS, then deliberately
-restore `enforceAppCheck: true` in its own change.
+legitimate traffic. For `sendMessage`, do not disable enforcement as a
+rollback: it would accept requests the deployed revision rejects today. Fix the
+client provider instead.
 
 ## Dev debug token (web only)
 
@@ -99,4 +101,4 @@ included in production web bundles.
 - [ ] Operator: Samsung debug-APK App Check validation per
       `docs/ANDROID_PHASE_2E.md` (device-local debug secret; do not paste it)
 - [ ] Product: decide the next callable to enforce after the current five
-- [ ] Physical TestFlight proof: iOS App Attest produces valid traffic before `sendMessage` enforcement is restored
+- [ ] Physical TestFlight proof: iOS App Attest produces valid traffic before `sendMessage` is redeployed

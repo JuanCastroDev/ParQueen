@@ -8,7 +8,7 @@
  * Strategy mirrors adminReadViews.integration.test.js's Stage 4A approach:
  * sendMessage has enforceAppCheck:true, and the Firebase Local Emulator
  * Suite has no App Check emulator, so every test except the one HTTP-
- * boundary test (SM-20b) invokes the exported `_sendMessageHandler` test
+ * boundary test (SM-20b/c/d) invokes the exported `_sendMessageHandler` test
  * seam directly (bypassing the App Check transport gate) while still
  * exercising the real chat-authorization/moderation/rate-limit/write logic
  * unmocked. `request.auth` is a plain fabricated object (no real Auth
@@ -128,12 +128,22 @@ async function signInUser(uid) {
     return body.idToken;
 }
 
-async function callFn(name, idToken, data = {}) {
+// A structurally valid, UNSIGNED App Check JWT. The Functions emulator only
+// decodes App Check tokens (no signature, audience or expiry check), so this
+// satisfies the enforceAppCheck transport gate in the emulator and nowhere else.
+function emulatorAppCheckToken(appId = '1:000000000000:web:emulator') {
+    const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    return `${enc({ alg: 'none', typ: 'JWT' })}.${enc({ sub: appId, iat: now, exp: now + 3600 })}.sig`;
+}
+
+async function callFn(name, idToken, data = {}, appCheckToken = null) {
     const res = await fetch(`${FUNCTIONS_BASE}/${name}`, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
             ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+            ...(appCheckToken ? { 'X-Firebase-AppCheck': appCheckToken } : {}),
         },
         body: JSON.stringify({ data }),
     });
@@ -368,13 +378,20 @@ describe('sendMessage — authoritative chat message write path', () => {
         expect(indexSrc).toMatch(/exports\._sendMessageHandler\s*=\s*sendMessageHandler;/);
     });
 
-    it("SM-20a: release hotfix contract — sendMessage does not enforce App Check", () => {
+    it("SM-20a: runtime contract — sendMessage enforces App Check (no replay consumption) and keeps the deployed 20-instance ceiling", () => {
         const indexSrc = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
         const callStart = indexSrc.indexOf('exports.sendMessage = onCall(');
         expect(callStart).toBeGreaterThan(-1);
-        const optionsSlice = indexSrc.slice(callStart, callStart + 1200);
-        expect(optionsSlice).toMatch(/enforceAppCheck:\s*false/);
+        const optionsEnd = indexSrc.indexOf('\n  },', callStart);
+        // Without the end of the options object the slice would run on into other
+        // callables, whose own settings could satisfy the assertions below.
+        expect(optionsEnd).toBeGreaterThan(callStart);
+        const optionsSlice = indexSrc.slice(callStart, optionsEnd);
+        expect(optionsSlice).toMatch(/enforceAppCheck:\s*true/);
+        expect(optionsSlice).not.toMatch(/enforceAppCheck:\s*false/);
         expect(optionsSlice).not.toMatch(/consumeAppCheckToken/);
+        expect(optionsSlice).toMatch(/maxInstances:\s*20,/);
+        expect(optionsSlice).not.toMatch(/secrets:/);
     });
 
     it('SM-21: a chat marked deleting (server-mediated deletion in progress) refuses a new message and performs no write', async () => {
@@ -506,14 +523,30 @@ describe('sendMessage — authoritative chat message write path', () => {
         await cleanupChat(weirdChatId);
     });
 
-    it('SM-20b: release hotfix boundary — valid Firebase Auth can send without an App Check token', async () => {
+    it('SM-20c: HTTP boundary — valid Firebase Auth without an App Check token is rejected before any write', async () => {
         const idToken = await signInUser(uidA);
-        // Raw HTTP call (not callDirect): this proves the deployed onCall
-        // boundary no longer returns the App-Check-driven 401 that blocked
-        // production web and TestFlight iOS messaging. The handler still
-        // requires request.auth and all normal authorization/moderation rules.
         const clientRequestId = testId('m');
-        const resp = await callFn('sendMessage', idToken, { chatId, clientRequestId, text: 'hi' });
+        const resp = await callFn('sendMessage', idToken, { chatId, clientRequestId, text: 'no app check' });
+        expect(resp.error?.status).toBe('UNAUTHENTICATED');
+        const msg = await db.collection('chats').doc(chatId).collection('messages').doc(clientRequestId).get();
+        expect(msg.exists).toBe(false);
+    });
+
+    it('SM-20d: HTTP boundary — an App Check token without Firebase Auth is rejected before any write', async () => {
+        const clientRequestId = testId('m');
+        const resp = await callFn('sendMessage', null, { chatId, clientRequestId, text: 'no auth' }, emulatorAppCheckToken());
+        expect(resp.error?.status).toBe('UNAUTHENTICATED');
+        const msg = await db.collection('chats').doc(chatId).collection('messages').doc(clientRequestId).get();
+        expect(msg.exists).toBe(false);
+    });
+
+    it('SM-20b: HTTP boundary — valid Firebase Auth plus an App Check token sends', async () => {
+        const idToken = await signInUser(uidA);
+        // Raw HTTP call (not callDirect) through the enforcing onCall boundary.
+        // The emulator decodes but never verifies App Check tokens, so this
+        // proves the header is required and passed through, not attestation.
+        const clientRequestId = testId('m');
+        const resp = await callFn('sendMessage', idToken, { chatId, clientRequestId, text: 'hi' }, emulatorAppCheckToken());
         expect(resp.error).toBeUndefined();
         expect(resp.result?.success).toBe(true);
         const msg = await db.collection('chats').doc(chatId).collection('messages').doc(clientRequestId).get();

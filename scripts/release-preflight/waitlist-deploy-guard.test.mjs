@@ -28,6 +28,13 @@ const change = (text, from, to) => {
   expect(text.includes(from), `fixture anchor missing: ${from}`).toBe(true);
   return text.replace(from, to);
 };
+// Edits only the WAITLIST_HTTP_OPTIONS block, so other callables' options (for example
+// sendMessage's own maxInstances) cannot satisfy or hide the fixture anchor.
+const changeWaitlistOptions = (text, from, to) => {
+  const start = text.indexOf('const WAITLIST_HTTP_OPTIONS');
+  expect(start, 'fixture anchor missing: WAITLIST_HTTP_OPTIONS').toBeGreaterThan(-1);
+  return text.slice(0, start) + change(text.slice(start), from, to);
+};
 
 describe('waitlist deploy guard: source', () => {
   it('the source in this repository carries every protection', () => {
@@ -40,7 +47,7 @@ describe('waitlist deploy guard: source', () => {
     ['W4', { waitlist: change(WAITLIST, ".where('confirmTokenHash'", ".where('other'") }],
     ['W5', { waitlist: change(WAITLIST, 'UNSUBSCRIBE_TOKEN_COLLECTION).doc(hashConfirmToken(token)).get()', 'UNSUBSCRIBE_TOKEN_COLLECTION).doc(token).get()') }],
     ['W6', { waitlist: change(WAITLIST, 'function clientNetwork(ip)', 'function clientAddress(ip)') }],
-    ['W7', { index: change(INDEX, 'maxInstances: 20,', 'maxInstances: 100,') }],
+    ['W7', { index: changeWaitlistOptions(INDEX, 'maxInstances: 20,', 'maxInstances: 100,') }],
     ['W0', { waitlist: null }],
   ])('a source without %s is refused', (id, files) => {
     const dir = source(files);
@@ -56,7 +63,7 @@ describe('waitlist deploy guard: source', () => {
 });
 
 describe('waitlist deploy guard: selection', () => {
-  const weak = () => source({ index: change(INDEX, 'maxInstances: 20,', 'maxInstances: 100,') });
+  const weak = () => source({ index: changeWaitlistOptions(INDEX, 'maxInstances: 20,', 'maxInstances: 100,') });
 
   it('unrelated functions, hosting and rules pass even when the waitlist source is weakened', () => {
     for (const only of ['functions:claimSpot,functions:cancelClaim', 'functions:deleteAccount', 'hosting', 'firestore:rules']) {

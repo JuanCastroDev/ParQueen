@@ -400,9 +400,13 @@ describe('WP-01c sendMessage: callable HTTP boundary (Functions + Auth emulators
     if (!body.idToken) throw new Error('sign-in failed');
     return body.idToken;
   }
+  // sendMessage enforces App Check. The Functions emulator only decodes App Check tokens, so this unsigned JWT clears
+  // that gate here and nowhere else. Every call sends it, so each rejection below comes from Auth or product access.
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const APP_CHECK = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: '1:000000000000:web:emulator' })}.sig`;
   async function call(idToken, data) {
     const res = await fetch(`${FUNCTIONS_BASE}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) }, body: JSON.stringify({ data }),
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Firebase-AppCheck': APP_CHECK, ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) }, body: JSON.stringify({ data }),
     });
     return res.json();
   }
