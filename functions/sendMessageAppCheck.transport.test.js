@@ -171,10 +171,11 @@ describe('sendMessage App Check transport (production verification path)', () =>
     expect(r.body.error.status).toBe('PERMISSION_DENIED');
   });
 
-  it('AC-8 generateSmartReplies keeps its deployed 20-instance ceiling and leaves App Check unenforced', () => {
+  it('AC-8 generateSmartReplies keeps its deployed 20-instance ceiling, leaves App Check unenforced and binds no secret', () => {
     const { generateSmartReplies } = require('./index.js');
     const ep = generateSmartReplies.__endpoint;
     expect(ep.maxInstances).toBe(20);
     expect(ep.serviceAccountEmail).toBe('parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com');
+    expect(ep.secretEnvironmentVariables || []).toEqual([]);
   });
 });

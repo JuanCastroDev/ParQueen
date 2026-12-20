@@ -22,6 +22,21 @@ const PROJECT_ID = requireEmulatorProjectId();
 const APP_NAME = '__waitlist_intg__';
 const testApp = getApps().find(a => a.name === APP_NAME) ?? initializeApp({ projectId: PROJECT_ID }, APP_NAME);
 const db = getFirestore(testApp);
+
+// The limiter counts in fixed slices of time, so a test running while one slice ends and the next begins would see its
+// requests split between two counters. Each test stays in the slice it started in (windowNow): the limiter makes one
+// synchronous Date.now() call to pick its slice, and only that call is answered with windowNow. Every other reader gets
+// the real time, because a shifted Date.now stalls the Firestore SDK's own deadlines. index.js keeps its own reference
+// to checkRateLimit, so this has to come before it loads. WL-I21 fails if it ever stops working.
+const rateLimiter = require('./rateLimiter');
+let windowNow;
+const realCheckRateLimit = rateLimiter.checkRateLimit;
+rateLimiter.checkRateLimit = (...args) => {
+    const realNow = Date.now;
+    Date.now = () => { Date.now = realNow; return windowNow; };
+    try { return realCheckRateLimit(...args); } finally { Date.now = realNow; }
+};
+
 const indexModule = require('./index.js');
 const waitlist = require('./waitlist.js');
 
@@ -88,6 +103,7 @@ let clock;
 beforeEach(() => {
     sent = [];
     clock = Date.now();
+    windowNow = clock;
     indexModule._waitlistHooks.now = () => clock;
     indexModule._waitlistHooks.verifyTurnstile = async token => token === 'turnstile-ok';
     indexModule._waitlistHooks.newToken = null;
@@ -286,7 +302,7 @@ describe('WL-I — join', () => {
     // Remediation wave 1: the client throttle used to run before Turnstile, keyed on a header the caller chooses.
     const joinCounters = async () => (await db.collection('rateLimits').where('operation', 'in', ['waitlistJoin', 'waitlistJoinAll']).get()).size;
     const globalRef = () => db.collection('rateLimits')
-        .doc(`waitlistJoinAll_${require('./rateLimiter').windowKey(Date.now(), waitlist.GLOBAL_JOIN_LIMIT.windowSec)}_all`);
+        .doc(`waitlistJoinAll_${require('./rateLimiter').windowKey(windowNow, waitlist.GLOBAL_JOIN_LIMIT.windowSec)}_all`);
 
     it('WL-I16 unverified requests write nothing, with a new, a repeated, a malformed or no client IP', async () => {
         const before = await joinCounters();
@@ -341,6 +357,20 @@ describe('WL-I — join', () => {
         const results = await Promise.all(Array.from({ length: 8 }, (_, i) => join(nextEmail(`noipburst${i}`), { ip: null })));
         expect(results.map(r => r.statusCode)).toEqual(Array(8).fill(202));
         expect((await globalRef().get()).data().count).toBe(before + 8);
+    });
+
+    it('WL-I21 the limiter counts in the window the test started in, even once the real clock has left it', async () => {
+        const currentRef = globalRef();
+        windowNow -= 5 * waitlist.GLOBAL_JOIN_LIMIT.windowSec * 1000; // as if five windows had ended since the test started
+        const startedRef = globalRef();
+        const count = async ref => (await ref.get()).data()?.count ?? 0;
+        const [startedBefore, currentBefore] = [await count(startedRef), await count(currentRef)];
+        const ip = nextIp();
+        const codes = [];
+        for (let i = 0; i < waitlist.JOIN_LIMIT.limit + 1; i++) codes.push((await join(nextEmail('pinned'), { ip })).statusCode);
+        expect(codes).toEqual([...Array(waitlist.JOIN_LIMIT.limit).fill(202), 429]);
+        expect(await count(startedRef)).toBe(startedBefore + waitlist.JOIN_LIMIT.limit);
+        expect(await count(currentRef)).toBe(currentBefore);
     });
 
     it('WL-I13 accepts only JSON POST requests', async () => {
@@ -765,7 +795,7 @@ describe('WL-W2 — no writes for dead links; one-time use under concurrency; th
         expect(codes.at(-1)).toBe(429);
     });
 
-    const globalRef = (ms = Date.now()) => db.collection('rateLimits')
+    const globalRef = (ms = windowNow) => db.collection('rateLimits')
         .doc(`waitlistJoinAll_${require('./rateLimiter').windowKey(ms, waitlist.GLOBAL_JOIN_LIMIT.windowSec)}_all`);
 
     it('WL-W2-G1 the global breaker admits the 300th verified join and refuses the 301st, whatever the headers', async () => {
@@ -788,7 +818,7 @@ describe('WL-W2 — no writes for dead links; one-time use under concurrency; th
     it('WL-W2-G2 a full window closes signups only until it ends: a full previous window, not yet deleted by TTL, blocks nothing now', async () => {
         // Recovery without moving the clock (a shifted Date.now stalls the Firestore SDK's own deadlines): the window
         // that just ended is still full and still present, as TTL deletes asynchronously; the current one decides.
-        const now = Date.now(), win = waitlist.GLOBAL_JOIN_LIMIT.windowSec * 1000;
+        const now = windowNow, win = waitlist.GLOBAL_JOIN_LIMIT.windowSec * 1000;
         const prevRef = globalRef(now - win), ref = globalRef(now);
         const [prevPrior, prior] = [await prevRef.get(), await ref.get()];
         await prevRef.set({ count: waitlist.GLOBAL_JOIN_LIMIT.limit, uid: 'all', operation: 'waitlistJoinAll', expiresAt: Timestamp.fromMillis(now + win) });
