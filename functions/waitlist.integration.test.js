@@ -85,7 +85,23 @@ afterAll(() => {
 let sent;
 let clock;
 
-beforeEach(() => {
+// The limiter counts in fixed slices of time (windowKey), so a test that counts up to a limit while one slice ends and
+// the next begins sees its requests split between two counters. Start every test with more of the current slice left
+// than any test needs. This waits for real time: a shifted Date.now stalls the Firestore SDK's own deadlines.
+const WINDOW_ROOM_MS = 30_000;
+const WINDOWS_MS = [waitlist.JOIN_LIMIT, waitlist.GLOBAL_JOIN_LIMIT, waitlist.CONFIRM_LIMIT, waitlist.UNSUBSCRIBE_LIMIT,
+    waitlist.ADDRESS_EMAIL_LIMIT].map(limits => limits.windowSec * 1000);
+
+async function waitForWindowRoom() {
+    for (;;) {
+        const left = Math.min(...WINDOWS_MS.map(ms => ms - (Date.now() % ms)));
+        if (left >= WINDOW_ROOM_MS) return;
+        await new Promise(resolve => setTimeout(resolve, left + 10));
+    }
+}
+
+beforeEach(async () => {
+    await waitForWindowRoom();
     sent = [];
     clock = Date.now();
     indexModule._waitlistHooks.now = () => clock;
@@ -320,27 +336,30 @@ describe('WL-I — join', () => {
     });
 
     it('WL-I18 a new spoofed client IP per request still counts every verified join in the one global counter', async () => {
-        const before = (await globalRef().get()).data()?.count ?? 0;
+        const ref = globalRef();
+        const before = (await ref.get()).data()?.count ?? 0;
         for (let i = 0; i < 4; i++) expect((await join(nextEmail('rotating'), { ip: `192.0.2.${10 + i}` })).statusCode).toBe(202);
-        expect((await globalRef().get()).data().count).toBe(before + 4);
+        expect((await ref.get()).data().count).toBe(before + 4);
     });
 
     it('WL-I19 concurrent verified joins from one client: exactly the per-client limit gets through, and the global count matches', async () => {
         const ip = nextIp();
-        const before = (await globalRef().get()).data()?.count ?? 0;
+        const ref = globalRef();
+        const before = (await ref.get()).data()?.count ?? 0;
         const n = waitlist.JOIN_LIMIT.limit + 3;
         const results = await Promise.all(Array.from({ length: n }, (_, i) => join(nextEmail(`burst${i}`), { ip })));
         const codes = results.map(r => r.statusCode).sort();
         expect(codes.filter(c => c === 202)).toHaveLength(waitlist.JOIN_LIMIT.limit);
         expect(codes.filter(c => c === 429)).toHaveLength(3);
-        expect((await globalRef().get()).data().count).toBe(before + waitlist.JOIN_LIMIT.limit);
+        expect((await ref.get()).data().count).toBe(before + waitlist.JOIN_LIMIT.limit);
     });
 
     it('WL-I20 concurrent verified joins without a client IP are all counted globally (no lost updates)', async () => {
-        const before = (await globalRef().get()).data()?.count ?? 0;
+        const ref = globalRef();
+        const before = (await ref.get()).data()?.count ?? 0;
         const results = await Promise.all(Array.from({ length: 8 }, (_, i) => join(nextEmail(`noipburst${i}`), { ip: null })));
         expect(results.map(r => r.statusCode)).toEqual(Array(8).fill(202));
-        expect((await globalRef().get()).data().count).toBe(before + 8);
+        expect((await ref.get()).data().count).toBe(before + 8);
     });
 
     it('WL-I13 accepts only JSON POST requests', async () => {
