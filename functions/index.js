@@ -58,7 +58,7 @@ const {
   lockConflict,
 } = require('./claimLockIdentity');
 const { requireCurrentAdmin, requireCurrentAuthenticatedUser } = require('./adminAuth');
-const { assertProductAccess, userRecordDenies } = require('./productAccess');
+const { assertProductAccess, userRecordDenies, throwIfDeleting } = require('./productAccess');
 const { cancelClaim: cancelClaimHandler } = require('./cancelClaim');
 const {
   claimSpot: claimSpotHandler,
@@ -2195,6 +2195,11 @@ async function sendMessageHandler(request) {
   }
 
   const result = await db.runTransaction(async (tx) => {
+    // Re-read the deletion fence inside the transaction, as the parking
+    // callables do. assertProductAccess reads it before the transaction, so a
+    // fence that deleteAccount commits in between would otherwise not stop
+    // this write, whether users/{uid} still exists or is already gone.
+    throwIfDeleting(await tx.get(db.doc(`accountLifecycle/${uid}`)));
     const callerSnap = await tx.get(db.doc(`users/${uid}`));
     if (userRecordDenies(callerSnap.exists ? callerSnap.data() : null)) {
       throw new HttpsError('permission-denied', 'Product access is not available.');
