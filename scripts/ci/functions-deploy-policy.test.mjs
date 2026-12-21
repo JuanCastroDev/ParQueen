@@ -2,7 +2,7 @@
 // its verifier pins are intact, and the narrow Hosting route stays narrow. Read-only on this
 // checkout; Git is used only to read committed objects.
 import { describe, it, expect } from 'vitest';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import * as P from './functions-deploy-policy.mjs';
@@ -118,6 +118,19 @@ describe('T15 Hosting baselines and the narrow route', () => {
       const y = structuredClone(j); edit(y);
       expect(semanticViolation('firebase.json', cfg, JSON.stringify(y))).toBe('firebase.json changes more than hosting.headers');
     }
+  });
+});
+
+describe('PR gate wiring', () => {
+  it('runs every deploy-guard suite in the DEPLOY GUARD step, with the signing variable empty', () => {
+    const wf = read('.github/workflows/pr-gate.yml');
+    const start = wf.indexOf('- name: DEPLOY GUARD'); const end = wf.indexOf('\n      - name:', start + 1);
+    const step = wf.slice(start, end < 0 ? undefined : end);
+    const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci')).filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.test\.mjs$/.test(f));
+    expect(suites.length).toBeGreaterThanOrEqual(14);
+    for (const f of suites) expect(step, f).toContain(`scripts/ci/${f}`);
+    expect(step).toContain('scripts/release-preflight/waitlist-deploy-guard.test.mjs');
+    expect(step).toContain("PARQUEEN_PROVENANCE_SIGNING_KEY: ''");
   });
 });
 

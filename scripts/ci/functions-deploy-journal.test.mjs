@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { openJournal } from './functions-deploy-journal.mjs';
 import { tmp } from './functions-deploy-fixtures.mjs';
 
+// Children get a minimal environment: nothing inherited from the caller (no signing variable).
+const CHILD_ENV = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT || '', TEMP: process.env.TEMP || '', TMP: process.env.TMP || '' };
 const J = (dir, environment = 'simulation') => openJournal(dir, { environment });
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'accepted'; };
 const intent = { before: {}, beforeSha256: 'x' };
@@ -39,7 +41,7 @@ describe('T12 durable journal', () => {
       try { openJournal(process.argv[1], { environment: 'simulation' }).reserve({ decisionId: process.argv[2], operation: 'A', intent: {} }); console.log('WON'); }
       catch (e) { console.log('LOST ' + e.code); }`;
     const run = id => new Promise((ok) => {
-      const c = spawn(process.execPath, ['--input-type=module', '-e', script, dir, id]); let out = '';
+      const c = spawn(process.execPath, ['--input-type=module', '-e', script, dir, id], { env: CHILD_ENV }); let out = '';
       c.stdout.on('data', d => { out += d; }); c.on('close', () => ok(out.trim()));
     });
     const same = await Promise.all(Array.from({ length: 6 }, () => run('shared-decision-01')));
@@ -47,7 +49,7 @@ describe('T12 durable journal', () => {
     expect(same.filter(x => x.startsWith('LOST journal-')).length).toBe(5);
     const dir2 = tmp();
     const distinct = await Promise.all(Array.from({ length: 6 }, (_, i) => new Promise((ok) => {
-      const c = spawn(process.execPath, ['--input-type=module', '-e', script, dir2, `decision-${i}-abcdef`]); let out = '';
+      const c = spawn(process.execPath, ['--input-type=module', '-e', script, dir2, `decision-${i}-abcdef`], { env: CHILD_ENV }); let out = '';
       c.stdout.on('data', d => { out += d; }); c.on('close', () => ok(out.trim()));
     })));
     expect(distinct.filter(x => x === 'WON').length).toBe(1);
