@@ -18,16 +18,22 @@ export const PLAN_DIR = 'scripts/ci/functions-deploy-plans/';
 export const PLAN_SCHEMA = 'parqueen-functions-single-deploy-plan/v2';
 
 // Production execution needs founder decisions that this repository cannot make for itself:
-// FD-G1 deployment-decision signing, FD-G2 a cross-machine journal, FD-G3 a protected
-// controller, FD-G4 deploy identity and audit. Until a reviewed change flips this, `execute` in
-// production refuses before it reads any authority or makes any request that could write.
+// FD-G1 deployment-decision and device-evidence signing, FD-G2 a cross-machine journal, FD-G3 a
+// protected controller, FD-G4 deploy identity and audit, FD-G5 the legacy Stage A route. While this
+// is false, the module contains no production launcher at all: `execute` in production refuses
+// before it reads any authority or makes any request, and the predeploy hook refuses every
+// production session. Activation is a reviewed change that adds the launcher; never a flag flip.
 export const PRODUCTION_EXECUTION_ENABLED = false;
 export const PRODUCTION_EXECUTION_BLOCKERS = Object.freeze([
-  'FD-G1: founder approval to sign deployment decisions and device proofs',
-  'FD-G2: a cross-machine journal with conditional creation (or an approved single-controller policy)',
-  'FD-G3: a protected execution environment for the controller',
+  'FD-G1: founder approval of how deployment decisions and device evidence are signed and verified',
+  'FD-G2: a cross-machine journal with conditional creation and an external ledger anchor (or an approved single-controller policy)',
+  'FD-G3: a protected execution environment for the controller, with the launcher added by review',
   'FD-G4: a constrained deploy identity, bypass denial and audit reconciliation',
+  'FD-G5: the legacy Stage A deploy route retired or brought under this journal',
 ]);
+// Appended to the CLI arguments in simulation. The pinned Firebase CLI rejects unknown options
+// before it reads any configuration ("unknown option"), so a simulation can never drive a real CLI.
+export const SIMULATION_ONLY_ARG = '--parqueen-simulation-only';
 
 // Revisions that must never serve again, identified by firebase-functions-hash label and by
 // Cloud Run revision name. A label match under any revision name is denied too.
@@ -145,12 +151,39 @@ export function operation(id) {
   return op;
 }
 
-// Behaviour evidence: required CI check runs. The source head is the reviewed PR head whose
-// functions tree is deployed; the deploying main commit must pass the Linux Functions suite.
-export const REQUIRED_CHECKS = Object.freeze({
-  sourceHead: Object.freeze(['gate', 'private provenance required']),
-  main: Object.freeze(['Sharp Linux verification and Functions integration suite']),
+// Behaviour evidence: workflow runs bound by workflow file, event and exact head SHA, and the
+// named steps that must have RUN and succeeded in them (a skipped step is not evidence). The source
+// PR head is the reviewed head whose functions tree is deployed, byte-identical to main's; its PR
+// gate run executed the Functions integration and isolated suites on exactly that tree. The plan
+// PR head ran the guard suites. No path-filtered workflow is required: plan-only and guard-only
+// commits must be able to meet these.
+const GATE = '.github/workflows/pr-gate.yml'; const PROVENANCE = '.github/workflows/provenance-change-guard.yml';
+export const REQUIRED_WORKFLOWS = Object.freeze({
+  source: Object.freeze([
+    Object.freeze({ path: GATE, event: 'pull_request', job: 'gate', steps: Object.freeze([
+      'FUNCTIONS — Run Functions integration tests (Linux)', 'FUNCTIONS — Run isolated parking fence tests (Linux)', 'DEPLOY GUARD — Functions deploy guard tests']) }),
+    Object.freeze({ path: PROVENANCE, event: 'pull_request_target', job: 'private provenance required', steps: Object.freeze([]) }),
+  ]),
+  plan: Object.freeze([
+    Object.freeze({ path: GATE, event: 'pull_request', job: 'gate', steps: Object.freeze(['DEPLOY SURFACE — pinned Firebase deploy configuration', 'DEPLOY GUARD — Functions deploy guard tests']) }),
+    Object.freeze({ path: PROVENANCE, event: 'pull_request_target', job: 'private provenance required', steps: Object.freeze([]) }),
+  ]),
 });
+// The active rules on main (GET /repos/{repo}/rules/branches/main, readable without admin): the
+// two required checks from GitHub Actions, strict, plus no force-push and no deletion. Bypass actors
+// are not visible through this endpoint; who can bypass is IAM (FD-G4).
+export const MAIN_RULES = Object.freeze({
+  requiredChecks: Object.freeze(['gate', 'private provenance required']), actionsIntegrationId: 15368,
+  ruleTypes: Object.freeze(['required_status_checks', 'non_fast_forward', 'deletion']),
+});
+
+// The reviewed production fleet: every Cloud Function (all regions) and every Cloud Run service
+// (all regions) the project may contain, by canonical name. A snapshot with any name missing or
+// any extra name refuses. A legitimate fleet change is a reviewed PR that updates this file
+// (`functions-single-deploy.mjs fleet` prints the observed baseline for that PR); the runner reads
+// it from verified main, never from the plan or the adapter.
+export const FLEET_PATH = 'scripts/ci/functions-deploy-fleet.json';
+export const FLEET_SCHEMA = 'parqueen-functions-fleet-baseline/v1';
 
 // Files whose blobs on authoritative main must equal the executing controller's own files.
 export const CONTROLLER_FILES = Object.freeze([
@@ -214,6 +247,9 @@ export const LIMITS = Object.freeze({
   launchTimeoutMs: 30 * 60 * 1000,
   settleReads: 12,
   settleIntervalMs: 10 * 1000,
+  // Before an unchanged production after a launch may be called "not applied": a second read this
+  // much later must still show no change and no Cloud Functions operation on the target.
+  noWriteSettleMs: 2 * 60 * 1000,
 });
 
 // The legacy Stage A handoff runner deploys from its own manifest. It must never be a route to

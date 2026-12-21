@@ -2,7 +2,10 @@
 
 Status: **remediation candidate, not approved.** Production execution is disabled in code
 (`PRODUCTION_EXECUTION_ENABLED = false` in `scripts/ci/functions-deploy-policy.mjs`) until the
-founder decides FD-G1 to FD-G4 below. Nothing here lifts the backend deployment HOLD.
+founder decides FD-G1 to FD-G5 below. While it is disabled the runner contains **no production
+launcher at all**: there is no code path that starts the Firebase CLI against production, and the
+predeploy hook refuses every production session. Activation is a reviewed change that adds the
+launcher, never a flag flip. Nothing here lifts the backend deployment HOLD.
 
 Two operations exist, in this order only:
 
@@ -20,15 +23,17 @@ fails A.
 
 | File | Role |
 |---|---|
-| `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `status`. A bare or invalid invocation prints usage and exits 2. |
+| `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `status`, `fleet`, `revoke`. A bare or invalid invocation prints usage and exits 2. Production `execute` refuses before reading any file or credential. |
+| `scripts/ci/functions-deploy-fleet.json` | The reviewed fleet baseline: every Cloud Function and every Cloud Run service, in every region, by canonical name. Read from verified main. |
 | `scripts/ci/functions-deploy-policy.mjs` | The reviewed A/B policy: project and number, region, denied hashes and revisions, source invariants, runtime, required tests, toolchain digests, environment allowlist and refused variables, and limits. |
-| `scripts/ci/functions-deploy-artifact.mjs` | Sealed manifest from main's Git blobs, the disposable workspace, the lockfile-exact install check, the CLI source hash and the upload-zip comparison. |
+| `scripts/ci/functions-deploy-artifact.mjs` | Sealed manifest from main's Git blobs, the disposable workspace, the dependency check (every installed file byte-compared with the lockfile's own tarball, read from npm's content-addressed cache by the lockfile's sha512 and re-hashed), the CLI source hash and the upload-zip comparison. |
 | `scripts/ci/functions-deploy-authority.mjs` | **Verification only.** It checks founder deployment decisions and device proofs against the existing trust anchor. It never signs. |
-| `scripts/ci/functions-deploy-journal.mjs` | Durable journal: single-use decisions, project-wide lock with fencing, hash-chained records anchored in the decision file, and unresolved attempts that block. |
-| `scripts/ci/functions-deploy-live.mjs` | Read-only GET adapters: a strict, complete, fully qualified, stable production inventory, plus upload linkage through build and storage. |
+| `scripts/ci/functions-deploy-journal.mjs` | Durable journal: single-use decisions, project-wide lock with fencing, a monotonic attempt sequence, hash-chained records anchored in the decision file, a stage grammar with terminal/evidence agreement, an append-only hash-chained ledger of intents and terminals, and unresolved attempts that block. **Local tamper detection only** (see below). |
+| `scripts/ci/functions-deploy-live.mjs` | Read-only GET adapters: a strict, fully qualified, stable production inventory, the names of every Cloud Run service in every region, Cloud Functions operations on the target, plus upload linkage through build and storage. |
 | `scripts/ci/functions-deploy-discover.cjs` | Offline discovery of the endpoints the sealed workspace declares, with raw region and options. |
 | `scripts/ci/functions-deploy-session-guard.mjs` | Predeploy hook in the default `firebase.json`. It refuses any Functions deploy the runner did not start. This is a consistency check, **not** authority (see T13). |
-| `scripts/ci/deploy-surface-check.mjs` | PR-gate pin check for every tracked file that can register or scope a deploy. |
+| `scripts/ci/deploy-surface-check.mjs` | PR-gate pin check for every tracked file that can register or scope a deploy. Any tracked JSON-like file that is not strict JSON is refused. |
+| `scripts/ci/functions-deploy-scenarios.mjs` + `.json` | PR-gate required-scenario check over the guard suite's JSON report. |
 
 The legacy Stage A handoff runner and its manifest are unchanged. They name neither function, and
 a policy test keeps it that way.
@@ -40,19 +45,29 @@ a policy test keeps it that way.
    - Verifies the pinned Node and Firebase CLI by content digest, not version.
    - Resolves `main` from GitHub and fetches it from the canonical public URL into the runner's own cache. Replacement objects are ignored, the tree must match, and the clock must agree with GitHub's.
    - Verifies the controller files and trust anchor against the bytes on main.
-   - Verifies the source PR and the plan PR separately: merged into main, head unchanged, required checks green, critical paths classified, founder evidence verified by the existing verifier, and every changed path identical on main.
+   - Verifies main's active rules (both required checks from GitHub Actions, strict, no force-push, no deletion).
+   - Verifies the source PR and the plan PR separately: merged into main, head unchanged, critical paths classified, founder evidence verified by the existing verifier, every changed path identical in the PR's merge result, and every deployable path (and the plan) unchanged on main since that merge.
+   - Behaviour evidence: for the source head and the plan head, the newest run of `pr-gate.yml` (event `pull_request`) and of `provenance-change-guard.yml` (event `pull_request_target`) on that exact SHA succeeded, and the named steps (Functions integration and isolated suites, DEPLOY GUARD, DEPLOY SURFACE) ran and succeeded. A skipped step is not evidence.
    - Seals the functions workspace from main's blobs into a fresh directory, installs exactly the lockfile with scripts disabled, runs offline discovery, and checks the source invariants and required test files.
-   - Reads the complete production inventory twice and requires it to be stable. Then it checks the exact start state and the prerequisites, and prints the readable delta and the decision fields to sign.
+   - Reads the production inventory until it is stable, checks the exact start state and the prerequisites, then requires the function and Cloud Run service names, in every region, to equal the reviewed fleet baseline on main. It prints the readable delta and the decision fields to sign.
 2. **Decision** (outside the runner): the founder signs a `parqueen-founder-deploy-decision/v1` binding every identity printed by inspect, plus a HOLD exception clause for that operation. The runner cannot sign. Signing for this purpose is **FD-G1**.
-3. **Execute**: `execute` with `--decision decision.json`. It redoes every inspect check and verifies the decision, then reserves the attempt in the journal, which consumes the decision and takes the lock. It rechecks main, the decision's expiry, the inventory and the workspace. Then it launches the pinned CLI with exactly `deploy --project parkqueen-46475363-ccf36 --only functions:<id> --non-interactive`, an allowlisted environment and a one-time session the hook must consume.
-4. **Outcome**: a stable after-read decides.
-   - No change and the CLI exited: `not-applied`.
+3. **Execute** (simulation only in this build): `execute` with `--decision decision.json`. It redoes every inspect check and verifies the decision, then reserves the attempt: lock first; then, under the lock, the blockers and the predecessor's **latest** attempt and receipt; then the decision is consumed and the intent written. Immediately before dispatch it rechecks, by GitHub's clock, main and its rules, the decision and HOLD expiry, the device proof, the founder evidence of both PRs, the toolchain bytes, the inventory and the workspace with its dependencies. Then it launches the CLI with `deploy --project <id> --only functions:<id> --non-interactive` (plus `--parqueen-simulation-only`, which the real CLI rejects), an allowlisted environment whose per-user directories are empty runner-owned ones, and a one-time session the hook must consume.
+4. **Outcome**: a stable after-read and the Cloud Functions operations on the target decide.
+   - An operation on the target still running, or a read that cannot complete: `unresolved` (blocks; run `reconcile` later).
+   - No change, but an operation ran on the target: `failed`.
+   - No change and no operation, the CLI recorded as exited (or the operator confirms the process is gone), and a second read after a settle interval still shows no change and no operation: `not-applied`, with that no-write evidence journalled. Anything less is `unresolved`. An unchanged immediate read never authorizes a second deployment.
    - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
    - Anything else: `failed`. A failed attempt blocks the next operation until a later founder decision names it in `resolves`.
    - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
 5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the CLI is no longer running) is required.
 
-`status` prints the journal: attempts, what blocks and the lock holder.
+`status` prints the journal: attempts in sequence, what blocks, the lock holder and the ledger head (for external anchoring).
+`fleet` prints the observed fleet in baseline form, read-only, for a separately reviewed baseline-update PR.
+`revoke --decision-id <uuid>` burns a decision in this machine's journal before it is used.
+
+### What the journal can and cannot prove
+
+Every read re-verifies the hash chains, the decision anchors, the stage grammar (a terminal must agree with the evidence before it), the attempt sequence and the ledger. Editing a record, a terminal status or a ledger entry is detected and blocks. This is **local tamper detection only**: anyone who can write these files can rewrite them consistently, delete the newest attempt together with its ledger entries (rollback), or keep a second journal on another machine. Rollback resistance and cross-machine exclusion require anchoring the ledger head outside this machine (FD-G2).
 
 ## Simulation
 
@@ -66,16 +81,19 @@ and journal record, and production verifies against the anchor on main.
 ## Founder decisions this candidate cannot make (production stays disabled)
 
 - **FD-G1 · Deployment signing.** Whether the existing founder key may sign `functions-deploy-go` decisions and device proofs, or another approval channel is used. No new signer and no trust-anchor change were made.
-- **FD-G2 · Shared durable store.** The journal is a local filesystem store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. Exclusion across machines needs a shared store with conditional writes, which is new infrastructure.
-- **FD-G3 · Independent runner trust.** The runner checks its own files against main. A protected execution environment that is independent of the checkout would be new infrastructure.
-- **FD-G4 · IAM.** Today any principal with deploy rights can bypass the runner. Restricting the deploy identity and adding audit alerting are IAM and cloud changes.
+- **FD-G2 · Shared durable store.** The journal is a local filesystem store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. Exclusion across machines, cross-machine revocation and rollback resistance need a shared store with conditional writes or an external anchor for the ledger head, which is new infrastructure.
+- **FD-G3 · Independent runner trust.** The runner checks its own files against main. A protected execution environment independent of the checkout (where the production launcher would be added by review) would be new infrastructure. Same-user mutation between the hook's check and the CLI's packaging is detected only after launch (upload comparison) until then.
+- **FD-G4 · IAM.** Today any principal with deploy rights can bypass the runner, and who may bypass main's rules is not visible to it. Restricting the deploy identity (which also makes any ancillary CLI action fail) and adding audit alerting are IAM and cloud changes.
 - **FD-G5 · Legacy route.** Keep, retire, or bring the Stage A handoff route under the same journal.
 
 ## Tests
 
-`.github/workflows/pr-gate.yml`, step **DEPLOY GUARD**, runs
-`vitest run --config scripts/ci/functions-deploy.vitest.config.mjs`, with the signing variable
-forced empty. That config lists every guard suite:
+`.github/workflows/pr-gate.yml`, step **DEPLOY GUARD**, runs on every pull request (no path
+filter) with its own Node 22 step. It runs
+`vitest run --config scripts/ci/functions-deploy.vitest.config.mjs` with the signing variable
+forced empty and a JSON report, then `functions-deploy-scenarios.mjs`, which fails unless every
+scenario in `functions-deploy-scenarios.json` ran and passed and nothing was skipped or filtered.
+Regenerate that manifest for a reviewed change with `--print <report>`. The config lists every guard suite:
 
 - `functions-single-deploy.*.e2e.mjs`: the runner end to end. Lifecycle and T03–T13, against disposable repositories and a fake cloud. They are heavy, so the root suite does not run them (they do not match `*.test.*`).
 - `functions-deploy-policy.test.mjs`: T09, T13, T15 and the gate wiring.
@@ -83,7 +101,7 @@ forced empty. That config lists every guard suite:
 - `functions-deploy-authority.test.mjs`: T05 and T06.
 - `functions-deploy-journal.test.mjs`: T12, including a multi-process race.
 - `functions-deploy-live.test.mjs`: T10.
-- `deploy-surface-check.test.mjs`: T14.
+- `deploy-surface-check.test.mjs` and `functions-deploy-scenarios.test.mjs`: T14.
 - the waitlist guard tests.
 
 `node scripts/ci/deploy-surface-check.mjs --print` regenerates the pins for a reviewed change.

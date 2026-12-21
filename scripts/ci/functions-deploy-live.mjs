@@ -12,7 +12,11 @@
 //     its runtime configuration in raw API units;
 //   - every Cloud Run service in the region (functions and standalone), with every traffic entry
 //     including tagged 0% routes, readiness, generation, the invoker IAM policy (as a digest), and
-//     every revision any route serves (image pinned by digest, ready).
+//     every revision any route serves (image pinned by digest, ready);
+//   - the names of every Cloud Run service in EVERY region (one call to Cloud Run's global v1
+//     listing), cross-checked against the regional listing.
+// Completeness is not decided here: the runner compares the names with the reviewed fleet baseline
+// on main. A consistently truncated answer therefore refuses there, not here.
 // Environment variable values never leave this module: rows carry keys and a digest only.
 // `stableSnapshot` reads until two consecutive snapshots are byte-identical.
 import { createHash } from 'node:crypto';
@@ -34,7 +38,11 @@ const MAX_PAGES = 50;
 export const PLATFORM_ENV = Object.freeze(['EVENTARC_CLOUD_EVENT_SOURCE', 'FUNCTION_REGION', 'FUNCTION_TARGET', 'LOG_EXECUTION_ID',
   'FUNCTION_SIGNATURE_TYPE', 'K_SERVICE', 'K_REVISION', 'PORT']);
 export const CLI_ENV = Object.freeze(['FIREBASE_CONFIG', 'GCLOUD_PROJECT']);
-export const SNAPSHOT_SCHEMA = 'parqueen-functions-inventory/v2';
+export const SNAPSHOT_SCHEMA = 'parqueen-functions-inventory/v3';
+const RUN_GLOBAL_API = 'https://run.googleapis.com/apis/serving.knative.dev/v1';
+const OP_NAME = /^projects\/([^/]+)\/locations\/([a-z0-9-]+)\/operations\/([A-Za-z0-9._-]{1,200})$/;
+const OP_TYPE = 'type.googleapis.com/google.cloud.functions.v2.OperationMetadata';
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 
 export class MetadataError extends Error {
   constructor(code, detail = '') { super(`${code}${detail ? `: ${detail}` : ''}`); this.code = code; }
@@ -220,7 +228,42 @@ export function liveAdapters({ get }) {
       if (owners.has(f.runtime.service)) fail('metadata-inconsistent', `${f.runtime.service} shared`);
       owners.set(f.runtime.service, f.name);
     }
-    return { schema: SNAPSHOT_SCHEMA, project: proj, region: REGION, functions, services };
+    // Every region: the global listing's names must contain exactly the regional listing for REGION.
+    const runServicesAllRegions = await allRegionServices();
+    const regional = runServicesAllRegions.filter(n => n.startsWith(RUN_PARENT));
+    if (regional.join('\n') !== services.map(x => x.name).join('\n')) fail('metadata-inconsistent', 'global and regional Cloud Run listings differ');
+    return { schema: SNAPSHOT_SCHEMA, project: proj, region: REGION, functions, services, scope: { runServicesAllRegions } };
+  };
+
+  // Cloud Run's v1 global listing (one GET, every region). Items carry their region as a label.
+  const allRegionServices = async () => {
+    const body = await get(`${RUN_GLOBAL_API}/namespaces/${PROJECT.id}/services`);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || body.kind !== 'ServiceList' || (body.items !== undefined && !Array.isArray(body.items))) fail('metadata-response', 'global Cloud Run listing');
+    if (body.metadata?.continue) fail('metadata-pagination', 'global Cloud Run listing is paginated');
+    const names = (body.items || []).map((i) => {
+      const name = i?.metadata?.name; const region = i?.metadata?.labels?.['cloud.googleapis.com/location'];
+      if (!/^[a-z0-9-]{1,63}$/.test(name || '') || !/^[a-z0-9-]+$/.test(region || '') || i?.metadata?.namespace !== PROJECT.number && i?.metadata?.namespace !== PROJECT.id) fail('metadata-response', 'global Cloud Run item');
+      return `projects/${PROJECT.id}/locations/${region}/services/${name}`;
+    }).sort();
+    if (new Set(names).size !== names.length) fail('metadata-duplicate', 'global Cloud Run listing');
+    return names;
+  };
+
+  // Cloud Functions long-running operations in one region, reduced to what recovery needs. The
+  // request resource (which carries env values) is never kept. Unknown shapes refuse.
+  const operations = async (region) => {
+    if (!/^[a-z0-9-]+$/.test(String(region))) fail('metadata-config', 'region');
+    const raw = await pages(`${FUNCTIONS_API}/${FN_PARENT}${region}/operations`, 'operations');
+    return raw.map((o) => {
+      const m = OP_NAME.exec(o?.name || '');
+      if (!m || m[1] !== PROJECT.id || m[2] !== region) fail('metadata-operation', String(o?.name));
+      const md = o.metadata || {};
+      if (md['@type'] !== OP_TYPE || !ISO_TIME.test(md.createTime || '') || (md.endTime !== undefined && !ISO_TIME.test(md.endTime))) fail('metadata-operation', `${o.name} metadata`);
+      if (md.target !== undefined && typeof md.target !== 'string') fail('metadata-operation', `${o.name} target`);
+      if (o.done !== undefined && typeof o.done !== 'boolean') fail('metadata-operation', `${o.name} done`);
+      return { name: o.name, target: md.target || null, verb: typeof md.verb === 'string' ? md.verb : null, createTime: md.createTime, endTime: md.endTime || null,
+        done: o.done === true, errorCode: o.error ? (Number.isInteger(o.error.code) ? o.error.code : -1) : null };
+    }).sort((a, b) => (a.name < b.name ? -1 : 1));
   };
 
   // Settled: every service observed at its generation, not reconciling, ready; read twice identically.
@@ -259,7 +302,7 @@ export function liveAdapters({ get }) {
     return hashedEnvOf(fn);
   };
 
-  return Object.freeze({ project, snapshot, stableSnapshot, linkage, hashedEnv });
+  return Object.freeze({ project, snapshot, stableSnapshot, linkage, hashedEnv, operations });
 }
 
 // Only GETs to the fixed hosts leave this module; any other URL is refused before a request.

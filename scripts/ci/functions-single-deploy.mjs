@@ -4,10 +4,16 @@
 //   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B --plan <path> --plan-pr <n> --decision <file> [--device-proof <file>]
 //   node scripts/ci/functions-single-deploy.mjs reconcile --attempt <id> [--process-gone]
 //   node scripts/ci/functions-single-deploy.mjs status
+//   node scripts/ci/functions-single-deploy.mjs fleet
+//   node scripts/ci/functions-single-deploy.mjs revoke --decision-id <uuid>
 //
 // Any other invocation exits 2. Production `execute` is disabled by policy
-// (PRODUCTION_EXECUTION_ENABLED in functions-deploy-policy.mjs) until founder decisions FD-G1..G4
-// exist; `inspect`, `status` and `reconcile` are read-only (reconcile only appends to the journal).
+// (PRODUCTION_EXECUTION_ENABLED in functions-deploy-policy.mjs) until founder decisions FD-G1..G5
+// exist, and while it is disabled this module contains NO production launcher: production execute
+// refuses before reading any file or credential. `inspect`, `status`, `fleet` and `reconcile` are
+// read-only towards production (reconcile only appends to the local journal); `revoke` burns a
+// decision in the local journal. Simulation is the only environment that launches anything, and
+// its argv carries an option the real CLI rejects.
 //
 // Order of trust, every run (docs/FUNCTIONS_SINGLE_DEPLOY.md):
 //   1. environment: refuse ambient credentials, tokens, proxies, API overrides, Node injection;
@@ -21,17 +27,22 @@
 //   5. artifact: a disposable workspace of main's exact blobs, a locked dependency install, a
 //      sealed path-aware manifest; discovery runs only now, inside it;
 //   6. policy: one target, one region, one project, the operation's runtime and source invariants;
-//   7. production: a complete, stable inventory; the operation's exact start state;
+//   7. production: a stable inventory whose names equal the reviewed fleet baseline on main, in every
+//      region; the operation's exact start state;
 //   8. authority (execute only): a founder-signed decision bound to all of the above, the device
 //      proof (A) or A's verified receipt (B), consumed once through the journal;
-//   9. dispatch: rechecks, write-ahead journal records, a fixed argv, an allowlisted environment,
-//      the predeploy session; then a stable after-read, the transition check and artifact linkage.
+//   9. reservation, under the journal lock: blockers and the predecessor's LATEST attempt re-read;
+//  10. dispatch: main, authority, device proof, founder evidence and toolchain rechecked by the
+//      trusted clock, production unchanged, workspace and dependencies intact; write-ahead journal
+//      records, a fixed argv, an allowlisted environment, the predeploy session; then a stable
+//      after-read, the Cloud Functions operations on the target, the transition check and artifact
+//      linkage. Nothing is called "not applied" after a launch without settled no-write evidence.
 // Every external effect is injected through `deps`; tests use isolated transports.
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +60,7 @@ import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-g
 import { SESSION_ENV, BINDING_KEYS } from './functions-deploy-session-guard.mjs';
 
 export { SESSION_ENV };
-export const MODES = Object.freeze(['inspect', 'execute', 'reconcile', 'status']);
+export const MODES = Object.freeze(['inspect', 'execute', 'reconcile', 'status', 'fleet', 'revoke']);
 export const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const DISCOVER_SCRIPT = fileURLToPath(new URL('./functions-deploy-discover.cjs', import.meta.url));
 export const HOOKS = Object.freeze([
@@ -163,6 +174,48 @@ export function liveRuntimeProblems(op, row) {
   for (const k of keys) if (!op.secretsRemovable.includes(k)) p.push(`${op.function} has secret ${k} the policy does not remove`);
   if (r.secretVolumes) p.push(`${op.function} has secret volumes`);
   if (!row.callable) p.push(`${op.function} is not a callable`);
+  return p;
+}
+
+// ── Fleet baseline and inventory completeness (G10) ───────────────────────────────────────────────
+const FN_FULL = /^projects\/([^/]+)\/locations\/([a-z0-9-]+)\/functions\/([A-Za-z][A-Za-z0-9_-]{0,62})$/;
+const RUN_FULL = /^projects\/([^/]+)\/locations\/([a-z0-9-]+)\/services\/([a-z0-9-]{1,63})$/;
+export function parseFleet(text) {
+  let f; try { f = parseStrictJson(String(text)); } catch { refuse('fleet-json'); }
+  exactKeys(f, ['schema', 'project', 'regions', 'functions', 'services', 'reviewNote'], 'fleet-shape');
+  if (f.schema !== P.FLEET_SCHEMA) refuse('fleet-schema');
+  exactKeys(f.project, ['id', 'number'], 'fleet-project');
+  if (f.project.id !== P.PROJECT.id || f.project.number !== P.PROJECT.number) refuse('fleet-project');
+  if (!Array.isArray(f.regions) || stableJson(f.regions) !== stableJson([P.REGION])) refuse('fleet-regions', 'the approved scope is exactly the pinned region');
+  for (const [k, re] of [['functions', FN_FULL], ['services', RUN_FULL]]) {
+    const list = f[k];
+    if (!Array.isArray(list) || !list.length || list.some(n => typeof n !== 'string' || !re.test(n)) || [...list].sort().join('\n') !== list.join('\n') || new Set(list).size !== list.length) refuse('fleet-list', k);
+    for (const n of list) { const m = re.exec(n); if (m[1] !== P.PROJECT.id || !f.regions.includes(m[2])) refuse('fleet-scope', n); }
+  }
+  for (const op of Object.values(P.OPERATIONS)) if (!f.functions.includes(`projects/${P.PROJECT.id}/locations/${P.REGION}/functions/${op.function}`)) refuse('fleet-list', `no ${op.function}`);
+  if (typeof f.reviewNote !== 'string' || f.reviewNote.trim().length < 20) refuse('fleet-note');
+  return Object.freeze({ ...f, sha256: digestOf(f) });
+}
+export function readFleet(cache, main) {
+  const bytes = cache.blob(main.commit, P.FLEET_PATH);
+  if (!bytes) refuse('fleet-not-on-main', P.FLEET_PATH);
+  return parseFleet(bytes.toString('utf8'));
+}
+// The observed names in baseline form, for a reviewed fleet-change PR (`fleet` mode).
+export function fleetFromSnapshot(snap, reviewNote = '<why the fleet changed, and the PR that changed it>') {
+  return { schema: P.FLEET_SCHEMA, project: { ...P.PROJECT }, regions: [P.REGION], functions: snap.functions.map(f => f.name).sort(),
+    services: [...snap.scope.runServicesAllRegions].sort(), reviewNote };
+}
+// Every reviewed name present, nothing else, in every region.
+export function inventoryProblems(fleet, snap) {
+  const p = [];
+  const cmp = (what, want, got) => {
+    for (const n of want) if (!got.includes(n)) p.push(`${what} missing from production: ${n}`);
+    for (const n of got) if (!want.includes(n)) p.push(`${what} not in the reviewed fleet: ${n}`);
+  };
+  cmp('function', fleet.functions, snap.functions.map(f => f.name));
+  if (!snap.scope || !Array.isArray(snap.scope.runServicesAllRegions)) p.push('no all-region Cloud Run listing');
+  else cmp('Cloud Run service', fleet.services, snap.scope.runServicesAllRegions);
   return p;
 }
 
@@ -306,7 +359,7 @@ export function verifyToolchain({ execPath = process.execPath, version = process
   const cliRoot = join(nodeDir, 'node_modules', 'firebase-tools'); const npmRoot = join(nodeDir, 'node_modules', 'npm');
   if (!existsSync(join(cliRoot, 'package.json')) || digest(cliRoot).sha256 !== P.TOOLCHAIN.firebaseTools.treeSha256) refuse('toolchain-cli', 'Firebase CLI tree is not the pinned content');
   if (!existsSync(join(npmRoot, 'package.json')) || digest(npmRoot).sha256 !== P.TOOLCHAIN.npm.treeSha256) refuse('toolchain-npm', 'npm tree is not the pinned content');
-  return Object.freeze({ nodePath: execPath, nodeDir, cliRoot, cliJs: join(cliRoot, 'lib', 'bin', 'firebase.js'), npmCli: join(npmRoot, 'bin', 'npm-cli.js') });
+  return Object.freeze({ nodePath: execPath, nodeDir, cliRoot, npmCli: join(npmRoot, 'bin', 'npm-cli.js') });
 }
 
 // ── Trusted main, controller and provenance (G03, G04) ────────────────────────────────────────────
@@ -364,6 +417,20 @@ export async function trustedMain(deps, cache) {
   if (cache.tree(commit) !== tree) refuse('main-tree-mismatch');
   return Object.freeze({ commit, tree, now });
 }
+// The rules GitHub enforces on main: both required checks from GitHub Actions (strict), no
+// force-push, no deletion. Who may bypass them is not visible here (FD-G4).
+export async function mainRuleProblems(deps) {
+  const r = await github(deps, `/repos/${P.REPOSITORY}/rules/branches/${P.MAIN_BRANCH}`);
+  const rules = Array.isArray(r.body) ? r.body : null;
+  if (!rules) return ['main rules unreadable'];
+  const p = [];
+  for (const t of P.MAIN_RULES.ruleTypes) if (!rules.some(x => x?.type === t)) p.push(`main has no ${t} rule`);
+  const checks = rules.filter(x => x?.type === 'required_status_checks');
+  const ok = checks.some(x => x.parameters?.strict_required_status_checks_policy === true
+    && P.MAIN_RULES.requiredChecks.every(c => (x.parameters?.required_status_checks || []).some(y => y.context === c && y.integration_id === P.MAIN_RULES.actionsIntegrationId)));
+  if (!ok) p.push(`main does not strictly require ${P.MAIN_RULES.requiredChecks.join(' and ')} from GitHub Actions`);
+  return p;
+}
 export function verifyController(deps, cache, main) {
   const files = [...P.CONTROLLER_FILES, P.TRUST_ANCHOR_PATH].sort();
   const onMain = cache.blobs(main.commit, files);
@@ -394,18 +461,32 @@ function readEvidence(cache, head) {
   let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(rawGit(cache.dir, ['cat-file', 'blob', m[1]], { encoding: 'buffer' })); } catch { refuse('evidence-malformed', head); }
   return text;
 }
-async function requireChecks(deps, sha, names) {
-  const r = await github(deps, `/repos/${P.REPOSITORY}/commits/${sha}/check-runs?per_page=100`);
-  const runs = r.body.check_runs;
-  if (!Array.isArray(runs) || r.body.total_count > runs.length) refuse('checks-unreadable', sha);
-  for (const n of names) {
-    const mine = runs.filter(x => x.name === n && x.app?.slug === 'github-actions');
-    if (!mine.length || mine.some(x => x.status !== 'completed' || x.conclusion !== 'success')) refuse('checks-not-successful', `${n} on ${sha.slice(0, 12)}`);
+// Behaviour evidence for one exact head: for each required workflow (by file path and event, not
+// display name), the newest run on that head SHA completed successfully, and in its latest attempt
+// the named job succeeded and every named step ran and succeeded (a skipped step is no evidence).
+export async function requireWorkflows(deps, sha, requirements) {
+  if (!H40.test(sha || '')) refuse('workflow-sha');
+  const r = await github(deps, `/repos/${P.REPOSITORY}/actions/runs?head_sha=${sha}&per_page=100`);
+  const runs = r.body.workflow_runs;
+  if (!Array.isArray(runs) || !Number.isSafeInteger(r.body.total_count) || r.body.total_count > runs.length) refuse('workflow-unreadable', sha.slice(0, 12));
+  for (const q of requirements) {
+    const mine = runs.filter(x => x?.path === q.path && x?.event === q.event && x?.head_sha === sha).sort((a, b) => b.id - a.id);
+    const run = mine[0];
+    if (!run || run.status !== 'completed' || run.conclusion !== 'success' || !Number.isSafeInteger(run.id)) refuse('workflow-not-successful', `${q.path} ${q.event} on ${sha.slice(0, 12)}`);
+    const j = await github(deps, `/repos/${P.REPOSITORY}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+    const jobs = j.body.jobs;
+    if (!Array.isArray(jobs) || !Number.isSafeInteger(j.body.total_count) || j.body.total_count > jobs.length) refuse('workflow-unreadable', `jobs of ${run.id}`);
+    const job = jobs.filter(x => x?.name === q.job && x?.head_sha === sha);
+    if (job.length !== 1 || job[0].status !== 'completed' || job[0].conclusion !== 'success') refuse('workflow-job', `${q.job} in ${q.path} on ${sha.slice(0, 12)}`);
+    for (const step of q.steps) {
+      const st = (job[0].steps || []).filter(x => x?.name === step);
+      if (st.length !== 1 || st[0].status !== 'completed' || st[0].conclusion !== 'success') refuse('workflow-step', `${step} did not run and succeed on ${sha.slice(0, 12)}`);
+    }
   }
 }
 // A merged PR, its founder evidence verified with CI's semantics, and its covered paths mapped
 // byte-for-byte into main.
-export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main }) {
+export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pinned = [] }) {
   if (!Number.isSafeInteger(pr) || pr < 1) refuse('pr-number');
   const r = await github(deps, `/repos/${P.REPOSITORY}/pulls/${pr}`); const b = r.body;
   if (b.number !== pr || b.merged !== true || b.base?.ref !== P.MAIN_BRANCH || b.base?.repo?.full_name !== P.REPOSITORY) refuse('pr-not-merged-to-main', String(pr));
@@ -426,7 +507,15 @@ export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main }) 
     trustAnchor: anchor, now: new Date(main.now),
   });
   if (!verdict.ok) refuse('founder-evidence', `PR ${pr}: ${verdict.reason}`);
-  for (const f of changed.files) if (cache.blobId(head, f) !== cache.blobId(main.commit, f)) refuse('pr-mapping', `PR ${pr} ${f} differs on main`);
+  // Covered paths map into the merge result exactly. Deployable paths (the workspace) and the
+  // given `pinned` paths must also be unchanged on main since that merge; later reviewed edits to
+  // other paths are not this PR's concern.
+  if (!cache.rev(merge)) refuse('pr-merge-unknown', String(pr));
+  const deployable = f => P.WORKSPACE_PATHS.some(w => f === w || f.startsWith(`${w}/`)) || pinned.includes(f);
+  for (const f of changed.files) {
+    if (cache.blobId(head, f) !== cache.blobId(merge, f)) refuse('pr-mapping', `PR ${pr} ${f}: the merge result is not the reviewed head`);
+    if (deployable(f) && cache.blobId(merge, f) !== cache.blobId(main.commit, f)) refuse('pr-mapping', `PR ${pr} ${f} changed on main after its merge`);
+  }
   return Object.freeze({ pr, head, base, merge, changed: changed.files, critical, attestationId: verdict.attestationId });
 }
 export function readPlan(cache, main, planPath) {
@@ -465,11 +554,16 @@ async function buildWorkspace(deps, cache, main, toolchain) {
   const manifestPath = join(parent, 'manifest.json');
   writeFileSync(manifestPath, stableJson(manifest), { flag: 'wx' });
   await deps.install(join(root, P.FUNCTIONS_SOURCE), toolchain);
-  const locked = verifyLockedInstall(join(root, P.FUNCTIONS_SOURCE), bytesOf('functions/package-lock.json'));
+  // Every installed byte against the lockfile's own tarballs, before any dependency code runs.
+  const locked = verifyLockedInstall(join(root, P.FUNCTIONS_SOURCE), bytesOf('functions/package-lock.json'), { cacheDir: deps.npmCacheDir });
   problemsOr('dependencies-not-locked', locked.problems);
-  const ws = verifyWorkspace(root, manifest, { accounted: [P.DEPENDENCY_ROOT] });
+  const dependencies = { schema: 'parqueen-functions-deploy-dependencies/v1', entries: locked.entries.map(e => ({ ...e, path: `${P.FUNCTIONS_SOURCE}/${e.path}`, dependency: true })) };
+  const dependenciesPath = join(parent, 'dependencies.json');
+  writeFileSync(dependenciesPath, stableJson(dependencies), { flag: 'wx' });
+  const ws = verifyWorkspace(root, manifest, { dependencies });
   problemsOr('workspace-integrity', ws.problems);
-  return Object.freeze({ root, manifest, bytes, manifestPath, manifestSha256: digestOf(manifest), bytesOf });
+  return Object.freeze({ root, manifest, bytes, manifestPath, manifestSha256: digestOf(manifest), dependencies, dependenciesPath,
+    dependenciesSha256: digestOf(dependencies), bytesOf });
 }
 
 // The CLI's firebase-functions-hash for the after state (cache/hash.js): source hash, the env in
@@ -489,16 +583,17 @@ export async function prepare(input, deps) {
   const cache = cacheGit(deps);
   const main = await trustedMain(deps, cache);
   const controller = verifyController(deps, cache, main);
+  problemsOr('main-rules', await mainRuleProblems(deps));
   const anchor = anchorFor(deps, cache, main);
+  const fleet = readFleet(cache, main);
   const plan = readPlan(cache, main, input.plan);
   if (plan.plan.operation !== op.id) refuse('plan-operation', 'plan is for another operation');
-  const planPr = await verifiedPr(deps, cache, { pr: input.planPr, anchor, main });
+  const planPr = await verifiedPr(deps, cache, { pr: input.planPr, anchor, main, pinned: [plan.path] });
   if (!planPr.changed.includes(plan.path)) refuse('plan-pr', 'the plan PR did not add or change this plan');
   const source = await verifiedPr(deps, cache, { pr: plan.plan.sourceEvidence.pr, expectHead: plan.plan.sourceEvidence.head, anchor, main });
   if (cache.tree(source.head, P.FUNCTIONS_SOURCE) !== cache.tree(main.commit, P.FUNCTIONS_SOURCE)) refuse('source-tree', 'functions on main differ from the reviewed source');
-  await requireChecks(deps, source.head, P.REQUIRED_CHECKS.sourceHead);
-  await requireChecks(deps, planPr.head, P.REQUIRED_CHECKS.sourceHead);
-  await requireChecks(deps, main.commit, P.REQUIRED_CHECKS.main);
+  await requireWorkflows(deps, source.head, P.REQUIRED_WORKFLOWS.source);
+  await requireWorkflows(deps, planPr.head, P.REQUIRED_WORKFLOWS.plan);
 
   const ws = await buildWorkspace(deps, cache, main, toolchain);
   const discovered = await deps.discover(ws.root, toolchain);
@@ -522,7 +617,10 @@ export async function prepare(input, deps) {
     predecessorReceipt = latest.terminal.receipt;
   }
   const { snapshot: before, sha256: beforeSha256 } = await deps.live.stableSnapshot();
+  // The exact start state of A and B first (its refusals name the operation's own problem), then
+  // completeness: every reviewed function and service present in every region, nothing else.
   problemsOr('start-state', beforeProblems(op, before, { predecessorReceipt }));
+  problemsOr('inventory-incomplete', inventoryProblems(fleet, before));
   const target = onlyFunction(before, op.function);
   const liveHashedEnv = await deps.live.hashedEnv(target.name);
   const userEnv = await deps.userEnv(ws.root, toolchain);
@@ -542,7 +640,7 @@ export async function prepare(input, deps) {
     main: { commit: main.commit, tree: main.tree },
     plan: { path: plan.path, blob: plan.blob, pr: planPr.pr },
     sourceEvidence: { pr: source.pr, head: source.head },
-    artifact: { manifestSha256: ws.manifestSha256 },
+    artifact: { manifestSha256: ws.manifestSha256, dependenciesSha256: ws.dependenciesSha256 },
     inventory: { beforeSha256 },
     delta: { sha256: digestOf(delta) },
     prerequisites: {
@@ -550,8 +648,10 @@ export async function prepare(input, deps) {
       predecessorReceiptSha256: predecessorReceipt ? digestOf(predecessorReceipt) : null,
     },
   });
-  return Object.freeze({ op, toolchain, cache, main, controller, anchor, plan, planPr, source, ws, only, journal, before, beforeSha256,
-    predictedHash, delta, expected, deviceProof, predecessorReceipt, args: Object.freeze(['deploy', '--project', P.PROJECT.id, '--only', only, '--non-interactive']) });
+  const args = ['deploy', '--project', P.PROJECT.id, '--only', only, '--non-interactive'];
+  if (deps.environment === 'simulation') args.push(P.SIMULATION_ONLY_ARG);
+  return Object.freeze({ op, toolchain, cache, main, controller, anchor, fleet, plan, planPr, source, ws, only, journal, before, beforeSha256,
+    predictedHash, delta, expected, deviceProof, deviceProofText: input.deviceProof, predecessorReceipt, args: Object.freeze(args) });
 }
 
 export async function inspect(input, deps) {
@@ -571,7 +671,9 @@ export async function inspect(input, deps) {
 }
 
 // ── Controlled launch: one-time session the predeploy hook must consume ────────────────────────────
-export async function runControlled({ binding, args, cwd, env, timeoutMs }, launch) {
+// Not exported. The launch capability comes only from simulation deps; the disabled build has no
+// production launcher to pass here.
+async function runControlled({ binding, args, cwd, env, timeoutMs }, launch) {
   exactKeys(binding, BINDING_KEYS, 'binding-shape');
   const nonce = randomBytes(32).toString('hex');
   const expires = Date.now() + timeoutMs;
@@ -587,30 +689,76 @@ export async function runControlled({ binding, args, cwd, env, timeoutMs }, laun
     const childEnvironment = { ...env, [SESSION_ENV]: JSON.stringify({ nonce, port: server.address().port, expires, binding }) };
     let out;
     try { out = await launch([...args], { cwd, env: childEnvironment, timeoutMs }); } catch (e) { out = { code: null, signal: null, timedOut: false, error: String(e?.code || 'launch-error') }; }
-    return { code: out.code ?? null, signal: out.signal ?? null, timedOut: out.timedOut === true, error: out.error ?? null, hookConsumed: consumed,
-      exited: !out.error && !out.timedOut && out.code !== null && out.code !== undefined };
+    return { code: out?.code ?? null, signal: out?.signal ?? null, timedOut: out?.timedOut === true, error: out?.error ?? null, hookConsumed: consumed,
+      exited: !out?.error && !out?.timedOut && out?.code !== null && out?.code !== undefined };
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise(ok => server.close(ok));
   }
 }
 
-// ── Outcome: stable after-read, transition check, artifact linkage ─────────────────────────────────
+// Child environment for anything that runs dependency or CLI code: the allowlist, with every
+// per-user location (where CLI logins and application-default credentials live) pointed at an
+// empty runner-owned directory. Code that runs here finds no stored credential at the usual paths.
+export function isolatedEnv(env, nodeDir, home, extra = {}) {
+  mkdirSync(home, { recursive: true });
+  const base = childEnv(env, nodeDir);
+  for (const k of ['USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'HOMEPATH']) base[k] = home;
+  if (process.platform === 'win32') base.HOMEDRIVE = home.slice(0, 2);
+  return { ...base, ...extra };
+}
+
+// ── Outcome: settled after-read, operations, transition check, artifact linkage ────────────────────
+// `launch` says what is KNOWN about the launch: launched (a launch record exists), exited (an exit
+// record says the process ended normally) and processGone (the operator confirmed no process from
+// this attempt runs). Nothing is assumed: no exit record means "not known to have exited".
 async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
   const op = P.operation(intent.operation);
-  let after;
-  try { after = await deps.live.stableSnapshot(); } catch (e) {
-    journal.append(attemptId, 'after-unavailable', { reason: String(e.code || e.message) }, token);
-    return { status: 'unresolved', attemptId, reason: 'after-state unavailable: run reconcile' };
+  const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
+  const read = async () => {
+    const after = await deps.live.stableSnapshot();
+    const since = Date.parse(intent.at) - P.LIMITS.clockSkewMs;
+    const ops = (await deps.live.operations(P.REGION)).filter(o => o.target === intent.targetName && Date.parse(o.createTime) >= since);
+    return { after, ops };
+  };
+  let r;
+  try { r = await read(); } catch (e) {
+    return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'after-state or operations unavailable: run reconcile');
   }
-  if (after.sha256 === intent.beforeSha256) {
-    if (launch.exited) return finish('not-applied', { cliExit: launch.code, hookConsumed: launch.hookConsumed, afterSha256: after.sha256 });
-    journal.append(attemptId, 'after-unchanged', { afterSha256: after.sha256 }, token);
-    return { status: 'unresolved', attemptId, reason: 'no change seen, but the CLI did not exit normally: run reconcile' };
+  const pendingOps = rr => rr.ops.filter(o => !o.done);
+  if (pendingOps(r).length) return unresolved('pending-operation', { operations: pendingOps(r).map(o => o.name) }, 'a Cloud Functions operation on the target is still running: run reconcile later');
+
+  if (r.after.sha256 === intent.beforeSha256) {
+    if (!launch.launched) {
+      journal.finish(attemptId, 'not-applied', { reason: 'never launched', launched: false }, token, { resolvedBy });
+      return { status: 'not-applied', attemptId, launched: false };
+    }
+    if (r.ops.length) {
+      // A write was attempted on the target and production shows no change: never "not applied".
+      journal.observe(attemptId, { afterSha256: r.after.sha256, problems: [`${r.ops.length} Cloud Functions operation(s) ran on ${op.function} but production is unchanged`],
+        receiptSha256: null, operations: r.ops.map(o => ({ name: o.name, done: o.done, errorCode: o.errorCode })) }, token);
+      journal.finish(attemptId, 'failed', { problems: ['a cloud operation ran without a verifiable result'], afterSha256: r.after.sha256 }, token, { resolvedBy });
+      return { status: 'failed', attemptId, problems: ['a cloud operation ran without a verifiable result'] };
+    }
+    if (!launch.exited && !launch.processGone) return unresolved('after-unchanged', { afterSha256: r.after.sha256 }, 'no change seen, but the CLI is not known to have exited: run reconcile');
+    // No-write evidence: the launcher is known to be finished, and after a settle interval
+    // production is still unchanged and still shows no operation on the target.
+    await deps.sleep(P.LIMITS.noWriteSettleMs);
+    let r2; try { r2 = await read(); } catch (e) { return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'settled re-read unavailable: run reconcile'); }
+    if (r2.after.sha256 !== intent.beforeSha256 || r2.ops.length) {
+      return unresolved('after-unchanged', { afterSha256: r2.after.sha256, operations: r2.ops.map(o => o.name) }, 'production or operations moved during settling: run reconcile');
+    }
+    journal.append(attemptId, 'no-write', { evidence: { afterSha256: r2.after.sha256, reads: 2, settleMs: P.LIMITS.noWriteSettleMs, operationsOnTarget: 0,
+      exitRecorded: launch.exited === true, processGoneConfirmed: launch.processGone === true } }, token);
+    journal.finish(attemptId, 'not-applied', { cliExit: launch.code ?? null, hookConsumed: launch.hookConsumed === true, afterSha256: r2.after.sha256 }, token, { resolvedBy });
+    return { status: 'not-applied', attemptId, launched: true };
   }
-  const problems = afterProblems(op, intent.before, after.snapshot, { predictedHash: intent.predictedHash });
+
+  const { after } = r;
+  const problems = [...afterProblems(op, intent.before, after.snapshot, { predictedHash: intent.predictedHash }), ...inventoryProblems(intent.fleet, after.snapshot)];
   if (!launch.exited || launch.code !== 0) problems.push(`firebase CLI did not exit 0 (${launch.timedOut ? 'timed out' : launch.signal || launch.error || launch.code})`);
   if (!launch.hookConsumed) problems.push('the predeploy session was not consumed');
+  for (const o of r.ops) if (o.errorCode !== null) problems.push(`operation ${o.name.split('/').pop()} ended with error ${o.errorCode}`);
   let link = null;
   try {
     const ta = onlyFunction(after.snapshot, op.function);
@@ -619,27 +767,41 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
     problems.push(...cmp.problems);
     link = { buildStatus: l.buildStatus, uploadSha256: sha256(l.upload), uploadMatchesManifest: cmp.ok };
   } catch (e) { problems.push(`artifact linkage: ${e.code || e.message}`); }
-  if (problems.length) return finish('failed', { problems, afterSha256: after.sha256, linkage: link });
+  if (problems.length) {
+    journal.observe(attemptId, { afterSha256: after.sha256, problems, receiptSha256: null }, token);
+    journal.finish(attemptId, 'failed', { problems, afterSha256: after.sha256, linkage: link }, token, { resolvedBy });
+    return { status: 'failed', attemptId, problems, afterSha256: after.sha256, linkage: link };
+  }
   const ta = onlyFunction(after.snapshot, op.function);
   const receipt = {
     schema: RECEIPT_SCHEMA, environment: deps.environment, operation: op.id, attemptId, decisionId: intent.decisionId,
     decisionSha256: intent.decisionSha256, main: intent.expected.main, plan: intent.expected.plan, manifestSha256: intent.expected.artifact.manifestSha256,
+    dependenciesSha256: intent.expected.artifact.dependenciesSha256, fleetSha256: intent.fleet.sha256,
     beforeSha256: intent.beforeSha256, afterSha256: after.sha256, linkage: link, principalSha256: intent.principalSha256,
     after: { target: ta, service: svcOf(after.snapshot, ta) },
   };
-  return finish('verified', { receipt });
+  journal.observe(attemptId, { afterSha256: after.sha256, problems: [], receiptSha256: digestOf(receipt) }, token);
+  journal.finish(attemptId, 'verified', { receipt }, token, { resolvedBy });
+  return { status: 'verified', attemptId, receipt };
+}
 
-  function finish(status, body) {
-    journal.finish(attemptId, status, body, token, { resolvedBy });
-    return { status, attemptId, ...body };
-  }
+// The LATEST attempt of the predecessor operation must be verified and must be the receipt the
+// decision bound. Called under the journal lock.
+function predecessorUnderLock(op, attempts, expectedDigest) {
+  const mine = attempts.filter(x => x.operation === op.predecessor);
+  const latest = mine[mine.length - 1];
+  if (!latest) refuse('predecessor-missing', `no Operation ${op.predecessor} attempt`);
+  if (latest.status !== 'verified') refuse('predecessor-missing', `the latest Operation ${op.predecessor} attempt ${latest.id} is ${latest.status}`);
+  if (digestOf(latest.terminal.receipt) !== expectedDigest) refuse('predecessor-changed', `the latest Operation ${op.predecessor} receipt is not the one the decision bound`);
 }
 
 // ── Execute ───────────────────────────────────────────────────────────────────────────────────────
 export async function execute(input, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof', 'decision'], 'input-shape');
-  if (deps.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) refuse('production-execution-disabled', P.PRODUCTION_EXECUTION_BLOCKERS.join('; '));
-  if (!['production', 'simulation'].includes(deps.environment)) refuse('environment');
+  // Production stops here while disabled, before any file, credential, network or journal access.
+  if (deps?.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) refuse('production-execution-disabled', P.PRODUCTION_EXECUTION_BLOCKERS.join('; '));
+  if (deps?.environment !== 'simulation') refuse('environment', 'only simulation can launch in this build');
+  if (typeof deps.launch !== 'function' || typeof deps.sleep !== 'function') refuse('simulation-transport');
   const earlyJournal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
   const unresolved = earlyJournal.blocking().filter(a => a.status === 'unresolved');
   if (unresolved.length) refuse('journal-unresolved', `${unresolved.map(a => a.id).join(', ')}: run reconcile first`);
@@ -650,40 +812,63 @@ export async function execute(input, deps) {
   const decision = verifyDecision(decisionText, { anchor: c.anchor, environment: deps.environment, now: c.main.now, expected: c.expected });
   for (const id of decision.resolves) if (c.journal.status(id).status !== 'failed') refuse('decision-resolves', `${id} is not a failed attempt`);
 
+  const target = onlyFunction(c.before, op.function);
   const intent = {
     decisionSha256: decision.sha256, holdExceptionId: decision.holdException.id, expected: c.expected, predictedHash: c.predictedHash,
-    before: c.before, beforeSha256: c.beforeSha256, manifest: c.ws.manifest, principalSha256: deps.principalSha256, args: c.args,
+    before: c.before, beforeSha256: c.beforeSha256, manifest: c.ws.manifest, fleet: c.fleet, targetName: target.name,
+    principalSha256: deps.principalSha256, args: c.args,
   };
-  const { attemptId, token } = c.journal.reserve({ decisionId: decision.decisionId, operation: op.id, resolves: decision.resolves, intent });
+  const { attemptId, token } = c.journal.reserve({ decisionId: decision.decisionId, operation: op.id, resolves: decision.resolves, intent,
+    underLock: ({ attempts }) => { if (op.predecessor) predecessorUnderLock(op, attempts, c.expected.prerequisites.predecessorReceiptSha256); } });
   const binding = {
-    project: P.PROJECT.id, root: c.ws.root, source: join(c.ws.root, P.FUNCTIONS_SOURCE), manifestPath: c.ws.manifestPath,
-    manifestSha256: c.ws.manifestSha256, accounted: [P.DEPENDENCY_ROOT], argsSha256: digestOf(c.args), attemptId,
+    environment: deps.environment, project: P.PROJECT.id, root: c.ws.root, source: join(c.ws.root, P.FUNCTIONS_SOURCE), manifestPath: c.ws.manifestPath,
+    manifestSha256: c.ws.manifestSha256, dependenciesPath: c.ws.dependenciesPath, dependenciesSha256: c.ws.dependenciesSha256, argsSha256: digestOf(c.args), attemptId,
   };
   try {
-    // Immediately before dispatch: same main, authority still valid, production unchanged, workspace intact.
+    // Immediately before dispatch, by the trusted clock: same main and rules, authority and HOLD
+    // exception still valid, device proof still fresh, founder evidence still valid, toolchain
+    // still the pinned bytes, production unchanged, workspace and dependencies intact.
     const again = await trustedMain(deps, c.cache);
     if (again.commit !== c.main.commit || again.tree !== c.main.tree) refuse('main-moved');
+    problemsOr('main-rules', await mainRuleProblems(deps));
     if (again.now >= Date.parse(decision.expiresAt) || again.now >= Date.parse(decision.holdException.expiresAt)) refuse('authority-expired');
+    if (op.requiresDeviceProof) {
+      const proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: again.now });
+      if (proof.sha256 !== c.expected.prerequisites.deviceProofSha256) refuse('device-proof-changed');
+    }
+    await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: again, pinned: [c.plan.path] });
+    await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: again });
+    await deps.toolchain({ recheck: true });
     const now = await deps.live.stableSnapshot();
     if (now.sha256 !== c.beforeSha256) refuse('inventory-moved', 'production changed after the decision was bound');
-    problemsOr('workspace-integrity', verifyWorkspace(c.ws.root, c.ws.manifest, { accounted: [P.DEPENDENCY_ROOT] }).problems);
+    problemsOr('workspace-integrity', verifyWorkspace(c.ws.root, c.ws.manifest, { dependencies: c.ws.dependencies }).problems);
   } catch (e) {
     c.journal.finish(attemptId, 'not-applied', { reason: String(e.code || e.message), launched: false }, token);
     throw e;
   }
   c.journal.append(attemptId, 'launch', { argsSha256: binding.argsSha256 }, token);
   const launched = await runControlled({ binding, args: c.args, cwd: c.ws.root,
-    env: childEnv(deps.env, c.toolchain.nodeDir), timeoutMs: P.LIMITS.launchTimeoutMs }, deps.launch);
+    env: isolatedEnv(deps.env, c.toolchain.nodeDir, join(deps.stateDir, 'isolated-home')), timeoutMs: P.LIMITS.launchTimeoutMs }, deps.launch);
   c.journal.append(attemptId, 'exit', launched, token);
-  return outcome(deps, c.journal, attemptId, token, c.journal.records(attemptId)[0], launched);
+  return outcome(deps, c.journal, attemptId, token, c.journal.records(attemptId)[0], { ...launched, launched: true });
 }
 
-// ── Reconcile and status ──────────────────────────────────────────────────────────────────────────
+// ── Reconcile, status, revoke ────────────────────────────────────────────────────────────────────
 export async function reconcile(input, deps) {
   exactKeys(input, ['attempt', 'processGone'], 'input-shape');
+  if (typeof deps.sleep !== 'function') refuse('reconcile-transport');
   const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const lock = journal.currentLock();
+  // A lock whose attempt never wrote its intent launched nothing: clear it, nothing else.
+  if (lock && lock.attemptId === input.attempt && !journal.attempts().some(a => a.id === input.attempt)) {
+    journal.breakStaleLock(input.attempt);
+    return { status: 'lock-cleared', attemptId: input.attempt };
+  }
   const st = journal.status(input.attempt);
-  if (st.terminal) return { status: st.status, attemptId: st.id, already: true };
+  if (st.terminal) {
+    if (lock && lock.attemptId === input.attempt) journal.breakStaleLock(input.attempt);
+    return { status: st.status, attemptId: st.id, already: true };
+  }
   const recs = journal.records(input.attempt);
   const intent = recs[0];
   const launchRec = recs.find(r => r.stage === 'launch'); const exitRec = recs.find(r => r.stage === 'exit');
@@ -692,18 +877,32 @@ export async function reconcile(input, deps) {
   }
   const token = journal.tokenOf(input.attempt);
   journal.append(input.attempt, 'reconcile', { processGone: input.processGone === true }, token);
-  const launch = launchRec
-    ? { exited: true, code: exitRec ? exitRec.code : null, hookConsumed: exitRec ? exitRec.hookConsumed : false, timedOut: exitRec?.timedOut === true, signal: exitRec?.signal ?? null, error: exitRec?.error ?? null }
-    : { exited: true, code: null, hookConsumed: false, notLaunched: true };
+  const launch = {
+    launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone: input.processGone === true,
+    code: exitRec ? exitRec.code : null, hookConsumed: exitRec ? exitRec.hookConsumed === true : false,
+    timedOut: exitRec?.timedOut === true, signal: exitRec?.signal ?? null, error: exitRec?.error ?? (exitRec ? null : 'no exit record'),
+  };
   return outcome(deps, journal, input.attempt, token, intent, launch, { resolvedBy: 'reconcile' });
 }
 export function status(deps) {
   const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
-  return { environment: deps.environment, attempts: journal.attempts().map(a => ({ id: a.id, operation: a.operation, status: a.status })),
-    blocking: journal.blocking().map(a => a.id), lock: journal.currentLock()?.attemptId || null };
+  return { environment: deps.environment, attempts: journal.attempts().map(a => ({ id: a.id, sequence: a.sequence, operation: a.operation, status: a.status })),
+    blocking: journal.blocking().map(a => a.id), lock: journal.currentLock()?.attemptId || null, ledgerHead: journal.ledgerHead() };
+}
+export function revoke(input, deps) {
+  exactKeys(input, ['decisionId'], 'input-shape');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(String(input.decisionId))) refuse('revoke-id');
+  const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  journal.revoke(input.decisionId);
+  return { status: 'revoked', decisionId: input.decisionId, scope: 'this machine only (FD-G2)' };
+}
+// The observed fleet in baseline form, for a reviewed fleet-change PR. Read-only.
+export async function fleet(deps) {
+  const { snapshot } = await deps.live.stableSnapshot();
+  return { mode: 'fleet', baseline: fleetFromSnapshot(snapshot) };
 }
 
-// ── Production composition ────────────────────────────────────────────────────────────────────────
+// ── Production composition: READ-ONLY. No launcher exists in this build. ─────────────────────────
 function ghApi(path) {
   let out;
   try { out = execFileSync('gh', ['api', '--include', '--method', 'GET', path], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }); }
@@ -715,23 +914,26 @@ function ghApi(path) {
   return { status, date, body };
 }
 // npm reads a user and a global config file. Both are empty, runner-owned files, and they must be
-// distinct: npm 11 refuses to load one file twice ("double-loading config").
+// distinct: npm 11 refuses to load one file twice ("double-loading config"). The cache is the
+// runner's own: the dependency check reads every tarball from it by the lockfile's digest.
 export function npmEnv(env, tc, dir) {
   const user = join(dir, 'empty-user.npmrc'); const global = join(dir, 'empty-global.npmrc');
   for (const f of [user, global]) if (!existsSync(f) || readFileSync(f).length) writeFileSync(f, '');
-  return childEnv(env, tc.nodeDir, { npm_config_userconfig: user, npm_config_globalconfig: global });
+  return isolatedEnv(env, tc.nodeDir, join(dir, 'isolated-home'), { npm_config_userconfig: user, npm_config_globalconfig: global, npm_config_cache: join(dir, 'npm-cache') });
 }
-export const NPM_CI_ARGS = Object.freeze(['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier']);
+// --no-bin-links: no .bin shims, so every installed file belongs to a locked tarball.
+export const NPM_CI_ARGS = Object.freeze(['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier', '--no-bin-links']);
 
-export async function productionDeps(env = process.env) {
+async function productionReadDeps(env = process.env) {
   problemsOr('ambient-environment', P.ambientProblems(env).map(k => `${k} is set`));
-  const toolchain = verifyToolchain();
+  let toolchain = verifyToolchain();
   const { get, principalSha256 } = await cliGet(toolchain.cliRoot);
   const stateDir = join(env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'ParQueen', 'functions-deploy');
   mkdirSync(stateDir, { recursive: true });
   return Object.freeze({
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
-    toolchain: async () => toolchain, principalSha256, live: liveAdapters({ get }),
+    toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain(); return toolchain; },
+    principalSha256, live: liveAdapters({ get }), npmCacheDir: join(stateDir, 'npm-cache'), sleep: ms => new Promise(r => setTimeout(r, ms)),
     controllerBytes: f => readFileSync(join(REPO_ROOT, ...f.split('/'))),
     install: async (dir, tc) => {
       try {
@@ -742,7 +944,7 @@ export async function productionDeps(env = process.env) {
     discover: async (root, tc) => {
       let out;
       try { out = execFileSync(tc.nodePath, [DISCOVER_SCRIPT, join(root, P.FUNCTIONS_SOURCE)], { cwd: join(root, P.FUNCTIONS_SOURCE), encoding: 'utf8',
-        env: childEnv(env, tc.nodeDir, { NODE_ENV: 'production' }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 1 << 24 }); }
+        env: isolatedEnv(env, tc.nodeDir, join(stateDir, 'isolated-home'), { NODE_ENV: 'production' }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 1 << 24 }); }
       catch { refuse('discovery-failed'); }
       try { return JSON.parse(out); } catch { refuse('discovery-output'); }
     },
@@ -752,36 +954,26 @@ export async function productionDeps(env = process.env) {
       const envs = loadUserEnvs({ functionsSource: join(root, P.FUNCTIONS_SOURCE), projectId: P.PROJECT.id, projectAlias: undefined, projectDir: root });
       return Object.fromEntries(Object.entries(envs).filter(([k]) => !k.startsWith('FIREBASE_SECRET_REF_')));
     },
-    launch: (args, { cwd, env: e, timeoutMs }) => new Promise((ok) => {
-      const child = spawn(toolchain.nodePath, [toolchain.cliJs, ...args], { cwd, env: e, stdio: 'inherit', shell: false, windowsHide: true });
-      let timedOut = false; let done = false;
-      const forward = sig => () => { if (!done) child.kill(sig); };
-      const handlers = { SIGINT: forward('SIGINT'), SIGTERM: forward('SIGTERM') };
-      for (const [s, h] of Object.entries(handlers)) process.on(s, h);
-      const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeoutMs);
-      const end = (r) => { if (done) return; done = true; clearTimeout(timer); for (const [s, h] of Object.entries(handlers)) process.off(s, h); ok(r); };
-      child.once('error', e2 => end({ code: null, signal: null, timedOut, error: String(e2.code || 'spawn-error') }));
-      child.once('close', (code, signal) => end({ code, signal, timedOut }));
-    }),
   });
 }
 
 // ── Command line ──────────────────────────────────────────────────────────────────────────────────
-export const USAGE = 'usage: node scripts/ci/functions-single-deploy.mjs inspect|execute|reconcile|status [flags] (docs/FUNCTIONS_SINGLE_DEPLOY.md)';
+export const USAGE = 'usage: node scripts/ci/functions-single-deploy.mjs inspect|execute|reconcile|status|fleet|revoke [flags] (docs/FUNCTIONS_SINGLE_DEPLOY.md)';
 export function parseArgs(argv) {
   const [mode, ...rest] = argv;
   if (!MODES.includes(mode)) return null;
-  const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt' };
+  const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt',
+    '--decision-id': 'decisionId' };
   const out = {};
   for (let i = 0; i < rest.length; i++) {
-    if (rest[i] === '--process-gone') { out.processGone = true; continue; }
+    if (rest[i] === '--process-gone') { if (out.processGone) return null; out.processGone = true; continue; }
     const k = flags[rest[i]];
     if (!k || out[k] !== undefined || rest[i + 1] === undefined) return null;
     out[k] = rest[++i];
   }
   const want = {
     inspect: [['operation', 'plan', 'planPr'], ['deviceProof']], execute: [['operation', 'plan', 'planPr', 'decision'], ['deviceProof']],
-    reconcile: [['attempt'], ['processGone']], status: [[], []],
+    reconcile: [['attempt'], ['processGone']], status: [[], []], fleet: [[], []], revoke: [['decisionId'], []],
   }[mode];
   if (want[0].some(k => out[k] === undefined) || Object.keys(out).some(k => !want[0].includes(k) && !want[1].includes(k))) return null;
   if (out.planPr !== undefined) { if (!/^[1-9]\d{0,6}$/.test(out.planPr)) return null; out.planPr = Number(out.planPr); }
@@ -790,16 +982,23 @@ export function parseArgs(argv) {
 export async function main(argv, { deps: injected, readText = f => readFileSync(f, 'utf8'), print = s => process.stdout.write(`${s}\n`) } = {}) {
   const a = parseArgs(argv);
   if (!a) { print(USAGE); return 2; }
+  // Production execute is refused before credentials, toolchain, journal or any input file is read.
+  if (!injected && a.mode === 'execute' && !P.PRODUCTION_EXECUTION_ENABLED) {
+    print(`REFUSED production-execution-disabled: ${P.PRODUCTION_EXECUTION_BLOCKERS.join('; ')}`);
+    return 1;
+  }
   try {
-    const deps = injected || await productionDeps(process.env);
+    const deps = injected || await productionReadDeps(process.env);
     const text = f => (f === undefined ? null : readText(f));
     let result;
     if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof) }, deps);
     else if (a.mode === 'execute') result = await execute({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof), decision: text(a.decision) }, deps);
     else if (a.mode === 'reconcile') result = await reconcile({ attempt: a.attempt, processGone: a.processGone === true }, deps);
+    else if (a.mode === 'revoke') result = revoke({ decisionId: a.decisionId }, deps);
+    else if (a.mode === 'fleet') result = await fleet(deps);
     else result = status(deps);
     print(JSON.stringify(result, null, 2));
-    return result.status === 'verified' || ['inspect', 'status'].includes(a.mode) || result.status === 'not-applied' ? 0 : 1;
+    return result.status === 'verified' || ['inspect', 'status', 'fleet', 'revoke'].includes(a.mode) || result.status === 'not-applied' || result.status === 'lock-cleared' ? 0 : 1;
   } catch (e) {
     print(`REFUSED ${e.code || 'error'}: ${e.message}`);
     return 1;

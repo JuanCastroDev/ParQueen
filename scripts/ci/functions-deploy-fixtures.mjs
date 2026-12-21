@@ -6,6 +6,7 @@
 // CLI that packages and hashes the workspace independently of the runner (the artifact oracle).
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -58,6 +59,28 @@ export function signDeviceProof(key, { now, environment = 'simulation', override
     observationSha256: hex(32), ...override,
   };
   return { text: envelope(DEVICE_PROOF_SCHEMA, payload, key), payload };
+}
+
+// ── npm tarballs and the npm content cache (written without the guard's reader) ─────────────────
+// A gzip'd ustar archive with every file under `package/`, as `npm pack` produces.
+export function npmTarball(files, { prefix = 'package' } = {}) {
+  const blocks = [];
+  for (const [name, content] of Object.entries(files)) {
+    const data = Buffer.from(content); const h = Buffer.alloc(512);
+    h.write(`${prefix}/${name}`, 0, 100, 'utf8'); h.write('0000644\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+    h.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124); h.write('00000000000\0', 136); h.write('        ', 148); h.write('0', 156);
+    h.write('ustar\0', 257); h.write('00', 263);
+    let sum = 0; for (const x of h) sum += x; h.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
+// Stores a tarball in a cacache directory the way npm does; returns its lockfile integrity.
+export function cachePut(cacheDir, tgz) {
+  const digest = createHash('sha512').update(tgz).digest(); const hexd = digest.toString('hex');
+  const dir = join(cacheDir, '_cacache', 'content-v2', 'sha512', hexd.slice(0, 2), hexd.slice(2, 4));
+  mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, hexd.slice(4)), tgz);
+  return `sha512-${digest.toString('base64')}`;
 }
 
 // ── Disposable Git repositories ───────────────────────────────────────────────────────────────────
@@ -127,10 +150,12 @@ export function addEvidence(canonical, { head, base, tree, critical, runnerSha25
 
 // Builds a canonical (bare) repository: base → source PR (functions) → plan PR A → plan PR B, each
 // merged with a merge commit, refs/pull/N/head for each PR, founder evidence for each PR head.
-export function buildCanonical({ key, now, functions = functionsFiles(), sourcePr = 10, planPrA = 11, planPrB = 12, extra = {}, postMerge = null } = {}) {
+export function buildCanonical({ key, now, functions = functionsFiles(), sourcePr = 10, planPrA = 11, planPrB = 12, extra = {}, postMerge = null, fleet = true } = {}) {
   const root = tmp('pqfd-repo-');
   const work = initRepo(join(root, 'work'));
-  writeFiles(work, { ...controllerFiles(), ...Object.fromEntries(Object.entries(functions).map(([k]) => [k, '// placeholder\n'])), ...extra });
+  const baseline = fleet === true ? defaultFleetBaseline() : fleet;
+  writeFiles(work, { ...controllerFiles(), ...Object.fromEntries(Object.entries(functions).map(([k]) => [k, '// placeholder\n'])),
+    ...(baseline ? { [P.FLEET_PATH]: `${JSON.stringify(baseline, null, 2)}\n` } : {}), ...extra });
   const base = commit(work, 'base');
   const prs = {};
   const branchPr = (n, name, files) => {
@@ -162,7 +187,7 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
 }
 
 // GitHub API stand-in over the canonical repository. Date comes from the shared fake clock.
-export function fakeGithub(repo, clock, { checks = {}, pulls = {}, mainOverride = null, failing = new Set() } = {}) {
+export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null } = {}) {
   const calls = [];
   const fn = async (path) => {
     calls.push(path);
@@ -180,16 +205,49 @@ export function fakeGithub(repo, clock, { checks = {}, pulls = {}, mainOverride 
       return { status: 200, date, body: { number: Number(m[1]), merged: true, base: { ref: 'main', sha: pr.base, repo: { full_name: REPOSITORY } },
         head: { sha: pr.head }, merge_commit_sha: pr.merge, ...(pulls[m[1]] || {}) } };
     }
-    m = /^\/repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})\/check-runs\?per_page=100$/.exec(path);
+    if (path === `/repos/${REPOSITORY}/rules/branches/main`) return { status: 200, date, body: rules ? rules() : mainRules() };
+    m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/.exec(path);
     if (m) {
-      const names = [...P.REQUIRED_CHECKS.sourceHead, ...P.REQUIRED_CHECKS.main];
-      const runs = (checks[m[1]] || names.map(name => ({ name, status: 'completed', conclusion: 'success' }))).map(r => ({ app: { slug: 'github-actions' }, ...r }));
-      return { status: 200, date, body: { total_count: runs.length, check_runs: runs } };
+      const runs = workflows[m[1]] ? workflows[m[1]](m[1]) : passingRuns(m[1]);
+      return { status: 200, date, body: { total_count: runs.length, workflow_runs: runs } };
+    }
+    m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/.exec(path);
+    if (m) {
+      const run = RUNS.get(Number(m[1]));
+      if (!run) return { status: 404, date, body: { message: 'Not Found' } };
+      const list = jobs[m[1]] ? jobs[m[1]](run) : passingJobs(run);
+      return { status: 200, date, body: { total_count: list.length, jobs: list } };
     }
     return { status: 404, date, body: { message: 'Not Found' } };
   };
   fn.calls = calls;
   return fn;
+}
+
+// Passing workflow evidence: one completed, successful run of each required workflow for the head,
+// with the required job and every required step completed and successful.
+const RUNS = new Map(); let runSeq = 9000;
+export function workflowRun(sha, path, event, over = {}) {
+  const run = { id: ++runSeq, name: path.split('/').pop(), path, event, head_sha: sha, status: 'completed', conclusion: 'success', run_attempt: 1, ...over };
+  RUNS.set(run.id, run);
+  return run;
+}
+const REQ = () => [...P.REQUIRED_WORKFLOWS.source, ...P.REQUIRED_WORKFLOWS.plan];
+export function passingRuns(sha) {
+  const seen = new Set(); const out = [];
+  for (const q of REQ()) { const k = `${q.path}|${q.event}`; if (!seen.has(k)) { seen.add(k); out.push(workflowRun(sha, q.path, q.event)); } }
+  return out;
+}
+export function passingJobs(run, { stepConclusion = () => 'success' } = {}) {
+  const reqs = REQ().filter(q => q.path === run.path && q.event === run.event);
+  const byJob = new Map();
+  for (const q of reqs) byJob.set(q.job, [...new Set([...(byJob.get(q.job) || []), ...q.steps])]);
+  return [...byJob].map(([name, steps]) => ({ name, head_sha: run.head_sha, status: 'completed', conclusion: 'success',
+    steps: steps.map((st, i) => ({ number: i + 1, name: st, status: 'completed', conclusion: stepConclusion(st) })) }));
+}
+export function mainRules() {
+  return [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true,
+    required_status_checks: P.MAIN_RULES.requiredChecks.map(context => ({ context, integration_id: P.MAIN_RULES.actionsIntegrationId })) } }];
 }
 
 // ── Production-shaped fake cloud ──────────────────────────────────────────────────────────────────
@@ -207,9 +265,34 @@ export function defaultFleet() {
     { id: 'claimSpot', hash: hex(20), rev: 'claimspot-00001-quv', sa: sa('parqueen-user'), max: 20 },
   ];
 }
-export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = true } = {}) {
+const fnFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/functions/${id}`;
+const svcFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/services/${id.toLowerCase()}`;
+export function defaultFleetBaseline(fleet = defaultFleet(), { standalone = true } = {}) {
+  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], functions: fleet.map(f => fnFull(f.id, f.region)).sort(),
+    services: [...new Set([...fleet.map(f => f.service || svcFull(f.id, f.region)), ...(standalone ? [svcFull('ssr-standalone')] : [])])].sort(),
+    reviewNote: 'Fixture fleet baseline for the simulated project.' };
+}
+// The baseline a snapshot would produce (what `fleet` mode prints for a reviewed update).
+export function fleetBaselineFor(snapshot) {
+  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], functions: snapshot.functions.map(f => f.name).sort(),
+    services: [...snapshot.scope.runServicesAllRegions].sort(), reviewNote: 'Fixture fleet baseline taken from a snapshot.' };
+}
+export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = true, otherRegionServices = [] } = {}) {
   const fns = new Map(); const svcs = new Map(); const revs = new Map(); const iams = new Map(); const builds = new Map(); const objects = new Map();
   const state = { mutations: 0, gets: 0, faults: {} };
+  const ops = new Map(); let opSeq = 0;
+  // A Cloud Functions operation on a function, as the v2 operations list returns it.
+  const startOperation = (id, { verb = 'update' } = {}) => {
+    const name = `projects/${PID}/locations/${P.REGION}/operations/operation-${Date.now()}-${++opSeq}`;
+    ops.set(id, { name, done: false, metadata: { '@type': 'type.googleapis.com/google.cloud.functions.v2.OperationMetadata', createTime: new Date().toISOString(),
+      target: fnFull(id), verb, requestResource: { environmentVariables: { NOT_KEPT: 'x' } } } });
+    return name;
+  };
+  const endOperation = (id, error = null) => {
+    const o = ops.get(id); o.done = true; o.metadata.endTime = new Date().toISOString();
+    if (error) o.error = { code: error, message: 'fixture failure' }; else o.response = { '@type': 'type.googleapis.com/google.cloud.functions.v2.Function' };
+    ops.set(`${id}#${o.name}`, o); ops.delete(id);
+  };
   const svcName = id => `projects/${PID}/locations/${P.REGION}/services/${id.toLowerCase()}`;
   const putRevision = (svc, short) => {
     const image = `us-central1-docker.pkg.dev/${PID}/gcf-artifacts/${svc.split('/').pop()}@sha256:${hex(32)}`;
@@ -258,12 +341,19 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
     const u = new URL(url); const p = decodeURIComponent(u.pathname);
     if (u.host === 'cloudresourcemanager.googleapis.com') return { projectId: PID, projectNumber: NUM, lifecycleState: 'ACTIVE' };
     if (u.host === 'cloudfunctions.googleapis.com') {
+      if (p.endsWith(`/locations/${P.REGION}/operations`)) return { operations: clone([...ops.values()]) };
       if (p.endsWith('/locations/-/functions')) {
         const all = [...fns.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
         const start = Number(u.searchParams.get('pageToken') || 0);
         return { functions: clone(all.slice(start, start + pageSize)), ...(start + pageSize < all.length ? { nextPageToken: String(start + pageSize) } : {}) };
       }
       return clone(fns.get(p.replace(/^\/v2\//, '')));
+    }
+    if (u.host === 'run.googleapis.com' && p === `/apis/serving.knative.dev/v1/namespaces/${PID}/services`) {
+      if (state.faults.globalRun) return state.faults.globalRun([...svcs.keys()]);
+      const all = [...[...svcs.keys()].map(n => ({ n, region: n.split('/')[3] })), ...otherRegionServices.map(x => ({ n: svcFull(x.id, x.region), region: x.region }))];
+      return { apiVersion: 'serving.knative.dev/v1', kind: 'ServiceList', metadata: {},
+        items: all.map(({ n, region }) => ({ apiVersion: 'serving.knative.dev/v1', kind: 'Service', metadata: { name: n.split('/').pop(), namespace: NUM, labels: { 'cloud.googleapis.com/location': region } } })) };
     }
     if (u.host === 'run.googleapis.com') {
       const rest = p.replace(/^\/v2\//, '');
@@ -279,6 +369,8 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
   // What a successful CLI deploy of one function does: new build, upload, revision; traffic moves.
   const deploy = (id, { hash, upload, secrets = [] }) => {
     state.mutations++;
+    if (!ops.has(id)) startOperation(id);
+    endOperation(id);
     const fn = [...fns.values()].find(f => f.name.endsWith(`/functions/${id}`));
     const svc = svcs.get(fn.serviceConfig.service);
     const n = Number(/-(\d{5})-/.exec(fn.serviceConfig.revision)[1]) + 1;
@@ -294,7 +386,10 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
     svc.latestReadyRevision = `${svc.name}/revisions/${short}`;
     svc.generation = String(Number(svc.generation) + 1); svc.observedGeneration = svc.generation;
   };
-  return { get, deploy, addFunction, state, fns, svcs, revs, iams, builds, objects };
+  // A delayed write: the operation started earlier completes now and its change lands.
+  const completeOperation = (id, { hash = 'c'.repeat(40), upload = Buffer.alloc(0) } = {}) => deploy(id, { hash, upload });
+  const failOperation = (id, code = 9) => endOperation(id, code);
+  return { get, deploy, addFunction, state, fns, svcs, revs, iams, builds, objects, ops, startOperation, completeOperation, failOperation };
 }
 
 // ── Independent artifact oracle and fake Firebase CLI ─────────────────────────────────────────────
@@ -377,7 +472,7 @@ export function simDeps({ repo, cloud, key, clock, github, launch, stateDir = tm
         options: { serviceAccountEmail: P.OPERATIONS.A.declared.serviceAccount, maxInstances: 20, timeoutSeconds: { nonLiteral: 'ResetValue' }, labels: {} } },
     ],
     userEnv: async root => parseDotenv(readFileSync(join(root, 'functions', `.env.${PID}`), 'utf8')),
-    launch: launch || fakeCli(cloud),
+    launch: launch || fakeCli(cloud), npmCacheDir: null, sleep: async () => {},
     ...overrides,
   };
 }

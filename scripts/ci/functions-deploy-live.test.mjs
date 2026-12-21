@@ -115,3 +115,30 @@ describe('GET-only transport', () => {
     expect(await code(a.linkage({ ...row, build: { ...row.build, provenance: { ...row.build.provenance, generation: '1' } } }))).toBe('linkage-source');
   });
 });
+
+describe('G10/G12 round 2: all-region names and target operations', () => {
+  it('lists every Cloud Run service in every region, and includes them in the snapshot', async () => {
+    const cloud = fakeCloud(undefined, { otherRegionServices: [{ id: 'ghost', region: 'europe-west1' }] });
+    const { snapshot } = await stable(fast(cloud));
+    expect(snapshot.scope.runServicesAllRegions).toContain(`projects/${PID}/locations/europe-west1/services/ghost`);
+    expect(snapshot.scope.runServicesAllRegions.filter(n => n.includes('/us-central1/'))).toEqual(snapshot.services.map(x => x.name));
+  });
+  it('reduces operations to recovery fields, never keeps the request resource, and refuses unknown shapes', async () => {
+    const cloud = fakeCloud(); cloud.startOperation('sendMessage');
+    const a = fast(cloud);
+    const ops = await a.operations('us-central1');
+    expect(ops).toHaveLength(1);
+    expect(Object.keys(ops[0]).sort()).toEqual(['createTime', 'done', 'endTime', 'errorCode', 'name', 'target', 'verb']);
+    expect(JSON.stringify(ops)).not.toContain('NOT_KEPT');
+    expect(ops[0]).toMatchObject({ target: `projects/${PID}/locations/us-central1/functions/sendMessage`, done: false, errorCode: null });
+    cloud.failOperation('sendMessage', 9);
+    expect((await a.operations('us-central1'))[0]).toMatchObject({ done: true, errorCode: 9 });
+    const real = cloud.get;
+    for (const bad of [{ name: 'projects/other/locations/us-central1/operations/x' }, { name: `projects/${PID}/locations/us-central1/operations/x`, metadata: { '@type': 'other' } },
+      { name: `projects/${PID}/locations/us-central1/operations/x`, metadata: { '@type': 'type.googleapis.com/google.cloud.functions.v2.OperationMetadata', createTime: 'yesterday' } }]) {
+      const b = liveAdapters({ get: async (u, o) => (u.includes('/operations') ? { operations: [bad] } : real(u, o)) });
+      expect(await code(b.operations('us-central1'))).toBe('metadata-operation');
+    }
+    expect(await code(a.operations('us-central1/../x'))).toBe('metadata-config');
+  });
+});

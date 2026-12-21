@@ -9,7 +9,10 @@
 //     section or a `predeploy`/`postdeploy` key at any depth: pinned whole, except Hosting
 //     `headers` (the narrow Hosting-header route stays unpinned; Hosting hooks, rewrites to
 //     functions and everything else in Hosting are pinned);
-//   - every package.json script that runs `firebase deploy`;
+//   - every package.json script that mentions `firebase` or `deploy` at all (case-insensitive;
+//     not a guess at which spellings of the CLI invocation deploy);
+//   - every tracked JSON-like file (`.json`, `.jsonc`, `.json5`, `.firebaserc`) must be strict JSON:
+//     the CLI accepts `--config <any file>`, so a file this check cannot read is refused, not skipped;
 //   - scripts/release-preflight/waitlist-deploy-guard.mjs (the other predeploy hook).
 // A new, removed or changed surface fails. Untracked files are not deployed by the runner, which
 // builds its workspace from verified main only.
@@ -45,16 +48,16 @@ export function measure(tracked, read) {
   const got = {}; const problems = [];
   for (const path of tracked) {
     if (path === PINS_FILE || path.split('/').includes('node_modules')) continue;
-    const isJson = /\.json$/i.test(path) || /(^|\/)\.firebaserc$/.test(path);
+    const isJson = /\.(json|jsonc|json5)$/i.test(path) || /(^|\/)\.firebaserc$/.test(path);
     if (!isJson) continue;
     let text; let json;
     try { text = read(path); } catch { problems.push(`${path} unreadable`); continue; }
-    try { json = JSON.parse(text); } catch {
-      if (isNamedSurface(path)) problems.push(`${path} is not valid JSON`);
+    try { json = JSON.parse(text.replace(/^\uFEFF/, '')); } catch {
+      problems.push(`${path} is not valid JSON`);
       continue;
     }
     if (basename(path) === 'package.json') {
-      const scripts = Object.entries(json?.scripts || {}).filter(([, v]) => /\bfirebase\b[^&|;]*\bdeploy\b/.test(String(v))).sort();
+      const scripts = Object.entries(json?.scripts || {}).filter(([k, v]) => /firebase|deploy/i.test(`${k} ${v}`)).sort();
       if (scripts.length) got[`${path}#deploy-scripts`] = sha(stable(scripts));
       continue;
     }

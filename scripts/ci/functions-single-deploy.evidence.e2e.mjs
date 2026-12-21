@@ -11,7 +11,7 @@ import * as R from './functions-single-deploy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import {
   makeKey, buildCanonical, fakeCloud, defaultFleet, fakeCli, fakeGithub, simDeps, signDecision, signDeviceProof, functionsFiles,
-  readRepo, tmp, g, storedZip, walkUpload, PID,
+  readRepo, tmp, g, storedZip, walkUpload, PID, workflowRun, passingJobs, mainRules,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -58,8 +58,49 @@ describe('T04 detached provenance', () => {
     expect(await refusal(R.inspect(inputA(), s1.deps))).toBe('pr-head-mismatch');
     const s2 = setup({ github: fakeGithub(repo, clock, { pulls: { 11: { merged: false } } }) });
     expect(await refusal(R.inspect(inputA(), s2.deps))).toBe('pr-not-merged-to-main');
-    const s3 = setup({ github: fakeGithub(repo, clock, { checks: { [repo.main]: [{ name: P.REQUIRED_CHECKS.main[0], status: 'completed', conclusion: 'failure' }] } }) });
-    expect(await refusal(R.inspect(inputA(), s3.deps))).toBe('checks-not-successful');
+    // Round 2 (G09): behaviour evidence is the required workflow run, by file and event, on the
+    // exact head, with its required steps executed. A failed or missing run refuses.
+    const src = repo.source.head; const planHead = repo.prs[11].head;
+    const failedRun = sha => [workflowRun(sha, '.github/workflows/pr-gate.yml', 'pull_request', { conclusion: 'failure' }), workflowRun(sha, '.github/workflows/provenance-change-guard.yml', 'pull_request_target')];
+    const s3 = setup({ github: fakeGithub(repo, clock, { workflows: { [src]: failedRun } }) });
+    expect(await refusal(R.inspect(inputA(), s3.deps))).toBe('workflow-not-successful');
+  });
+  it('G09 round 2: refuses a skipped required step, a run for another event, a truncated listing and a missing provenance run', async () => {
+    const src = repo.source.head; const planHead = repo.prs[11].head;
+    const GATE = '.github/workflows/pr-gate.yml'; const PROV = '.github/workflows/provenance-change-guard.yml';
+    // The integration suite step was skipped (path filter, or a conditional that did not fire).
+    const skipped = {};
+    const runsSkipped = sha => { const r = [workflowRun(sha, GATE, 'pull_request'), workflowRun(sha, PROV, 'pull_request_target')];
+      skipped[r[0].id] = run => passingJobs(run, { stepConclusion: st => (st.startsWith('FUNCTIONS — Run Functions integration') ? 'skipped' : 'success') }); return r; };
+    const gh = fakeGithub(repo, clock, { workflows: { [src]: runsSkipped }, jobs: new Proxy({}, { get: (_, id) => skipped[id] }) });
+    expect(await refusal(R.inspect(inputA(), setup({ github: gh }).deps))).toBe('workflow-step');
+    // A successful run of the same file for another event is not the PR gate's evidence.
+    const pushOnly = sha => [workflowRun(sha, GATE, 'push'), workflowRun(sha, PROV, 'pull_request_target')];
+    expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { workflows: { [planHead]: pushOnly } }) }).deps))).toBe('workflow-not-successful');
+    // No provenance-guard run at all.
+    const noProv = sha => [workflowRun(sha, GATE, 'pull_request')];
+    expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { workflows: { [src]: noProv } }) }).deps))).toBe('workflow-not-successful');
+    // A listing that admits it is incomplete.
+    const base = fakeGithub(repo, clock);
+    const truncated = async (p) => { const r = await base(p); if (p.includes('/actions/runs?head_sha=')) r.body.total_count += 1; return r; };
+    expect(await refusal(R.inspect(inputA(), setup({ github: truncated }).deps))).toBe('workflow-unreadable');
+  });
+  it('G09 round 2: a later retry of the gate that passed is the evidence; an older pass does not hide a newer failure', async () => {
+    const src = repo.source.head; const GATE = '.github/workflows/pr-gate.yml'; const PROV = '.github/workflows/provenance-change-guard.yml';
+    const newerPass = sha => [workflowRun(sha, GATE, 'pull_request', { conclusion: 'failure' }), workflowRun(sha, GATE, 'pull_request'), workflowRun(sha, PROV, 'pull_request_target')];
+    expect((await R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { workflows: { [src]: newerPass } }) }).deps)).mode).toBe('inspect');
+    const newerFail = sha => [workflowRun(sha, GATE, 'pull_request'), workflowRun(sha, GATE, 'pull_request', { conclusion: 'failure' }), workflowRun(sha, PROV, 'pull_request_target')];
+    expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { workflows: { [src]: newerFail } }) }).deps))).toBe('workflow-not-successful');
+  });
+  it('G03 round 2: refuses when main is not protected by the required rules', async () => {
+    const without = type => () => mainRules().filter(r => r.type !== type);
+    for (const type of ['required_status_checks', 'non_fast_forward', 'deletion']) {
+      expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { rules: without(type) }) }).deps))).toBe('main-rules');
+    }
+    const lax = () => mainRules().map(r => (r.type === 'required_status_checks' ? { ...r, parameters: { ...r.parameters, strict_required_status_checks_policy: false } } : r));
+    expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { rules: lax }) }).deps))).toBe('main-rules');
+    const otherApp = () => mainRules().map(r => (r.type === 'required_status_checks' ? { ...r, parameters: { ...r.parameters, required_status_checks: r.parameters.required_status_checks.map(c => ({ ...c, integration_id: 1 })) } } : r));
+    expect(await refusal(R.inspect(inputA(), setup({ github: fakeGithub(repo, clock, { rules: otherApp }) }).deps))).toBe('main-rules');
   });
   it('refuses evidence by an unknown key, and expired evidence', async () => {
     const other = buildCanonical({ key: makeKey('sim-other-02'), now: t0 });
@@ -86,4 +127,13 @@ describe('T04 detached provenance', () => {
   }, 60000);
 });
 
-
+describe('G04 round 2: covered paths map into the merge result; later edits elsewhere are not a false rejection', () => {
+  it('accepts a later reviewed edit on main to a non-deployable path the source PR changed', async () => {
+    const r = buildCanonical({ key, now: t0, functions: { ...functionsFiles(), 'docs/source-notes.md': 'notes\n' }, postMerge: { 'docs/source-notes.md': 'notes, later edited\n' } });
+    expect((await R.inspect({ ...inputA({ deviceProof: signDeviceProof(key, { now: t }).text }), plan: r.planA }, setup({ repo: r }).deps)).mode).toBe('inspect');
+  }, 60000);
+  it('refuses a merge commit whose covered file is not the reviewed head blob', async () => {
+    const s = setup({ github: fakeGithub(repo, clock, { pulls: { 11: { merge_commit_sha: repo.prs[10].merge } } }) });
+    expect(await refusal(R.inspect(inputA({ deviceProof: signDeviceProof(key, { now: t }).text }), s.deps))).toMatch(/^pr-/);
+  }, 60000);
+});

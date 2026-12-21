@@ -11,7 +11,7 @@ import * as R from './functions-single-deploy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import {
   makeKey, buildCanonical, fakeCloud, defaultFleet, fakeCli, fakeGithub, simDeps, signDecision, signDeviceProof, functionsFiles,
-  readRepo, tmp, g, storedZip, walkUpload, PID,
+  readRepo, tmp, g, storedZip, walkUpload, PID, defaultFleetBaseline,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -103,4 +103,48 @@ describe('T08/T09 scope and runtime policy', () => {
   }, 60000);
 });
 
-
+describe('Stage 3 D2 / G10 round 2: the inventory must be the reviewed fleet, in every region', () => {
+  it('refuses the 2-function subset Stage 3 used, an extra function, and a service in another region', async () => {
+    const two = defaultFleet().filter(x => ['sendMessage', 'generateSmartReplies'].includes(x.id));
+    expect(await refusal(R.inspect(inputA({ deviceProof: proof() }), setup({ cloud: fakeCloud(two, { standalone: false }) }).deps))).toBe('inventory-incomplete');
+    const more = [...defaultFleet(), { id: 'newFunction', hash: 'e'.repeat(40), rev: 'newfunction-00001-aaa', sa: `x@${PID}.iam.gserviceaccount.com`, max: 20 }];
+    expect(await refusal(R.inspect(inputA({ deviceProof: proof() }), setup({ cloud: fakeCloud(more) }).deps))).toBe('inventory-incomplete');
+    const ghost = fakeCloud(defaultFleet(), { otherRegionServices: [{ id: 'ghost', region: 'europe-west1' }] });
+    expect(await refusal(R.inspect(inputA({ deviceProof: proof() }), setup({ cloud: ghost }).deps))).toBe('inventory-incomplete');
+    expect((await R.inspect(inputA({ deviceProof: proof() }), setup().deps)).mode).toBe('inspect');
+  });
+  it('refuses a global listing that disagrees with the regional one, or that is paginated or malformed', async () => {
+    for (const [fault, code] of [
+      [() => ({ kind: 'ServiceList', items: [] }), 'metadata-inconsistent'],
+      [keys => ({ kind: 'ServiceList', metadata: { continue: 'x' }, items: [] }), 'metadata-pagination'],
+      [() => ({ kind: 'Status', items: [] }), 'metadata-response'],
+      [keys => ({ kind: 'ServiceList', items: keys.map(k => ({ metadata: { name: k.split('/').pop(), namespace: 'other', labels: { 'cloud.googleapis.com/location': P.REGION } } })) }), 'metadata-response'],
+    ]) {
+      const cloud = fakeCloud(); cloud.state.faults.globalRun = fault;
+      expect(await refusal(R.inspect(inputA({ deviceProof: proof() }), setup({ cloud }).deps))).toBe(code);
+    }
+  });
+  it('refuses when main has no fleet baseline', async () => {
+    const none = buildCanonical({ key, now: t0, fleet: null });
+    expect(await refusal(R.inspect({ ...inputA({ deviceProof: proof() }), plan: none.planA }, setup({ repo: none }).deps))).toBe('fleet-not-on-main');
+  }, 60000);
+  it('parses only a canonical baseline: exact keys, sorted unique names, the pinned project and region, both operations present', () => {
+    const ok = defaultFleetBaseline();
+    expect(R.parseFleet(JSON.stringify(ok)).sha256).toMatch(/^[0-9a-f]{64}$/);
+    const bad = [
+      '{', JSON.stringify({ ...ok, extra: 1 }), JSON.stringify({ ...ok, regions: [P.REGION, 'europe-west1'] }),
+      JSON.stringify({ ...ok, functions: [...ok.functions].reverse() }), JSON.stringify({ ...ok, functions: [...ok.functions, ok.functions[0]].sort() }),
+      JSON.stringify({ ...ok, functions: ok.functions.filter(n => !n.endsWith('/sendMessage')) }),
+      JSON.stringify({ ...ok, services: [...ok.services, `projects/${PID}/locations/europe-west1/services/x`].sort() }),
+      JSON.stringify({ ...ok, project: { id: PID, number: '1' } }), JSON.stringify({ ...ok, reviewNote: '' }), JSON.stringify({ ...ok, functions: [] }),
+    ];
+    for (const b of bad) expect(() => R.parseFleet(b)).toThrow();
+  });
+  it('fleet mode prints the observed baseline for a reviewed update, read-only', async () => {
+    const s = setup();
+    const out = await R.fleet(s.deps);
+    const { reviewNote, ...observed } = out.baseline; const { reviewNote: _n, ...want } = defaultFleetBaseline();
+    expect(observed).toEqual(want);
+    expect(s.cloud.state.mutations).toBe(0);
+  });
+});

@@ -125,10 +125,17 @@ describe('PR gate wiring', () => {
   it('runs every deploy-guard suite through the guard config, with the signing variable empty', async () => {
     const { DEPLOY_GUARD_SUITES } = await import('./functions-deploy.vitest.config.mjs');
     const wf = read('.github/workflows/pr-gate.yml');
-    const start = wf.indexOf('- name: DEPLOY GUARD'); const end = wf.indexOf('\n      - name:', start + 1);
+    const start = wf.indexOf('- name: DEPLOY GUARD — Functions deploy guard tests'); const end = wf.indexOf('\n      - name:', start + 1);
     const step = wf.slice(start, end < 0 ? undefined : end);
     expect(step).toContain('node node_modules/vitest/vitest.mjs run --config scripts/ci/functions-deploy.vitest.config.mjs');
     expect(step).toContain("PARQUEEN_PROVENANCE_SIGNING_KEY: ''");
+    // G14 round 2: unconditional, with its own Node, and followed by the required-scenario gate.
+    expect(step).not.toMatch(/^\s+if:/m);
+    expect(step).toContain('--reporter=json --outputFile="$RUNNER_TEMP/deploy-guard-results.json"');
+    expect(step).toContain('node scripts/ci/functions-deploy-scenarios.mjs "$RUNNER_TEMP/deploy-guard-results.json"');
+    const node = wf.slice(wf.indexOf('- name: DEPLOY GUARD — Node 22'), start);
+    expect(node).toContain('uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020');
+    expect(node).not.toMatch(/^\s+if:/m);
     const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci'))
       .filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.(test|e2e)\.mjs$/.test(f)).map(f => `scripts/ci/${f}`);
     expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(8);
@@ -145,9 +152,11 @@ describe('T13 legacy route and execution switch', () => {
     expect(P.legacyRouteProblems(manifest)).toEqual([]);
     expect(P.legacyRouteProblems({ stages: { x: ['generateSmartReplies'] } })).toEqual(['legacy Stage A manifest names generateSmartReplies']);
   });
-  it('production execution stays disabled until FD-G1 to FD-G4 are decided', () => {
+  it('production execution stays disabled until FD-G1 to FD-G5 are decided, and the hook agrees', async () => {
     expect(P.PRODUCTION_EXECUTION_ENABLED).toBe(false);
-    expect(P.PRODUCTION_EXECUTION_BLOCKERS).toHaveLength(4);
+    expect(P.PRODUCTION_EXECUTION_BLOCKERS.map(b => b.slice(0, 5))).toEqual(['FD-G1', 'FD-G2', 'FD-G3', 'FD-G4', 'FD-G5']);
+    const hook = await import('./functions-deploy-session-guard.mjs');
+    expect(hook.PRODUCTION_SESSIONS_ENABLED).toBe(P.PRODUCTION_EXECUTION_ENABLED);
   });
   it('refuses ambient credentials, overrides and the signing variable by name', () => {
     const env = { FIREBASE_TOKEN: '', GOOGLE_APPLICATION_CREDENTIALS: '', CLOUDSDK_CONFIG: '', HTTPS_PROXY: '', NODE_OPTIONS: '', NODE_EXTRA_CA_CERTS: '',
@@ -155,5 +164,16 @@ describe('T13 legacy route and execution switch', () => {
     expect(P.ambientProblems(env).length).toBe(Object.keys(env).length);
     expect(P.ambientProblems({ PATH: 'x', SYSTEMROOT: 'y', USERPROFILE: 'z' })).toEqual([]);
     expect(P.CHILD_ENV_ALLOWLIST).not.toContain('PARQUEEN_PROVENANCE_SIGNING_KEY');
+  });
+});
+
+describe('G10 round 2: the committed production fleet baseline', () => {
+  it('parses as a canonical baseline for the pinned project and region, naming both operations, read from main only', async () => {
+    const R = await import('./functions-single-deploy.mjs');
+    const fleet = R.parseFleet(read(P.FLEET_PATH));
+    expect(fleet.project).toEqual(P.PROJECT);
+    expect(fleet.regions).toEqual([P.REGION]);
+    expect(P.CONTROLLER_FILES).not.toContain(P.FLEET_PATH);
+    expect(P.WORKSPACE_PATHS.some(w => P.FLEET_PATH.startsWith(w))).toBe(false);
   });
 });

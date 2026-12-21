@@ -14,6 +14,7 @@ export const DEPLOY_GUARD_SUITES = Object.freeze([
   'scripts/ci/functions-deploy-authority.test.mjs',
   'scripts/ci/functions-deploy-journal.test.mjs',
   'scripts/ci/functions-deploy-live.test.mjs',
+  'scripts/ci/functions-deploy-scenarios.test.mjs',
   'scripts/ci/functions-single-deploy.lifecycle.e2e.mjs',
   'scripts/ci/functions-single-deploy.transition.e2e.mjs',
   'scripts/ci/functions-single-deploy.provenance.e2e.mjs',

@@ -50,7 +50,11 @@ describe('T14 deploy surface', () => {
     ['a generated config under another name is added', f => f.set('tools/generated/site.json', { functions: [{ source: 'functions', codebase: 'b' }] }), 'tools/generated/site.json is an unpinned deploy surface'],
     ['a config hides hooks deeper down', f => f.set('tools/hooks.json', { a: { b: { postdeploy: 'node x' } } }), 'tools/hooks.json is an unpinned deploy surface'],
     ['a project alias changes', f => f.json('.firebaserc', j => { j.projects.extra = 'other-project-123'; }), '.firebaserc differs from the reviewed pin'],
-    ['a package script gains firebase deploy', f => f.json('package.json', j => { j.scripts['ship'] = 'firebase deploy --only functions'; }), 'package.json#deploy-scripts is an unpinned deploy surface'],
+    ['a package script gains firebase deploy', f => f.json('package.json', j => { j.scripts['ship'] = 'firebase deploy --only functions'; }), 'package.json#deploy-scripts differs from the reviewed pin'],
+    // G14 round 2: any script that mentions firebase or deploy is pinned, however the CLI is spelled.
+    ['a package script runs the CLI through another spelling', f => f.json('package.json', j => { j.scripts['ship'] = 'npx --yes firebase-tools@15 --project p deploy'; }), 'package.json#deploy-scripts differs from the reviewed pin'],
+    ['a script only names a deploy wrapper', f => f.json('package.json', j => { j.scripts['release:prod'] = 'node tools/deploy.js'; }), 'package.json#deploy-scripts differs from the reviewed pin'],
+    ['an unrelated package gains a firebase script', f => f.set('tools/pkg/package.json', { name: 'x', scripts: { go: 'FIREBASE_CLI=1 node run.js' } }), 'tools/pkg/package.json#deploy-scripts is an unpinned deploy surface'],
     ['the waitlist hook is edited', f => f.set(HOOK_FILES[0], '// gone\n'), `${HOOK_FILES[0]} differs from the reviewed pin`],
     ['a pinned config is deleted', f => f.del('firebase.ping-delete-test.json'), 'firebase.ping-delete-test.json is pinned but no longer present'],
   ])('fails when %s', (_, edit, problem) => {
@@ -60,6 +64,9 @@ describe('T14 deploy surface', () => {
   });
   it('fails closed on unreadable or invalid surfaces and malformed or unknown pins', () => {
     expect(run(f => f.set('firebase.json', '{ not json')).problems).toContain('firebase.json is not valid JSON');
+    // G14 round 2: an arbitrarily named file the CLI could be pointed at with --config is refused, not skipped.
+    expect(run(f => f.set('tools/alt-config.json', '{ "functions": { "source": "functions" }, // comment\n }')).problems).toContain('tools/alt-config.json is not valid JSON');
+    expect(run(f => f.set('tools/alt.jsonc', '{ /* c */ "hosting": {} }')).problems).toContain('tools/alt.jsonc is not valid JSON');
     expect(run(f => f.del(HOOK_FILES[0])).problems).toContain(`${HOOK_FILES[0]} unreadable`);
     expect(run(undefined, null).ok).toBe(false);
     expect(run(undefined, { schema: 'parqueen-deploy-surface-pins/v1', pins: PINS.pins }).ok).toBe(false);

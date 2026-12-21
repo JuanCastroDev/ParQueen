@@ -2,35 +2,51 @@
 // unresolved attempts that block. The race runs in separate OS processes against one directory.
 import { describe, it, expect } from 'vitest';
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, renameSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { openJournal } from './functions-deploy-journal.mjs';
+import { openJournal, transitionProblems } from './functions-deploy-journal.mjs';
+import { digestOf } from './functions-deploy-artifact.mjs';
 import { tmp } from './functions-deploy-fixtures.mjs';
 
 // Children get a minimal environment: nothing inherited from the caller (no signing variable).
 const CHILD_ENV = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT || '', TEMP: process.env.TEMP || '', TMP: process.env.TMP || '' };
 const J = (dir, environment = 'simulation') => openJournal(dir, { environment });
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'accepted'; };
-const intent = { before: {}, beforeSha256: 'x' };
+const intent = { before: {}, beforeSha256: 'x', decisionSha256: 'd' };
+// A launched attempt that ends verified the only way the journal accepts: a clean observation
+// whose receipt digest the terminal record carries, for this attempt, environment and intent.
+function verify(j, attemptId, token, { operation = 'A', environment = 'simulation' } = {}) {
+  const receipt = { attemptId, environment, operation, decisionSha256: 'd', beforeSha256: 'x', afterSha256: 'y' };
+  j.append(attemptId, 'launch', {}, token); j.append(attemptId, 'exit', { exited: true, code: 0 }, token);
+  j.observe(attemptId, { afterSha256: 'y', problems: [], receiptSha256: digestOf(receipt) }, token);
+  return j.finish(attemptId, 'verified', { receipt }, token);
+}
+function failAttempt(j, attemptId, token) {
+  j.append(attemptId, 'launch', {}, token); j.append(attemptId, 'exit', { exited: true, code: 1 }, token);
+  j.observe(attemptId, { afterSha256: 'z', problems: ['x'], receiptSha256: null }, token);
+  return j.finish(attemptId, 'failed', { problems: ['x'] }, token);
+}
 
 describe('T12 durable journal', () => {
   it('writes the intent before anything else and chains every record', () => {
     const j = J(tmp());
     const { attemptId, token } = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
-    j.append(attemptId, 'launch', {}, token);
-    j.finish(attemptId, 'verified', { receipt: { ok: 1 } }, token);
+    verify(j, attemptId, token);
     const recs = j.records(attemptId);
-    expect(recs.map(r => r.stage)).toEqual(['intent', 'launch', 'terminal']);
+    expect(recs.map(r => r.stage)).toEqual(['intent', 'launch', 'exit', 'observation', 'terminal']);
     expect(recs[1].prev).toMatch(/^[0-9a-f]{64}$/);
+    expect(recs[0].sequence).toBe(1);
     expect(j.currentLock()).toBe(null);
-    expect(j.receipt(attemptId).receipt).toEqual({ ok: 1 });
+    expect(j.receipt(attemptId).receipt).toMatchObject({ attemptId, afterSha256: 'y' });
+    expect(j.ledgerHead().n).toBe(2);
   });
   it('consumes a decision once and excludes a second attempt while one holds the lock', () => {
     const j = J(tmp());
     const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
-    expect(code(() => j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }))).toBe('journal-unresolved');
-    j.finish(a.attemptId, 'not-applied', {}, a.token);
+    // Round 2: the lock is taken first, so a second reservation stops at the lock itself.
+    expect(code(() => j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }))).toBe('journal-locked');
+    j.finish(a.attemptId, 'not-applied', { launched: false }, a.token);
     expect(code(() => j.reserve({ decisionId: 'decision-0001', operation: 'A', intent }))).toBe('journal-decision-consumed');
     expect(j.currentLock()).toBe(null);
   });
@@ -81,12 +97,88 @@ describe('T12 durable journal', () => {
   it('blocks after a failed attempt until a decision names it, and never mixes environments', () => {
     const dir = tmp(); const j = J(dir);
     const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
-    j.finish(a.attemptId, 'failed', { problems: ['x'] }, a.token);
+    failAttempt(j, a.attemptId, a.token);
     expect(code(() => j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }))).toBe('journal-unresolved');
     const b = j.reserve({ decisionId: 'decision-0003', operation: 'A', resolves: [a.attemptId], intent });
-    j.finish(b.attemptId, 'verified', {}, b.token);
+    verify(j, b.attemptId, b.token);
     expect(j.blocking()).toEqual([]);
     expect(code(() => J(dir, 'production'))).toBe('journal-environment');
     expect(code(() => J(tmp(), 'staging'))).toBe('journal-environment');
+  });
+});
+
+describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection', () => {
+  it('detects a failed terminal edited to verified (the Stage 3 tamper), and a not-applied after a launch without no-write evidence', () => {
+    const dir = tmp(); const j = J(dir);
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
+    failAttempt(j, a.attemptId, a.token);
+    const t = join(dir, 'attempts', a.attemptId, '004-terminal.json');
+    writeFileSync(t, readFileSync(t, 'utf8').replace('"status":"failed"', '"status":"verified"'));
+    expect(code(() => j.status(a.attemptId))).toBe('journal-transition');
+    expect(code(() => j.blocking())).toBe('journal-transition');
+    expect(code(() => j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }))).toBe('journal-transition');
+    const b = J(tmp()); const r = b.reserve({ decisionId: 'decision-0003', operation: 'A', intent });
+    b.append(r.attemptId, 'launch', {}, r.token);
+    expect(code(() => b.finish(r.attemptId, 'not-applied', {}, r.token))).toBe('journal-transition');
+    expect(code(() => b.finish(r.attemptId, 'verified', { receipt: {} }, r.token))).toBe('journal-transition');
+  });
+  it('rejects an attempt whose terminal record is rewritten consistently but not in the ledger', () => {
+    const dir = tmp(); const j = J(dir);
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
+    failAttempt(j, a.attemptId, a.token);
+    // Rewrite the terminal with a different (still valid-looking) failure body, keeping the chain.
+    const t = join(dir, 'attempts', a.attemptId, '004-terminal.json');
+    const rec = JSON.parse(readFileSync(t, 'utf8')); rec.problems = ['other'];
+    writeFileSync(t, JSON.stringify(rec));
+    expect(code(() => j.status(a.attemptId))).toBe('journal-ledger');
+  });
+  it('detects an edited, missing or reordered ledger entry, a deleted attempt and a gap in the attempt sequence', () => {
+    const make = () => { const dir = tmp(); const j = J(dir); const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent }); verify(j, a.attemptId, a.token);
+      const b = j.reserve({ decisionId: 'decision-0002', operation: 'B', intent }); return { dir, j, a, b }; };
+    let x = make(); const l1 = join(x.dir, 'ledger', '000001.json');
+    writeFileSync(l1, readFileSync(l1, 'utf8').replace('"kind":"intent"', '"kind":"terminal"'));
+    expect(code(() => x.j.attempts())).toBe('journal-ledger');
+    x = make(); unlinkSync(join(x.dir, 'ledger', '000002.json'));
+    expect(code(() => x.j.attempts())).toBe('journal-ledger');
+    x = make(); renameSync(join(x.dir, 'attempts', x.a.attemptId), join(tmp(), 'gone'));
+    expect(code(() => x.j.attempts())).toBe('journal-ledger');
+  });
+  it('documents the limit: deleting the newest attempt together with its ledger entries is not detectable from local files (FD-G2)', () => {
+    const dir = tmp(); const j = J(dir);
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent }); failAttempt(j, a.attemptId, a.token);
+    const headBefore = j.ledgerHead();
+    renameSync(join(dir, 'attempts', a.attemptId), join(tmp(), 'gone'));
+    for (const f of readdirSync(join(dir, 'ledger'))) unlinkSync(join(dir, 'ledger', f));
+    unlinkSync(join(dir, 'decisions', 'decision-0001'));
+    expect(j.blocking()).toEqual([]);
+    // Only a ledger head anchored outside this machine reveals the rollback.
+    expect(j.ledgerHead()).not.toEqual(headBefore);
+  });
+  it('runs the caller check under the lock, releases the lock if it refuses, and numbers attempts monotonically', () => {
+    const j = J(tmp());
+    let sawLock = null;
+    expect(code(() => j.reserve({ decisionId: 'decision-0001', operation: 'A', intent, underLock: () => { sawLock = j.currentLock(); const e = new Error('no'); e.code = 'caller-refused'; throw e; } }))).toBe('caller-refused');
+    expect(sawLock).not.toBe(null); expect(j.currentLock()).toBe(null);
+    const a = j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }); verify(j, a.attemptId, a.token);
+    const b = j.reserve({ decisionId: 'decision-0003', operation: 'B', intent, underLock: ({ attempts }) => { expect(attempts.map(x => x.status)).toEqual(['verified']); } });
+    expect(j.status(b.attemptId).sequence).toBe(2);
+  });
+  it('clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use', () => {
+    const dir = tmp(); const j = J(dir);
+    writeFileSync(join(dir, 'LOCK'), JSON.stringify({ token: 't', attemptId: 'crashed-before-intent-01', operation: 'A' }));
+    expect(j.breakStaleLock('crashed-before-intent-01')).toBe(true);
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
+    expect(code(() => j.breakStaleLock(a.attemptId))).toBe('journal-lock-live');
+    j.revoke('decision-0009');
+    expect(code(() => j.reserve({ decisionId: 'decision-0009', operation: 'A', intent }))).toBe('journal-locked');
+    j.finish(a.attemptId, 'not-applied', { launched: false }, a.token);
+    expect(code(() => j.reserve({ decisionId: 'decision-0009', operation: 'A', intent }))).toBe('journal-decision-consumed');
+    expect(j.currentLock()).toBe(null);
+  });
+  it('transition grammar: one launch, exit after launch, nothing after the terminal', () => {
+    const base = [{ stage: 'intent', seq: 0, operation: 'A' }];
+    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 1 }], 'simulation')).toContain('exit without a launch before it');
+    expect(transitionProblems('x', [...base, { stage: 'launch', seq: 1 }, { stage: 'launch', seq: 2 }], 'simulation')).toContain('repeated launch, exit or terminal');
+    expect(transitionProblems('x', [...base, { stage: 'terminal', seq: 1, status: 'not-applied', launched: false }, { stage: 'reconcile', seq: 2 }], 'simulation')).toContain('records after the terminal');
   });
 });

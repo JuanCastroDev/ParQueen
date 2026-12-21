@@ -10,7 +10,7 @@ const h = c => c.repeat(64);
 const expected = {
   operation: 'A', controller: { sha256: h('1') }, main: { commit: 'a'.repeat(40), tree: 'b'.repeat(40) },
   plan: { path: 'scripts/ci/functions-deploy-plans/operation-a.json', blob: 'c'.repeat(40), pr: 451 }, sourceEvidence: { pr: 444, head: 'd'.repeat(40) },
-  artifact: { manifestSha256: h('2') }, inventory: { beforeSha256: h('3') }, delta: { sha256: h('4') },
+  artifact: { manifestSha256: h('2'), dependenciesSha256: h('5') }, inventory: { beforeSha256: h('3') }, delta: { sha256: h('4') },
   prerequisites: { deviceProofSha256: h('5'), predecessorReceiptSha256: null },
 };
 const ctx = (o = {}) => ({ anchor: makeAnchor(key), environment: 'simulation', now, expected, ...o });
@@ -45,7 +45,7 @@ describe('T05 deployment decision', () => {
     expect(code(() => verifyDecision(signDecision({ ...expected, operation: 'B', prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: h('6') } }, key, { now }).text, ctx()))).toBe('authority-operation');
     for (const [field, value] of Object.entries({
       controller: { sha256: h('9') }, main: { commit: 'e'.repeat(40), tree: 'b'.repeat(40) }, plan: { ...expected.plan, pr: 452 },
-      sourceEvidence: { pr: 1, head: 'd'.repeat(40) }, artifact: { manifestSha256: h('9') }, inventory: { beforeSha256: h('9') }, delta: { sha256: h('9') },
+      sourceEvidence: { pr: 1, head: 'd'.repeat(40) }, artifact: { manifestSha256: h('9'), dependenciesSha256: h('9') }, inventory: { beforeSha256: h('9') }, delta: { sha256: h('9') },
     })) {
       expect(code(() => verifyDecision(signDecision({ ...expected, [field]: value }, key, { now }).text, ctx()))).toBe('authority-binding');
     }

@@ -76,7 +76,7 @@ describe('T03 authoritative main and controller', () => {
   it('refuses when main moves between preparation and dispatch, and journals not-applied', async () => {
     let n = 0; let armed = false;
     const base = fakeGithub(repo, clock);
-    const moving = async (p) => (armed && p.endsWith('/branches/main') && ++n === 2 ? fakeGithub(repo, clock, { mainOverride: { sha: repo.prs[11].merge } })(p) : base(p));
+    const moving = async (p) => (armed && p.endsWith('/ParQueen/branches/main') && ++n === 2 ? fakeGithub(repo, clock, { mainOverride: { sha: repo.prs[11].merge } })(p) : base(p));
     const s = setup({ github: moving });
     const p2 = proof();
     const ins = await R.inspect(inputA({ deviceProof: p2 }), s.deps);

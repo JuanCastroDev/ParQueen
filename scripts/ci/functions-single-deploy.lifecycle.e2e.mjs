@@ -59,7 +59,7 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     expect(fnRow(mid, 'sendMessage').runtime.revision).not.toBe(P.OPERATIONS.A.start.revision);
     expect(fnRow(mid, 'generateSmartReplies')).toEqual(fnRow(before, 'generateSmartReplies'));
     expect(R.deniedOccurrences(mid).every(d => d.includes('generatesmartreplies') || d.includes('generateSmartReplies'))).toBe(true);
-    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'terminal']);
+    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'observation', 'terminal']);
 
     const b = await runB(s);
     expect(b.status).toBe('verified');
@@ -69,8 +69,9 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     expect(fnRow(end, 'sendMessage')).toEqual(fnRow(mid, 'sendMessage'));
     expect(fnRow(end, 'generateSmartReplies').runtime.secrets).toEqual([]);
     expect(s.launch.calls.map(c => c.args)).toEqual([
-      ['deploy', '--project', PID, '--only', 'functions:sendMessage', '--non-interactive'],
-      ['deploy', '--project', PID, '--only', 'functions:generateSmartReplies', '--non-interactive'],
+      // Round 2: simulation argv carries an option the real CLI rejects ("unknown option").
+      ['deploy', '--project', PID, '--only', 'functions:sendMessage', '--non-interactive', P.SIMULATION_ONLY_ARG],
+      ['deploy', '--project', PID, '--only', 'functions:generateSmartReplies', '--non-interactive', P.SIMULATION_ONLY_ARG],
     ]);
     expect(R.status(s.deps).attempts.map(x => [x.operation, x.status])).toEqual([['A', 'verified'], ['B', 'verified']]);
   }, 60000);

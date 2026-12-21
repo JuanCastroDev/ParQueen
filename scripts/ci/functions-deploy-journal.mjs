@@ -2,15 +2,26 @@
 //
 // Before anything can write to production the runner must, in this order:
 //   1. take the project-wide lock (exclusive create; its content is the attempt's fencing token);
-//   2. consume the founder decision (exclusive create on its id: one use, ever);
-//   3. persist the intent: decision digest, plan, artifact and the full before-state.
+//   2. under that lock, re-read every blocker and the caller's own prerequisites (`underLock`);
+//   3. consume the founder decision (exclusive create on its id: one use, ever, on this machine);
+//   4. persist the intent, numbered by a monotonic attempt sequence, and enter it in the ledger.
 // Every later step is appended as a numbered, hash-chained record. An attempt without a terminal
 // record, or whose terminal status is not `verified` or `not-applied`, blocks every new attempt and
 // every successor operation until `reconcile` (and, for a failed attempt, a founder decision that
 // names it) resolves it. Nothing is retried automatically.
 //
-// The store is the local filesystem: exclusion and single use hold for one controller machine.
-// A cross-machine store is founder decision FD-G2 (see docs/FUNCTIONS_SINGLE_DEPLOY.md).
+// Integrity, and its limit. Records are checked on every read:
+//   - each attempt's records form a hash chain whose first record is anchored in the decision file;
+//   - stages follow the allowed transitions, and a terminal status must agree with the observation
+//     record before it (`verified` only with a clean observation whose receipt digest it carries;
+//     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence);
+//   - an append-only ledger (exclusively created, hash-chained entries) independently records the
+//     digest of every intent and every terminal record, and the attempt sequence is contiguous.
+// So editing one record, or a record and its chain, is detected. This is LOCAL TAMPER DETECTION,
+// not tamper prevention: whoever can write these files can rewrite all of them consistently, delete
+// the newest attempt with its ledger entries (rollback), or run a second journal on another machine.
+// Rollback resistance and cross-machine exclusion need an external anchor for the ledger head
+// (founder decision FD-G2). `ledgerHead()` is printed by `status` so it can be anchored.
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -23,6 +34,9 @@ const fail = (code, detail) => { throw new JournalError(code, detail); };
 const ID = /^[0-9A-Za-z][0-9A-Za-z._-]{7,120}$/;
 export const TERMINAL_OK = Object.freeze(['verified', 'not-applied']);
 export const TERMINAL_ALL = Object.freeze(['verified', 'not-applied', 'failed']);
+export const STAGES = Object.freeze(['intent', 'launch', 'exit', 'after-unavailable', 'after-unchanged', 'pending-operation', 'observation',
+  'no-write', 'reconcile', 'terminal']);
+export const LEDGER_SCHEMA = 'parqueen-functions-deploy-ledger/v1';
 
 function writeExclusive(path, text) {
   let fd;
@@ -30,83 +44,173 @@ function writeExclusive(path, text) {
   try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
   return true;
 }
+const readJson = (path, code, detail) => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fail(code, detail); } };
+
+// The allowed shape of one attempt's records, and the agreement between a terminal record and the
+// evidence before it.
+export function transitionProblems(id, recs, environment) {
+  const p = [];
+  if (!recs.length || recs[0].stage !== 'intent' || recs[0].seq !== 0) return ['first record is not the intent'];
+  const intent = recs[0];
+  const count = s => recs.filter(r => r.stage === s).length;
+  const index = s => recs.findIndex(r => r.stage === s);
+  for (const [i, r] of recs.entries()) {
+    if (!STAGES.includes(r.stage)) p.push(`unknown stage ${r.stage}`);
+    if (r.seq !== i) p.push(`record ${i} has seq ${r.seq}`);
+    if (i > 0 && r.stage === 'intent') p.push('second intent');
+  }
+  if (count('launch') > 1 || count('exit') > 1 || count('terminal') > 1) p.push('repeated launch, exit or terminal');
+  if (count('exit') && (index('launch') < 0 || index('exit') < index('launch'))) p.push('exit without a launch before it');
+  const ti = index('terminal');
+  if (ti >= 0 && ti !== recs.length - 1) p.push('records after the terminal');
+  if (ti < 0) return p;
+  const t = recs[ti]; const launched = index('launch') >= 0 && index('launch') < ti;
+  const before = recs.slice(0, ti);
+  const lastObservation = [...before].reverse().find(r => r.stage === 'observation') || null;
+  if (!TERMINAL_ALL.includes(t.status)) p.push(`terminal status ${t.status}`);
+  if (t.status === 'verified') {
+    const r = t.receipt;
+    if (!launched) p.push('verified without a launch');
+    if (!lastObservation || !Array.isArray(lastObservation.problems) || lastObservation.problems.length) p.push('verified without a clean observation');
+    if (!r || typeof r !== 'object') p.push('verified without a receipt');
+    else {
+      if (lastObservation && lastObservation.receiptSha256 !== digestOf(r)) p.push('receipt is not the observed one');
+      if (lastObservation && lastObservation.afterSha256 !== r.afterSha256) p.push('receipt after-state is not the observed one');
+      if (r.attemptId !== id || r.environment !== environment || r.operation !== intent.operation) p.push('receipt names another attempt, environment or operation');
+      if (r.decisionSha256 !== intent.decisionSha256 || r.beforeSha256 !== intent.beforeSha256) p.push('receipt does not match the intent');
+    }
+  }
+  if (t.status === 'failed' && (!launched || !lastObservation || !Array.isArray(lastObservation.problems) || !lastObservation.problems.length)) {
+    p.push('failed without a launch and a failing observation');
+  }
+  if (t.status === 'not-applied') {
+    if (launched && !before.some(r => r.stage === 'no-write')) p.push('not-applied after a launch without no-write evidence');
+    if (!launched && t.launched !== false) p.push('not-applied without launch must say so');
+  }
+  return p;
+}
 
 export function openJournal(dir, { environment }) {
   if (!['production', 'simulation'].includes(environment)) fail('journal-environment');
-  for (const d of ['', 'decisions', 'attempts']) mkdirSync(join(dir, d), { recursive: true });
+  for (const d of ['', 'decisions', 'attempts', 'ledger']) mkdirSync(join(dir, d), { recursive: true });
   const marker = join(dir, 'ENVIRONMENT');
   writeExclusive(marker, environment);
   // A journal never mixes environments: simulation records can never satisfy production.
   if (readFileSync(marker, 'utf8') !== environment) fail('journal-environment', 'journal belongs to another environment');
   const lockPath = join(dir, 'LOCK');
   const attemptDir = id => { if (!ID.test(id)) fail('journal-id', id); return join(dir, 'attempts', id); };
+  const currentLock = () => { try { return JSON.parse(readFileSync(lockPath, 'utf8')); } catch { return null; } };
 
-  const records = (id) => {
+  // ── Ledger: exclusively created, numbered, hash-chained entries ──────────────────────────────
+  const ledger = () => {
+    const files = readdirSync(join(dir, 'ledger')).filter(f => /^\d{6}\.json$/.test(f)).sort();
+    let prev = null;
+    return files.map((f, i) => {
+      if (f !== `${String(i + 1).padStart(6, '0')}.json`) fail('journal-ledger', `gap at ${f}`);
+      const e = readJson(join(dir, 'ledger', f), 'journal-ledger', f);
+      if (e.schema !== LEDGER_SCHEMA || e.n !== i + 1 || e.prev !== prev || e.environment !== environment) fail('journal-ledger', `chain at ${f}`);
+      prev = digestOf(e);
+      return e;
+    });
+  };
+  const ledgerAppend = (kind, attemptId, record) => {
+    const all = ledger();
+    const e = { schema: LEDGER_SCHEMA, environment, n: all.length + 1, kind, attemptId, recordSha256: digestOf(record),
+      at: new Date().toISOString(), prev: all.length ? digestOf(all[all.length - 1]) : null };
+    if (!writeExclusive(join(dir, 'ledger', `${String(e.n).padStart(6, '0')}.json`), `${stableJson(e)}\n`)) fail('journal-race', 'ledger');
+    return e;
+  };
+
+  // ── Records of one attempt: chain, decision anchor, transitions, ledger agreement ───────────
+  const rawRecords = (id) => {
     const d = attemptDir(id);
     if (!existsSync(d)) fail('journal-unknown-attempt', id);
     const files = readdirSync(d).filter(f => /^\d{3}-[a-z-]+\.json$/.test(f)).sort();
     let prev = null;
     return files.map((f, i) => {
       if (!f.startsWith(String(i).padStart(3, '0'))) fail('journal-gap', `${id} ${f}`);
-      let rec; try { rec = JSON.parse(readFileSync(join(d, f), 'utf8')); } catch { fail('journal-corrupt', `${id} ${f}`); }
-      if (rec.prev !== prev || rec.attemptId !== id || rec.environment !== environment) fail('journal-chain', `${id} ${f}`);
-      // The intent is anchored in the decision file, written exclusively before it: editing the
-      // intent and appending to it cannot re-anchor the chain.
+      const rec = readJson(join(d, f), 'journal-corrupt', `${id} ${f}`);
+      if (rec.prev !== prev || rec.attemptId !== id || rec.environment !== environment || `${String(i).padStart(3, '0')}-${rec.stage}.json` !== f) fail('journal-chain', `${id} ${f}`);
+      // The intent is anchored in the decision file, written exclusively before it.
       if (i === 0) {
-        let anchor; try { anchor = JSON.parse(readFileSync(join(dir, 'decisions', rec.decisionId), 'utf8')); } catch { fail('journal-chain', `${id} has no decision anchor`); }
+        const anchor = readJson(join(dir, 'decisions', String(rec.decisionId)), 'journal-chain', `${id} has no decision anchor`);
         if (anchor.attemptId !== id || anchor.intentSha256 !== digestOf(rec)) fail('journal-chain', `${id} intent does not match its decision anchor`);
       }
       prev = digestOf(rec);
       return rec;
     });
   };
+  const records = (id, entries = ledger()) => {
+    const recs = rawRecords(id);
+    const tp = transitionProblems(id, recs, environment);
+    if (tp.length) fail('journal-transition', `${id}: ${tp.join('; ')}`);
+    const mine = entries.filter(e => e.attemptId === id);
+    const intentEntry = mine.filter(e => e.kind === 'intent'); const terminalEntry = mine.filter(e => e.kind === 'terminal');
+    if (intentEntry.length !== 1 || intentEntry[0].recordSha256 !== digestOf(recs[0])) fail('journal-ledger', `${id} intent is not the ledger's`);
+    const terminal = recs.find(r => r.stage === 'terminal');
+    if (terminal ? terminalEntry.length !== 1 || terminalEntry[0].recordSha256 !== digestOf(terminal) : terminalEntry.length) fail('journal-ledger', `${id} terminal is not the ledger's`);
+    return recs;
+  };
+
+  const statusOf = (id, entries) => {
+    const recs = records(id, entries);
+    const terminal = recs.find(r => r.stage === 'terminal');
+    return { id, sequence: recs[0].sequence, operation: recs[0].operation, decisionId: recs[0].decisionId, intent: recs[0], terminal: terminal || null,
+      status: terminal ? terminal.status : 'unresolved', resolvedBy: terminal?.resolvedBy || null };
+  };
+  const status = id => statusOf(id, ledger());
+  // In attempt-sequence order. Every attempt directory must be in the ledger and the sequence must
+  // be 1..n without gaps or repeats; the ledger must name no attempt that is missing.
+  const attempts = () => {
+    const entries = ledger();
+    const ids = readdirSync(join(dir, 'attempts')).filter(f => ID.test(f));
+    const all = ids.map(id => statusOf(id, entries)).sort((x, y) => x.sequence - y.sequence);
+    for (const e of entries) if (!ids.includes(e.attemptId)) fail('journal-ledger', `ledger names a missing attempt ${e.attemptId}`);
+    all.forEach((a, i) => { if (a.sequence !== i + 1) fail('journal-sequence', `${a.id} has sequence ${a.sequence}, expected ${i + 1}`); });
+    return all;
+  };
+  // Attempts that block: never finished, or finished `failed` and not yet resolved by a later
+  // verified attempt whose founder decision named them.
+  const blockingOf = (all) => {
+    const resolved = new Set(all.filter(a => a.status === 'verified').flatMap(a => a.intent.resolves || []));
+    return all.filter(a => a.status === 'unresolved' || (a.status === 'failed' && !resolved.has(a.id)));
+  };
+  const blocking = () => blockingOf(attempts());
 
   const append = (id, stage, body, token) => {
-    if (!/^[a-z-]+$/.test(stage)) fail('journal-stage', stage);
+    if (!STAGES.includes(stage) || stage === 'intent') fail('journal-stage', stage);
     const existing = records(id);
     if (existing.some(r => r.stage === 'terminal')) fail('journal-closed', id);
     if (token !== existing[0].token) fail('journal-fence', 'token does not own this attempt');
-    if (stage !== 'reconcile' && stage !== 'terminal' && currentLock()?.token !== token) fail('journal-fence', 'lock no longer held by this attempt');
+    if (currentLock()?.token !== token) fail('journal-fence', 'lock no longer held by this attempt');
     const rec = { environment, attemptId: id, seq: existing.length, stage, at: new Date().toISOString(), prev: digestOf(existing[existing.length - 1]), ...body };
+    const tp = transitionProblems(id, [...existing, rec], environment);
+    if (tp.length) fail('journal-transition', `${id}: ${tp.join('; ')}`);
     if (!writeExclusive(join(attemptDir(id), `${String(existing.length).padStart(3, '0')}-${stage}.json`), `${stableJson(rec)}\n`)) fail('journal-race', id);
     return rec;
   };
 
-  const currentLock = () => { try { return JSON.parse(readFileSync(lockPath, 'utf8')); } catch { return null; } };
-
-  const status = (id) => {
-    const recs = records(id);
-    const terminal = recs.find(r => r.stage === 'terminal');
-    return { id, operation: recs[0].operation, decisionId: recs[0].decisionId, intent: recs[0], terminal: terminal || null,
-      status: terminal ? terminal.status : 'unresolved', resolvedBy: terminal?.resolvedBy || null };
-  };
-  // Chronological by the intent's millisecond timestamp (attempts are serialized by the lock); the
-  // id breaks exact ties. The id alone has one-second precision before its random suffix.
-  const attempts = () => readdirSync(join(dir, 'attempts')).filter(f => ID.test(f)).map(status)
-    .sort((x, y) => String(x.intent.at).localeCompare(String(y.intent.at)) || x.id.localeCompare(y.id));
-  // Attempts that block: never finished, or finished `failed` and not yet resolved by a later
-  // attempt whose founder decision named them.
-  const blocking = () => {
-    const all = attempts();
-    const resolved = new Set(all.filter(a => a.status === 'verified').flatMap(a => a.intent.resolves || []));
-    return all.filter(a => a.status === 'unresolved' || (a.status === 'failed' && !resolved.has(a.id)));
-  };
-
   return Object.freeze({
     environment, dir, records, status, attempts, blocking, currentLock,
-    // Reserve: lock, then decision, then intent. Any failure leaves no half-taken lock behind.
-    reserve({ decisionId, operation, resolves = [], intent }) {
+    ledgerHead() { const all = ledger(); return all.length ? { n: all.length, sha256: digestOf(all[all.length - 1]) } : { n: 0, sha256: null }; },
+    // Reserve: lock; then, under the lock, blockers and the caller's prerequisites; then the
+    // decision; then the intent and its ledger entry. Any failure leaves no lock behind.
+    reserve({ decisionId, operation, resolves = [], intent, underLock = null }) {
       if (!ID.test(decisionId)) fail('journal-id', decisionId);
-      const blockers = blocking().filter(a => !(a.status === 'failed' && resolves.includes(a.id)));
-      if (blockers.length) fail('journal-unresolved', blockers.map(a => `${a.id} ${a.status}`).join(', '));
       const attemptId = `${new Date().toISOString().replace(/[-:.]/g, '').slice(0, 15)}-${operation}-${randomBytes(6).toString('hex')}`;
       const token = randomBytes(24).toString('hex');
       if (!writeExclusive(lockPath, stableJson({ token, attemptId, operation }))) fail('journal-locked', currentLock()?.attemptId || 'unknown holder');
       try {
-        const rec = { environment, attemptId, seq: 0, stage: 'intent', at: new Date().toISOString(), prev: null, token, decisionId, operation, resolves, ...intent };
+        const all = attempts();
+        const blockers = blockingOf(all).filter(a => !(a.status === 'failed' && resolves.includes(a.id)));
+        if (blockers.length) fail('journal-unresolved', blockers.map(a => `${a.id} ${a.status}`).join(', '));
+        if (underLock) underLock(Object.freeze({ attempts: all }));
+        const rec = { environment, attemptId, seq: 0, stage: 'intent', at: new Date().toISOString(), prev: null, token, decisionId, operation,
+          sequence: all.length + 1, resolves, ...intent };
         if (!writeExclusive(join(dir, 'decisions', decisionId), stableJson({ attemptId, intentSha256: digestOf(rec) }))) fail('journal-decision-consumed', decisionId);
         mkdirSync(attemptDir(attemptId));
         if (!writeExclusive(join(attemptDir(attemptId), '000-intent.json'), `${stableJson(rec)}\n`)) fail('journal-race', attemptId);
+        ledgerAppend('intent', attemptId, rec);
       } catch (e) {
         if (currentLock()?.token === token) unlinkSync(lockPath);
         throw e;
@@ -114,13 +218,14 @@ export function openJournal(dir, { environment }) {
       return { attemptId, token };
     },
     append,
+    observe: (id, body, token) => append(id, 'observation', body, token),
     // Terminal: verified and not-applied release the lock; failed releases it but keeps blocking
     // until a founder decision names the attempt. Unknown outcomes are never terminal.
     finish(id, status, body, token, { resolvedBy = null } = {}) {
       if (!TERMINAL_ALL.includes(status)) fail('journal-status', status);
       const rec = append(id, 'terminal', { status, resolvedBy, ...body }, token);
-      const lock = currentLock();
-      if (lock?.token === token) unlinkSync(lockPath);
+      ledgerAppend('terminal', id, rec);
+      if (currentLock()?.token === token) unlinkSync(lockPath);
       return rec;
     },
     receipt(id) {
@@ -130,5 +235,21 @@ export function openJournal(dir, { environment }) {
     },
     // For a token-less reconcile after a crash: the intent holds the token of the dead process.
     tokenOf(id) { return records(id)[0].token; },
+    // A lock whose attempt never wrote an intent (the process died between steps 1 and 4) has
+    // launched nothing and can be cleared, as can the lock of an attempt that is already terminal
+    // (the process died after its terminal record). Any other lock is resolved by reconcile.
+    breakStaleLock(attemptId) {
+      const lock = currentLock();
+      if (!lock || lock.attemptId !== attemptId) fail('journal-lock-not-held', attemptId);
+      if (existsSync(attemptDir(attemptId)) && !status(attemptId).terminal) fail('journal-lock-live', `${attemptId} has an unfinished intent: reconcile it`);
+      unlinkSync(lockPath);
+      return true;
+    },
+    // Burns a decision on this machine before any use (a decision already used is already burnt).
+    revoke(decisionId) {
+      if (!ID.test(decisionId)) fail('journal-id', decisionId);
+      if (!writeExclusive(join(dir, 'decisions', decisionId), stableJson({ revoked: true, at: new Date().toISOString() }))) fail('journal-decision-consumed', decisionId);
+      return true;
+    },
   });
 }

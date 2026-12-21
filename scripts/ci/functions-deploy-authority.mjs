@@ -78,7 +78,7 @@ export function verifyDecision(text, { anchor, environment, now, expected }) {
   if (p.project.id !== PROJECT.id || p.project.number !== PROJECT.number || p.region !== REGION) fail('authority-scope');
   const bound = {
     controller: [['sha256', H64]], main: [['commit', H40], ['tree', H40]], plan: [['path', null], ['blob', H40], ['pr', 'int']],
-    sourceEvidence: [['pr', 'int'], ['head', H40]], artifact: [['manifestSha256', H64]], inventory: [['beforeSha256', H64]], delta: [['sha256', H64]],
+    sourceEvidence: [['pr', 'int'], ['head', H40]], artifact: [['manifestSha256', H64], ['dependenciesSha256', H64]], inventory: [['beforeSha256', H64]], delta: [['sha256', H64]],
   };
   for (const [field, keys] of Object.entries(bound)) {
     exact(p[field], keys.map(k => k[0]), field);

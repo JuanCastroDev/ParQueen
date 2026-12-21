@@ -70,7 +70,7 @@ describe('T05 founder authority at the runner', () => {
   it('consumes a decision once: a restored identical state cannot reuse it', async () => {
     let n = 0;
     const base = fakeGithub(repo, clock);
-    const flaky = async (p) => (p.endsWith('/branches/main') && ++n === 2 ? { status: 503, date: new Date(t).toUTCString(), body: null } : base(p));
+    const flaky = async (p) => (p.endsWith('/ParQueen/branches/main') && ++n === 2 ? { status: 503, date: new Date(t).toUTCString(), body: null } : base(p));
     const s = setup({ github: flaky });
     const p = proof();
     const ins = await R.inspect(inputA({ deviceProof: p }), s.deps); n = 0;
@@ -104,7 +104,7 @@ describe('T05 founder authority at the runner', () => {
   it('refuses when the decision expires between preparation and dispatch', async () => {
     let calls = 0;
     const base = fakeGithub(repo, clock);
-    const s = setup({ github: async (p) => { if (p.endsWith('/branches/main') && ++calls === 2) t += 3 * 60 * 1000; return base(p); } });
+    const s = setup({ github: async (p) => { if (p.endsWith('/ParQueen/branches/main') && ++calls === 2) t += 3 * 60 * 1000; return base(p); } });
     const p = proof();
     const ins = await R.inspect(inputA({ deviceProof: p }), s.deps); calls = 0;
     const decision = signDecision(ins.expected, key, { now: t, lifetimeMs: 2 * 60 * 1000 }).text;
@@ -113,3 +113,16 @@ describe('T05 founder authority at the runner', () => {
   }, 60000);
 });
 
+describe('G05 round 2: a decision can be revoked before use', () => {
+  it('revoke burns the decision in this journal; executing it then refuses without a launch', async () => {
+    const s = setup(); const p = proof();
+    const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+    const signed = signDecision(ins.expected, key, { now: t });
+    const out = [];
+    expect(await R.main(['revoke', '--decision-id', signed.payload.decisionId], { deps: s.deps, print: x => out.push(x) })).toBe(0);
+    expect(JSON.parse(out[0])).toMatchObject({ status: 'revoked', scope: 'this machine only (FD-G2)' });
+    expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision: signed.text }, s.deps))).toBe('journal-decision-consumed');
+    expect(s.launch.calls.length).toBe(0);
+    expect(await R.main(['revoke', '--decision-id', 'not-a-uuid'], { deps: s.deps, print: () => {} })).toBe(1);
+  }, 60000);
+});
