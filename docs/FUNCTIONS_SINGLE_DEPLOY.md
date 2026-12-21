@@ -1,199 +1,88 @@
 # Single-function Cloud Functions deployment
 
-Status: **candidate, not approved.** It does not lift the backend deployment HOLD. A deploy
-still needs a founder-approved HOLD exception that names the plan.
+Status: **remediation candidate, not approved.** Production execution is disabled in code
+(`PRODUCTION_EXECUTION_ENABLED = false` in `scripts/ci/functions-deploy-policy.mjs`) until the
+founder decides FD-G1 to FD-G4 below. Nothing here lifts the backend deployment HOLD.
 
-## What it is
+Two operations exist, in this order only:
 
-- **`scripts/ci/functions-single-deploy.mjs`** is the only sanctioned way to
-  deploy a Cloud Function. It validates a reviewed plan, builds the CLI command itself, runs
-  it, and verifies the result.
-- **`scripts/ci/functions-deploy-session-guard.mjs`** is registered in the
-  default `firebase.json` predeploy list. Any Functions deploy from the default configuration
-  that the runner did not start fails before upload.
-- **Plans** live in `scripts/ci/functions-deploy-plans/<date>-<function>.json`. They are reviewed
-  and merged like code, so a plan exists only once it is on `main` with founder evidence.
-- **`scripts/ci/functions-deploy-live.mjs`** holds the read-only production adapters (live
-  inventory and live env), and **`scripts/ci/functions-deploy-discover.cjs`** reads the
-  endpoints that the source on disk declares.
-- **`scripts/ci/deploy-surface-check.mjs`** runs in every PR gate. It pins the parts of the
-  deploy surface that live outside `scripts/ci/` (see "Provenance").
+| Operation | Function | What it may change | Prerequisites |
+|---|---|---|---|
+| **A** | `sendMessage` | Replace the denied revision with main's source: App Check enforced, max 20 instances, `parqueen-user` service account, product access, the transactional account-deletion fence, authentication, moderation and membership checks. | Physical iPhone TestFlight App Check proof (≤ 7 days old), A plan, A founder decision with its own HOLD exception. |
+| **B** | `generateSmartReplies` | Replace the denied revision with the retired handler: authentication and product access, then `{ replies: [] }`. Max 20 instances, `parqueen-ai` service account. The `GEMINI_API_KEY` binding is the only removal allowed. | A verified **A** receipt in the same environment's journal, A still exactly as receipted on a fresh read, B plan, B founder decision with its own HOLD exception. |
 
-This builds on the Stage A handoff runner (`scripts/ci/parqueen-handoff-runner.mjs`). It reuses
-the same one-time loopback nonce consumed by a predeploy hook, the same pinned Firebase CLI
-(15.31.0, no shell) and the same exact `FOUNDER GO` authorization line. The Stage A runner keeps
-its own manifest and configuration and is unchanged.
+An A decision never authorizes B, and B never runs first. A `generateSmartReplies` that is still
+at its recorded denied starting revision is the expected pending state after A. It does not
+invalidate A. Any other change to it, any other denied state, and any change anywhere else
+fails A.
 
-## Plan (`parqueen-functions-single-deploy-plan/v1`)
+## Components (one framework)
 
-| Field | Meaning |
+| File | Role |
 |---|---|
-| `project`, `region`, `codebase` | Exactly `parkqueen-46475363-ccf36`, `us-central1`, `default` |
-| `function` | One plain function id. Never `default`, `functions`, a list, a group or a prefix. |
-| `functionsTree` | `git rev-parse HEAD:functions` of the main commit that will deploy |
-| `expectedHash` | The `firebase-functions-hash` label the deploy must produce. It is predicted from the on-disk upload, the live environment and the declared secrets. |
-| `current` | The target's live hash and revision before the deploy. A plan written against a different live state is refused. |
-| `runtime` | Every runtime field the target must have **after** the deploy: service account, memory (MiB), CPU (vCPU), timeout (seconds), min/max instances, concurrency, ingress, secrets (`KEY@version`), env keys, env digest. A field the source leaves unset is written as `null`. |
-| `inventory` | The live function count and a digest of the names (the other functions must stay identical) |
-| `founderEvidence` | `{pr, head, base, tree}` of the PR that merged the plan. It is verified with the same public verifier as the PR gate, against the trust anchor on the deploying commit. |
-| `holdException` | The founder's HOLD-exception reference for this one operation |
+| `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `status`. A bare or invalid invocation prints usage and exits 2. |
+| `scripts/ci/functions-deploy-policy.mjs` | The reviewed A/B policy: project and number, region, denied hashes and revisions, source invariants, runtime, required tests, toolchain digests, environment allowlist and refused variables, and limits. |
+| `scripts/ci/functions-deploy-artifact.mjs` | Sealed manifest from main's Git blobs, the disposable workspace, the lockfile-exact install check, the CLI source hash and the upload-zip comparison. |
+| `scripts/ci/functions-deploy-authority.mjs` | **Verification only.** It checks founder deployment decisions and device proofs against the existing trust anchor. It never signs. |
+| `scripts/ci/functions-deploy-journal.mjs` | Durable journal: single-use decisions, project-wide lock with fencing, hash-chained records anchored in the decision file, and unresolved attempts that block. |
+| `scripts/ci/functions-deploy-live.mjs` | Read-only GET adapters: a strict, complete, fully qualified, stable production inventory, plus upload linkage through build and storage. |
+| `scripts/ci/functions-deploy-discover.cjs` | Offline discovery of the endpoints the sealed workspace declares, with raw region and options. |
+| `scripts/ci/functions-deploy-session-guard.mjs` | Predeploy hook in the default `firebase.json`. It refuses any Functions deploy the runner did not start. This is a consistency check, **not** authority (see T13). |
+| `scripts/ci/deploy-surface-check.mjs` | PR-gate pin check for every tracked file that can register or scope a deploy. |
 
-## What the runner refuses before the CLI runs
+The legacy Stage A handoff runner and its manifest are unchanged. They name neither function, and
+a policy test keeps it that way.
 
-- input other than `{root, plan}`, or a plan outside the plan directory;
-- a checkout that is a link or junction, is dirty, or has untracked or ignored files in the
-  upload (the CLI uploads what is on disk, not what is committed);
-- `HEAD` not equal to local `main` and `origin/main`; a plan or `firebase.json` that differs
-  from `HEAD`;
-- a project absent from `.firebaserc`, a different region, or a different `functions/` tree;
-- a `firebase.json` with any functions codebase other than the single `default` one (CLI
-  15.31.0 treats a selector that names a codebase as the whole codebase);
-- founder evidence whose PR head is absent locally or has a different `functions/` tree from
-  the one being deployed (tree equality, not ancestry, so squash merges still bind);
-- a target that matches zero or several discovered endpoints (prefix and group rules of CLI
-  15.31.0);
-- source-declared options for the target that differ from the plan;
-- a live inventory that differs in count or names, or a live target whose hash, revision, env
-  keys or env digest differ;
-- a live target that is not `ACTIVE`, serves split traffic, or whose live env does not match its
-  own recorded env digest;
-- any function currently serving a refused revision, on any traffic share;
-- dotenv files in the upload that, loaded by the pinned CLI's own loader, give env keys or an
-  env digest different from the plan (the CLI deploys and hashes that env, not the live env);
-- a predicted hash that differs from `expectedHash`;
-- an `expectedHash` on the refusal list (`sendMessage` `7bf241d5…` and `generateSmartReplies`
-  `f19ec110…`);
-- the waitlist anti-downgrade guard refusing;
-- founder evidence that is missing or rejected;
-- an approval line different from the one printed, or a CLI version other than 15.31.0.
+## How an operation runs
 
-**Approval binds the plan and the live state.** The printed line is
-`FOUNDER GO <project> functions:<id> <head> plan:<16 hex> live:<16 hex>`: the first 16 hex of
-the plan file's sha256 and of the before-inventory's sha256. Editing the plan, or any live
-change between `prepare` and `execute` (a revision, hash, traffic or runtime field of any
-function), changes the line, so an earlier approval no longer matches and the run is refused.
+1. **Inspect** (read-only): `node scripts/ci/functions-single-deploy.mjs inspect --operation A --plan scripts/ci/functions-deploy-plans/operation-a.json --plan-pr <N> [--device-proof proof.json]`
+   - Refuses ambient credentials and overrides by name (`FIREBASE_*`, `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`, proxies, `NODE_OPTIONS`, CA overrides, `XDG_CONFIG_HOME`, `GH_HOST`, the session variable), before any read.
+   - Verifies the pinned Node and Firebase CLI by content digest, not version.
+   - Resolves `main` from GitHub and fetches it from the canonical public URL into the runner's own cache. Replacement objects are ignored, the tree must match, and the clock must agree with GitHub's.
+   - Verifies the controller files and trust anchor against the bytes on main.
+   - Verifies the source PR and the plan PR separately: merged into main, head unchanged, required checks green, critical paths classified, founder evidence verified by the existing verifier, and every changed path identical on main.
+   - Seals the functions workspace from main's blobs into a fresh directory, installs exactly the lockfile with scripts disabled, runs offline discovery, and checks the source invariants and required test files.
+   - Reads the complete production inventory twice and requires it to be stable. Then it checks the exact start state and the prerequisites, and prints the readable delta and the decision fields to sign.
+2. **Decision** (outside the runner): the founder signs a `parqueen-founder-deploy-decision/v1` binding every identity printed by inspect, plus a HOLD exception clause for that operation. The runner cannot sign. Signing for this purpose is **FD-G1**.
+3. **Execute**: `execute` with `--decision decision.json`. It redoes every inspect check and verifies the decision, then reserves the attempt in the journal, which consumes the decision and takes the lock. It rechecks main, the decision's expiry, the inventory and the workspace. Then it launches the pinned CLI with exactly `deploy --project parkqueen-46475363-ccf36 --only functions:<id> --non-interactive`, an allowlisted environment and a one-time session the hook must consume.
+4. **Outcome**: a stable after-read decides.
+   - No change and the CLI exited: `not-applied`.
+   - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
+   - Anything else: `failed`. A failed attempt blocks the next operation until a later founder decision names it in `resolves`.
+   - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
+5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the CLI is no longer running) is required.
 
-The command is always `firebase deploy --project <project> --only functions:<id> --non-interactive`.
+`status` prints the journal: attempts, what blocks and the lock holder.
 
-## After the CLI
+## Simulation
 
-The runner reads the full live inventory again and writes a receipt. **VERIFIED** only if all
-of these hold:
+The test fixtures run the same runner end to end. They use disposable Git repositories, an
+ephemeral anchor and keys, a fake cloud reached through the real GET adapter, and a fake CLI that
+runs the workspace's real hook and deploys with an independent label and zip oracle.
+Simulation uses its own journal (`journal-simulation`, environment marker). Its receipts, keys
+and decisions can never satisfy production: the environment is bound into every decision, proof
+and journal record, and production verifies against the anchor on main.
 
-- the CLI exited 0;
-- the predeploy hook consumed the session;
-- no function was added or removed;
-- every other function is identical in every recorded field;
-- the target has the planned hash, a new revision, state `ACTIVE`, exactly the planned
-  runtime fields, and serves 100% of traffic from that new revision;
-- no other function's traffic changed.
+## Founder decisions this candidate cannot make (production stays disabled)
 
-Anything else is **FAIL**: stop and escalate. The receipt records digests of both inventories.
+- **FD-G1 · Deployment signing.** Whether the existing founder key may sign `functions-deploy-go` decisions and device proofs, or another approval channel is used. No new signer and no trust-anchor change were made.
+- **FD-G2 · Shared durable store.** The journal is a local filesystem store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. Exclusion across machines needs a shared store with conditional writes, which is new infrastructure.
+- **FD-G3 · Independent runner trust.** The runner checks its own files against main. A protected execution environment that is independent of the checkout would be new infrastructure.
+- **FD-G4 · IAM.** Today any principal with deploy rights can bypass the runner. Restricting the deploy identity and adding audit alerting are IAM and cloud changes.
+- **FD-G5 · Legacy route.** Keep, retire, or bring the Stage A handoff route under the same journal.
 
-A failed CLI run, an interrupted run (the launcher throws) and a partial deploy still produce a
-receipt: the runner always reads the after-inventory and lists every change, and marks the run
-unverified. If the after-inventory cannot be read, the receipt says so and the live inventory
-must be checked by hand before anything else. Any function left serving a refused revision
-(`sendmessage-00010-ney`, `generatesmartreplies-00015-qeb`) is a problem in the receipt.
+## Tests
 
-## Production adapters (read-only)
+`.github/workflows/pr-gate.yml`, step **DEPLOY GUARD**, runs every suite below, with the signing
+variable forced empty:
 
-| Adapter | Source | Fails closed on |
-|---|---|---|
-| `listFunctions` | Cloud Functions v2 `functions.list` for `locations/-` (every page), plus Cloud Run `services.get` for each function's service | unreachable locations, a duplicate id, pagination that does not end, non-GEN_2, a missing field, a function and service that disagree, a service whose observed generation lags or that is reconciling, traffic that does not sum to 100 or that cannot be resolved to a revision, an unknown memory or CPU unit |
-| `liveEnv` | Cloud Functions v2 `functions.get` | a record for a different function or region |
-| `discover` | `functions-deploy-discover.cjs`, run in a child process with a minimal environment against the on-disk `functions/` | a load error, or no endpoints |
-| HTTP client | the pinned CLI's own client and the founder's CLI login | any host other than `cloudfunctions.googleapis.com` and `run.googleapis.com`, any non-https URL, any non-GET request, a CLI that is not 15.31.0 |
+- `functions-single-deploy*.test.mjs`: lifecycle and T03–T13.
+- `functions-deploy-policy.test.mjs`: T09, T13 and T15.
+- `functions-deploy-artifact.test.mjs`: T01 and T02.
+- `functions-deploy-authority.test.mjs`: T05 and T06.
+- `functions-deploy-journal.test.mjs`: T12, including a multi-process race.
+- `functions-deploy-live.test.mjs`: T10.
+- `deploy-surface-check.test.mjs`: T14.
+- the waitlist guard tests.
 
-**Hash inputs.** CLI 15.31.0 hashes `sha1(sourceHash + sha1(env) + sha1(secretVersions))`.
-The env it hashes is the live env without platform-set keys, and it **includes**
-`FIREBASE_CONFIG` and `GCLOUD_PROJECT`. The user env recorded in plans and rows excludes those
-two. `liveEnv` therefore returns the hashed env; `envKeys` and `envDigest` describe the user env.
-
-**Read-only verification against production (2026-12-19).**
-- The adapters listed 53 functions, all ACTIVE, GEN_2, with a hash label and one serving
-  revision each.
-- Each target's row matched its live configuration.
-- From the exact deployed source trees, the hash prediction reproduced both live hashes
-  (`sendMessage` and `generateSmartReplies`) bit for bit.
-- Both of those functions currently serve a refused revision. That is expected, and it is why
-  `prepare` today refuses any plan until they are replaced.
-
-`prepare` performs no write. A dry run of `prepare` for a real plan is still required before
-first use, together with the HOLD exception.
-
-## Provenance (Option 1)
-
-Every file under `scripts/ci/` is provenance-critical, so the guard, its adapters, the plans
-and the pins change only with founder evidence. Four inputs that register or scope the guard
-live elsewhere and are pinned in `scripts/ci/deploy-surface-pins.json`:
-- `firebase.json` without its `hosting` key;
-- every other root `firebase.*.json`, also without `hosting` (an alternate configuration is
-  how a deploy skips the predeploy hooks);
-- `.firebaserc`;
-- `scripts/release-preflight/waitlist-deploy-guard.mjs`.
-
-The PR gate runs `deploy-surface-check.mjs` on every PR. A change to any of those inputs fails
-the gate unless the pins change in the same PR, which makes the change provenance-critical.
-Hosting-only `firebase.json` edits are not pinned, so the narrow Hosting route and both
-exact-SHA Hosting baselines are unaffected. The guard's tests run in the gate for every
-`scripts/ci/` or Functions change.
-
-## Threat analysis
-
-This guard prevents **accidental** expansion of a deploy. It does not prevent a **deliberate**
-bypass by someone who holds deploy permissions: that is an IAM question (below).
-
-**Prevented (accidental expansion):**
-- `firebase deploy` and `--only functions` or `functions:default` from the default
-  configuration;
-- `npm run deploy` in `functions/` (whose script is `firebase deploy --only functions`);
-- `--except hosting`;
-- a mistyped or extra selector, since the runner builds the only selector;
-- a stale or other branch, uncommitted or untracked files, a moved `main`, or a wrong project;
-- redeploying a contained revision.
-
-**Not prevented. These are deliberate bypasses by a principal who holds deploy permissions:**
-
-| Path | Why the guard cannot stop it |
-|---|---|
-| `firebase deploy --config other.json` | The CLI runs only the predeploy hooks of the configuration it loads. Committing such a file with a `functions` section fails the deploy-surface check, but a file that is never committed is not seen. |
-| Setting the session variable by hand | The nonce is single-use, expires, and is accepted only by the runner process that minted it. A same-user process that reads a live runner's environment during its window could still race it. |
-| `gcloud functions deploy`, `gcloud run deploy`, the Cloud Functions or Cloud Run APIs, the console | No Firebase hook runs |
-| `gcloud run services update-traffic` to an old revision | It changes serving without a deploy. Old revisions are retained. |
-| Another Firebase CLI version or a modified CLI | It would still run the default hook, but nothing binds the selector |
-
-**The predeploy hook never sees `--only`.** CLI 15.31.0 gives hooks only `GCLOUD_PROJECT`,
-`PROJECT_DIR` and `RESOURCE_DIR`. The hook proves only that a live runner session launched the
-deploy for this project, checkout, commit, configuration and upload bytes. Exact-target
-enforcement is the runner building the argument list.
-
-## IAM (assessed separately; not changed)
-
-Deliberate bypass can be prevented only by limiting who can deploy:
-- a dedicated deployer service account holding the deploy roles;
-- people holding no direct deploy roles;
-- an Organization Policy or Cloud Audit Logs alerting on any
-  `google.cloud.functions.v2.FunctionService.UpdateFunction` or Cloud Run
-  `ReplaceService`/`UpdateService` not attributable to a recorded receipt.
-
-These are founder decisions outside this change.
-
-## Recovery without restoring contained behaviour
-
-- **Never** route traffic to, or redeploy, a revision whose hash is on the refusal list.
-- If the new revision misbehaves, deploy a corrected reviewed commit through a new plan.
-- To take a function out of service, merge a reviewed change setting
-  `ingressSettings: 'ALLOW_INTERNAL_ONLY'` and deploy it through a plan. Old clients then get
-  an error and nothing is processed.
-- Direct traffic or ingress edits are not part of this procedure: they drift from the recorded
-  source and bypass the receipt.
-
-## Interactions
-
-- **Narrow client releases** (`scripts/ci/release-exact-sha.mjs`) forbid changes to
-  `scripts/release-preflight/` and to `firebase.json` beyond hosting headers, relative to a
-  production baseline. A narrow Hosting release is cut from its baseline, so this main-line
-  change is not part of one.
-- **Founder evidence** expires after 30 days (`MAX_EVIDENCE_LIFETIME_MS`). A plan deployed
-  later needs fresh evidence.
+`node scripts/ci/deploy-surface-check.mjs --print` regenerates the pins for a reviewed change.

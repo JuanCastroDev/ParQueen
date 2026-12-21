@@ -1,0 +1,121 @@
+// Part of the Functions deploy runner suite (T11, T13, pure helpers); shared header as in functions-single-deploy.test.mjs.
+// Functions deploy runner: the A→B lifecycle and the adversarial cases (T03-T09, T11-T13).
+// Every case runs against disposable standalone repositories, ephemeral keys and a fake cloud
+// reached through the runner's real GET adapter. Nothing here touches the network or production.
+import { describe, it, expect, beforeAll, vi } from 'vitest';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import * as P from './functions-deploy-policy.mjs';
+import * as R from './functions-single-deploy.mjs';
+import { openJournal } from './functions-deploy-journal.mjs';
+import {
+  makeKey, buildCanonical, fakeCloud, defaultFleet, fakeCli, fakeGithub, simDeps, signDecision, signDeviceProof, functionsFiles,
+  readRepo, tmp, g, storedZip, walkUpload, PID,
+} from './functions-deploy-fixtures.mjs';
+
+vi.setConfig({ testTimeout: 120000 });
+const key = makeKey();
+const t0 = Date.now();
+let t = t0;
+const clock = () => t;
+let repo;
+beforeAll(() => { repo = buildCanonical({ key, now: t0 }); }, 120000);
+
+const inputA = (o = {}) => ({ operation: 'A', plan: repo.planA, planPr: 11, deviceProof: null, ...o });
+const inputB = (o = {}) => ({ operation: 'B', plan: repo.planB, planPr: 12, deviceProof: null, ...o });
+function setup(o = {}) {
+  t = o.now ?? t0;
+  const cloud = o.cloud || fakeCloud(o.fleet);
+  const launch = o.launch || fakeCli(cloud, o.behaviour);
+  const deps = simDeps({ repo: o.repo || repo, cloud, key, clock, launch, github: o.github, stateDir: o.stateDir, overrides: o.overrides });
+  return { cloud, launch, deps };
+}
+const proof = () => signDeviceProof(key, { now: t }).text;
+async function runA(s, { deviceProof = proof(), sign = exp => signDecision(exp, key, { now: t }).text, input = inputA } = {}) {
+  const ins = await R.inspect(input({ deviceProof }), s.deps);
+  return R.execute({ ...input({ deviceProof }), decision: sign(ins.expected) }, s.deps);
+}
+async function runB(s, { sign = exp => signDecision(exp, key, { now: t }).text } = {}) {
+  const ins = await R.inspect(inputB(), s.deps);
+  return R.execute({ ...inputB(), decision: sign(ins.expected) }, s.deps);
+}
+async function refusal(promise) {
+  try { await promise; } catch (e) { return e.code; }
+  throw new Error('expected a refusal');
+}
+const snapshotOf = async s => (await s.deps.live.stableSnapshot()).snapshot;
+const fnRow = (snap, id) => snap.functions.find(f => f.id === id);
+const stages = (deps, id) => openJournal(join(deps.stateDir, 'journal-simulation'), { environment: 'simulation' }).records(id).map(r => r.stage);
+
+describe('T11 entry point and launch environment', () => {
+  it('exits 2 on bare, unknown or incomplete invocations', async () => {
+    const out = [];
+    for (const argv of [[], ['deploy'], ['execute', '--operation', 'A'], ['inspect', '--operation', 'A', '--plan', 'x', '--plan-pr', '01'],
+      ['inspect', '--operation', 'A', '--plan', 'x', '--plan-pr', '5', '--force'], ['status', '--attempt', 'x'], ['inspect', '--operation', 'A', '--operation', 'B', '--plan', 'x', '--plan-pr', '5']]) {
+      expect(await R.main(argv, { print: s2 => out.push(s2) })).toBe(2);
+    }
+    expect(out.every(l => l.startsWith('usage:'))).toBe(true);
+  });
+  it('refuses production execute before any read, and ambient credentials before any work', async () => {
+    const s = setup();
+    const gh = fakeGithub(repo, clock);
+    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, github: gh };
+    expect(await R.main(['execute', '--operation', 'A', '--plan', repo.planA, '--plan-pr', '11', '--decision', 'd.json'], { deps: prod, readText: () => '{}', print: () => {} })).toBe(1);
+    expect(gh.calls).toEqual([]);
+    for (const k of ['FIREBASE_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS', 'NODE_OPTIONS', 'HTTPS_PROXY', 'FIREBASE_FUNCTIONS_V2_URL', 'PARQUEEN_FUNCTIONS_DEPLOY_SESSION', 'XDG_CONFIG_HOME']) {
+      const s2 = setup(); const gh2 = fakeGithub(repo, clock); s2.deps.github = gh2; s2.deps.env = { [k]: 'x' };
+      expect(await refusal(R.inspect(inputA(), s2.deps))).toBe('ambient-environment');
+      expect(gh2.calls).toEqual([]);
+    }
+  });
+  it('rebuilds the child environment from the allowlist', () => {
+    const env = R.childEnv({ SYSTEMROOT: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', FIREBASE_TOKEN: 't', NODE_OPTIONS: '--require x', HTTPS_PROXY: 'http://p',
+      PARQUEEN_PROVENANCE_SIGNING_KEY: 'path', GOOGLE_APPLICATION_CREDENTIALS: 'c', PATH: 'C:\\evil', FIREBASE_FUNCTIONS_V2_URL: 'https://x' }, 'C:\\node');
+    expect(Object.keys(env).sort()).toEqual(['PATH', 'SYSTEMROOT', 'USERPROFILE']);
+    expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')[0]).toBe('C:\\node');
+    expect(env.PATH).not.toContain('evil');
+  });
+  it('gives the launched CLI only the allowlist, PATH and its own session', async () => {
+    const s = setup();
+    s.deps.env = { SYSTEMROOT: 'C:\\Windows', PARQUEEN_PROVENANCE_SIGNING_KEY: 'never', TEMP: 'C:\\t' };
+    await runA(s);
+    expect(s.launch.calls[0].envKeys).toEqual(['PARQUEEN_FUNCTIONS_DEPLOY_SESSION', 'PATH', 'SYSTEMROOT', 'TEMP'].sort());
+  }, 60000);
+  it('refuses a Node executable or CLI tree that is not the pinned content', () => {
+    const dir = tmp(); const fakeNode = join(dir, 'node.exe'); writeFileSync(fakeNode, 'not node');
+    expect(() => R.verifyToolchain({ execPath: fakeNode, version: P.TOOLCHAIN.node.version })).toThrow(/toolchain-node/);
+    expect(() => R.verifyToolchain({ execPath: fakeNode, version: 'v22.0.0' })).toThrow(/toolchain-node/);
+  });
+});
+
+describe('T13 the default-config hook is a consistency check, not authority', () => {
+  it('refuses every functions deploy from the default config without a runner session', () => {
+    const env = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT || '', PROJECT_DIR: tmp(), RESOURCE_DIR: tmp(), GCLOUD_PROJECT: PID };
+    const r = spawnSync(process.execPath, [join(R.REPO_ROOT, 'scripts/ci/functions-deploy-session-guard.mjs')], { env, encoding: 'utf8' });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/Functions deploy refused/);
+  });
+  it('documents what code cannot prevent, and keeps production execution disabled', () => {
+    expect(P.PRODUCTION_EXECUTION_ENABLED).toBe(false);
+    expect(P.PRODUCTION_EXECUTION_BLOCKERS.map(b => b.slice(0, 5))).toEqual(['FD-G1', 'FD-G2', 'FD-G3', 'FD-G4']);
+    expect(P.legacyRouteProblems(JSON.parse(readRepo('scripts/ci/parqueen-handoff-release.json').toString('utf8')))).toEqual([]);
+    expect(P.legacyRouteProblems({ stages: { x: ['sendMessage'] } })).toEqual(['legacy Stage A manifest names sendMessage']);
+  });
+});
+
+describe('pure helpers', () => {
+  it('predicts the CLI label with the env in the CLI order', () => {
+    const base = { sourceHash: 'a'.repeat(40), liveHashedEnv: { FIREBASE_CONFIG: '{}', GCLOUD_PROJECT: PID } };
+    const ab = R.predictLabel({ ...base, userEnv: { A: '1', B: '2' } });
+    expect(R.predictLabel({ ...base, userEnv: { A: '1', B: '2' } })).toBe(ab);
+    expect(R.predictLabel({ ...base, userEnv: { B: '2', A: '1' } })).not.toBe(ab);
+  });
+  it('builds independent manifests identically', () => {
+    const dir = tmp(); mkdirSync(join(dir, 'a')); writeFileSync(join(dir, 'a', 'x.js'), '1');
+    expect(walkUpload(dir)).toEqual(walkUpload(dir));
+    expect(existsSync(join(dir, 'a', 'x.js'))).toBe(true);
+  });
+});
+
+

@@ -1,54 +1,72 @@
+// T14: every tracked file that can register or scope a deploy is pinned. Runs against an in-memory
+// copy of this repository's tracked deploy files; nothing on disk is edited.
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
-import { check, measure, SURFACE, PINS_FILE, PINS_SCHEMA } from './deploy-surface-check.mjs';
+import { check, measure, trackedFiles, PINS_FILE, PINS_SCHEMA, HOOK_FILES } from './deploy-surface-check.mjs';
+import { REPO_ROOT } from './functions-single-deploy.mjs';
 
-const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const PINS = JSON.parse(readFileSync(join(ROOT, PINS_FILE), 'utf8'));
-const FILES = ['firebase.json', '.firebaserc', 'scripts/release-preflight/waitlist-deploy-guard.mjs',
-  'firebase.interim-rules.json', 'firebase.ping-delete-test.json'];
-
-// A copy of this repository's deploy surface that a case can edit.
-function copy(edit = () => {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'pq-surface-'));
-  mkdirSync(join(dir, 'scripts', 'release-preflight'), { recursive: true });
-  for (const f of FILES) copyFileSync(join(ROOT, f), join(dir, f));
-  edit(dir);
-  return dir;
-}
-const editJson = (dir, f, fn) => { const j = JSON.parse(readFileSync(join(dir, f), 'utf8')); fn(j); writeFileSync(join(dir, f), JSON.stringify(j, null, 2)); };
-
-describe('deploy-surface pins', () => {
-  it('the committed pins match this repository', () => {
-    expect(check(ROOT, PINS)).toMatchObject({ ok: true, problems: [] });
-    expect(Object.keys(PINS.pins).sort()).toEqual(Object.keys(SURFACE).sort());
+const tracked = trackedFiles(REPO_ROOT);
+const readReal = p => readFileSync(join(REPO_ROOT, ...p.split('/')), 'utf8');
+const PINS = JSON.parse(readReal(PINS_FILE));
+// Only JSON and the hook files are ever read; keep an in-memory copy a case can edit.
+const BASE = new Map(tracked.filter(p => /\.json$/i.test(p) || /(^|\/)\.firebaserc$/.test(p) || HOOK_FILES.includes(p)).map(p => [p, readReal(p)]));
+function repo(edit = () => {}) {
+  const files = new Map(BASE);
+  edit({
+    set: (p, v) => files.set(p, typeof v === 'string' ? v : JSON.stringify(v, null, 2)),
+    json: (p, fn) => { const j = JSON.parse(files.get(p)); fn(j); files.set(p, JSON.stringify(j, null, 2)); },
+    del: p => files.delete(p),
   });
-  it('ignores line endings, key order and Hosting-only edits (the narrow Hosting route stays open)', () => {
-    expect(check(copy(d => writeFileSync(join(d, 'scripts/release-preflight/waitlist-deploy-guard.mjs'),
-      readFileSync(join(d, 'scripts/release-preflight/waitlist-deploy-guard.mjs'), 'utf8').replace(/\r?\n/g, '\r\n'))), PINS).ok).toBe(true);
-    expect(check(copy(d => editJson(d, 'firebase.json', j => { j.hosting.headers = [...(j.hosting.headers || []), { source: '/x', headers: [{ key: 'X-Test', value: '1' }] }]; })), PINS).ok).toBe(true);
-    expect(check(copy(d => editJson(d, '.firebaserc', j => { const p = j.projects; delete j.projects; j.projects = p; })), PINS).ok).toBe(true);
+  const list = [...new Set([...tracked.filter(p => files.has(p) || !BASE.has(p)), ...files.keys()])].filter(p => files.has(p) || !BASE.has(p));
+  return [list, p => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p); }];
+}
+const run = (edit, pins = PINS) => check(...repo(edit), pins);
+const hosting = j => (Array.isArray(j.hosting) ? j.hosting[0] : j.hosting);
+
+describe('T14 deploy surface', () => {
+  it('the committed pins match this repository exactly', () => {
+    const r = check(tracked, readReal, PINS);
+    expect(r).toMatchObject({ ok: true, problems: [] });
+    expect(Object.keys(r.got).sort()).toEqual(Object.keys(PINS.pins).sort());
+    expect(Object.keys(PINS.pins)).toContain('firebase.json');
+  });
+  it('accepts a reviewed pin update, line endings, key order and a header-only Hosting edit', () => {
+    const edited = repo(f => f.json('firebase.json', j => { j.functions.ignore = ['x']; }));
+    expect(check(...edited, PINS).ok).toBe(false);
+    expect(check(...edited, { schema: PINS_SCHEMA, pins: measure(...edited).got }).ok).toBe(true);
+    expect(run(f => f.set(HOOK_FILES[0], BASE.get(HOOK_FILES[0]).replace(/\r?\n/g, '\r\n'))).ok).toBe(true);
+    expect(run(f => f.json('.firebaserc', j => { const p = j.projects; delete j.projects; j.projects = p; })).ok).toBe(true);
+    expect(run(f => f.json('firebase.json', j => { hosting(j).headers = [...(hosting(j).headers || []), { source: '/x', headers: [{ key: 'X-T', value: '1' }] }]; })).ok).toBe(true);
   });
   it.each([
-    ['the session-guard predeploy hook is removed', d => editJson(d, 'firebase.json', j => { j.functions.predeploy = j.functions.predeploy.slice(0, 1); }), 'firebase.json#non-hosting'],
-    ['a second functions codebase is added', d => editJson(d, 'firebase.json', j => { j.functions = [j.functions, { source: 'other', codebase: 'b' }]; }), 'firebase.json#non-hosting'],
-    ['the functions source directory changes', d => editJson(d, 'firebase.json', j => { j.functions.source = 'functions-alt'; }), 'firebase.json#non-hosting'],
-    ['a project alias is added', d => editJson(d, '.firebaserc', j => { j.projects.extra = 'other-project-123'; }), '.firebaserc'],
-    ['the waitlist guard is edited', d => writeFileSync(join(d, 'scripts/release-preflight/waitlist-deploy-guard.mjs'), '// gone\n'), 'scripts/release-preflight/waitlist-deploy-guard.mjs'],
-    ['an alternate config that deploys Functions is added', d => writeFileSync(join(d, 'firebase.nohooks.json'), JSON.stringify({ functions: { source: 'functions' } })), 'firebase.*.json#non-hosting'],
-    ['an existing alternate config gains a functions section', d => editJson(d, 'firebase.interim-rules.json', j => { j.functions = { source: 'functions' }; }), 'firebase.*.json#non-hosting'],
-  ])('fails when %s', (_, edit, key) => {
-    const r = check(copy(edit), PINS);
+    ['the session hook is removed', f => f.json('firebase.json', j => { j.functions.predeploy = j.functions.predeploy.slice(0, 1); }), 'firebase.json differs from the reviewed pin'],
+    ['the hooks are reordered', f => f.json('firebase.json', j => { j.functions.predeploy = [...j.functions.predeploy].reverse(); }), 'firebase.json differs from the reviewed pin'],
+    ['a Hosting lifecycle command is added', f => f.json('firebase.json', j => { hosting(j).predeploy = ['node build.mjs']; }), 'firebase.json differs from the reviewed pin'],
+    ['a Hosting rewrite to a function is added', f => f.json('firebase.json', j => { hosting(j).rewrites = [...(hosting(j).rewrites || []), { source: '/api', function: 'sendMessage' }]; }), 'firebase.json differs from the reviewed pin'],
+    ['firebase-prod.json is added', f => f.set('firebase-prod.json', { functions: { source: 'functions' } }), 'firebase-prod.json is an unpinned deploy surface'],
+    ['deploy.json is added', f => f.set('deploy.json', { targets: ['sendMessage'] }), 'deploy.json is an unpinned deploy surface'],
+    ['a nested config/firebase.json is added', f => f.set('config/firebase.json', { functions: { source: '../functions' } }), 'config/firebase.json is an unpinned deploy surface'],
+    ['a generated config under another name is added', f => f.set('tools/generated/site.json', { functions: [{ source: 'functions', codebase: 'b' }] }), 'tools/generated/site.json is an unpinned deploy surface'],
+    ['a config hides hooks deeper down', f => f.set('tools/hooks.json', { a: { b: { postdeploy: 'node x' } } }), 'tools/hooks.json is an unpinned deploy surface'],
+    ['a project alias changes', f => f.json('.firebaserc', j => { j.projects.extra = 'other-project-123'; }), '.firebaserc differs from the reviewed pin'],
+    ['a package script gains firebase deploy', f => f.json('package.json', j => { j.scripts['ship'] = 'firebase deploy --only functions'; }), 'package.json#deploy-scripts is an unpinned deploy surface'],
+    ['the waitlist hook is edited', f => f.set(HOOK_FILES[0], '// gone\n'), `${HOOK_FILES[0]} differs from the reviewed pin`],
+    ['a pinned config is deleted', f => f.del('firebase.ping-delete-test.json'), 'firebase.ping-delete-test.json is pinned but no longer present'],
+  ])('fails when %s', (_, edit, problem) => {
+    const r = run(edit);
     expect(r.ok).toBe(false);
-    expect(r.problems).toContain(`${key} differs from the reviewed pin`);
+    expect(r.problems).toContain(problem);
   });
-  it('fails closed on unreadable files, malformed pins and unknown pins', () => {
-    expect(check(copy(d => writeFileSync(join(d, 'firebase.json'), '{ not json')), PINS).problems).toContain('firebase.json#non-hosting unreadable (invalid)');
-    expect(check(ROOT, null).ok).toBe(false);
-    expect(check(ROOT, { schema: 'other', pins: PINS.pins }).ok).toBe(false);
-    expect(check(ROOT, { schema: PINS_SCHEMA, pins: { ...PINS.pins, extra: 'x' } }).problems).toContain('unknown pin extra');
-    expect(Object.keys(measure(ROOT).got)).toHaveLength(Object.keys(SURFACE).length);
+  it('fails closed on unreadable or invalid surfaces and malformed or unknown pins', () => {
+    expect(run(f => f.set('firebase.json', '{ not json')).problems).toContain('firebase.json is not valid JSON');
+    expect(run(f => f.del(HOOK_FILES[0])).problems).toContain(`${HOOK_FILES[0]} unreadable`);
+    expect(run(undefined, null).ok).toBe(false);
+    expect(run(undefined, { schema: 'parqueen-deploy-surface-pins/v1', pins: PINS.pins }).ok).toBe(false);
+    expect(run(undefined, { schema: PINS_SCHEMA, pins: { ...PINS.pins, extra: 'x' } }).problems).toContain('extra is pinned but no longer present');
+  });
+  it('never selects untracked files: only the tracked list is measured', () => {
+    const [list, read] = repo();
+    expect(Object.keys(measure(list.filter(p => p !== 'firebase.interim-rules.json'), read).got)).not.toContain('firebase.interim-rules.json');
   });
 });

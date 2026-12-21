@@ -298,15 +298,36 @@ jobs:
         if: steps.classify.outputs.run_client == 'true' || steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true'
         run: npm ci
 
-      # The Functions deploy guard, its read-only production adapters and the deploy-surface
-      # check, all mocked (no network, no deploy). Runs for scripts/ci/ changes and for
-      # firebase.json/.firebaserc/functions changes, which are the inputs the guard checks.
+      # The Functions deploy runner (T01-T15 acceptance cases), its policy, artifact, authority,
+      # journal and read-only production adapters, and the deploy-surface check. All of it runs
+      # against disposable Git repositories, ephemeral keys and a fake cloud: no network, no
+      # deploy, no real key. The policy suite reads committed baseline blobs, so it relies on the
+      # full-history checkout above. Runs for scripts/ci/ changes and for firebase.json,
+      # .firebaserc and functions changes, which are the inputs the runner checks.
       - name: DEPLOY GUARD — Functions deploy guard tests
         if: steps.classify.outputs.run_tooling == 'true' || steps.classify.outputs.run_functions == 'true'
+        env:
+          # Never a real signing key in this step.
+          PARQUEEN_PROVENANCE_SIGNING_KEY: ''
         run: |
           # Root dependencies are already installed for FUNCTIONS; a TOOLING-only change installs them here.
           [ -f node_modules/vitest/vitest.mjs ] || npm ci
-          node node_modules/vitest/vitest.mjs run scripts/ci/deploy-surface-check.test.mjs scripts/ci/functions-single-deploy.test.mjs scripts/ci/functions-deploy-live.test.mjs scripts/release-preflight/waitlist-deploy-guard.test.mjs
+          node node_modules/vitest/vitest.mjs run \
+            scripts/ci/deploy-surface-check.test.mjs \
+            scripts/ci/functions-deploy-policy.test.mjs \
+            scripts/ci/functions-deploy-artifact.test.mjs \
+            scripts/ci/functions-deploy-authority.test.mjs \
+            scripts/ci/functions-deploy-journal.test.mjs \
+            scripts/ci/functions-deploy-live.test.mjs \
+            scripts/ci/functions-single-deploy.test.mjs \
+            scripts/ci/functions-single-deploy.transition.test.mjs \
+            scripts/ci/functions-single-deploy.provenance.test.mjs \
+            scripts/ci/functions-single-deploy.evidence.test.mjs \
+            scripts/ci/functions-single-deploy.authority.test.mjs \
+            scripts/ci/functions-single-deploy.scope.test.mjs \
+            scripts/ci/functions-single-deploy.recovery.test.mjs \
+            scripts/ci/functions-single-deploy.launch.test.mjs \
+            scripts/release-preflight/waitlist-deploy-guard.test.mjs
 
       # ── CLIENT ──────────────────────────────────────────────────────────
       # The root vitest suite globs in functions/*.test.js, and two of those —
