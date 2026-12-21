@@ -133,10 +133,10 @@ describe('Stage 3 D2 / G10 round 2: the inventory must be the reviewed fleet, in
     expect(R.parseFleet(JSON.stringify(ok)).sha256).toMatch(/^[0-9a-f]{64}$/);
     const bad = [
       '{', JSON.stringify({ ...ok, extra: 1 }), JSON.stringify({ ...ok, regions: [P.REGION, 'europe-west1'] }),
-      JSON.stringify({ ...ok, functions: [...ok.functions].reverse() }), JSON.stringify({ ...ok, functions: [...ok.functions, ok.functions[0]].sort() }),
-      JSON.stringify({ ...ok, functions: ok.functions.filter(n => !n.endsWith('/sendMessage')) }),
-      JSON.stringify({ ...ok, services: [...ok.services, `projects/${PID}/locations/europe-west1/services/x`].sort() }),
-      JSON.stringify({ ...ok, project: { id: PID, number: '1' } }), JSON.stringify({ ...ok, reviewNote: '' }), JSON.stringify({ ...ok, functions: [] }),
+      JSON.stringify({ ...ok, cloudFunctions: [...ok.cloudFunctions].reverse() }), JSON.stringify({ ...ok, cloudFunctions: [...ok.cloudFunctions, ok.cloudFunctions[0]].sort() }),
+      JSON.stringify({ ...ok, cloudFunctions: ok.cloudFunctions.filter(n => !n.endsWith('/sendMessage')) }),
+      JSON.stringify({ ...ok, cloudRunServices: [...ok.cloudRunServices, `projects/${PID}/locations/europe-west1/services/x`].sort() }),
+      JSON.stringify({ ...ok, project: { id: PID, number: '1' } }), JSON.stringify({ ...ok, reviewNote: '' }), JSON.stringify({ ...ok, cloudFunctions: [] }), JSON.stringify({ ...ok, functions: ok.cloudFunctions }),
     ];
     for (const b of bad) expect(() => R.parseFleet(b)).toThrow();
   });

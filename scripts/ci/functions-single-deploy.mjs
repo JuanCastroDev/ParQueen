@@ -182,17 +182,17 @@ const FN_FULL = /^projects\/([^/]+)\/locations\/([a-z0-9-]+)\/functions\/([A-Za-
 const RUN_FULL = /^projects\/([^/]+)\/locations\/([a-z0-9-]+)\/services\/([a-z0-9-]{1,63})$/;
 export function parseFleet(text) {
   let f; try { f = parseStrictJson(String(text)); } catch { refuse('fleet-json'); }
-  exactKeys(f, ['schema', 'project', 'regions', 'functions', 'services', 'reviewNote'], 'fleet-shape');
+  exactKeys(f, ['schema', 'project', 'regions', 'cloudFunctions', 'cloudRunServices', 'reviewNote'], 'fleet-shape');
   if (f.schema !== P.FLEET_SCHEMA) refuse('fleet-schema');
   exactKeys(f.project, ['id', 'number'], 'fleet-project');
   if (f.project.id !== P.PROJECT.id || f.project.number !== P.PROJECT.number) refuse('fleet-project');
   if (!Array.isArray(f.regions) || stableJson(f.regions) !== stableJson([P.REGION])) refuse('fleet-regions', 'the approved scope is exactly the pinned region');
-  for (const [k, re] of [['functions', FN_FULL], ['services', RUN_FULL]]) {
+  for (const [k, re] of [['cloudFunctions', FN_FULL], ['cloudRunServices', RUN_FULL]]) {
     const list = f[k];
     if (!Array.isArray(list) || !list.length || list.some(n => typeof n !== 'string' || !re.test(n)) || [...list].sort().join('\n') !== list.join('\n') || new Set(list).size !== list.length) refuse('fleet-list', k);
     for (const n of list) { const m = re.exec(n); if (m[1] !== P.PROJECT.id || !f.regions.includes(m[2])) refuse('fleet-scope', n); }
   }
-  for (const op of Object.values(P.OPERATIONS)) if (!f.functions.includes(`projects/${P.PROJECT.id}/locations/${P.REGION}/functions/${op.function}`)) refuse('fleet-list', `no ${op.function}`);
+  for (const op of Object.values(P.OPERATIONS)) if (!f.cloudFunctions.includes(`projects/${P.PROJECT.id}/locations/${P.REGION}/functions/${op.function}`)) refuse('fleet-list', `no ${op.function}`);
   if (typeof f.reviewNote !== 'string' || f.reviewNote.trim().length < 20) refuse('fleet-note');
   return Object.freeze({ ...f, sha256: digestOf(f) });
 }
@@ -203,8 +203,8 @@ export function readFleet(cache, main) {
 }
 // The observed names in baseline form, for a reviewed fleet-change PR (`fleet` mode).
 export function fleetFromSnapshot(snap, reviewNote = '<why the fleet changed, and the PR that changed it>') {
-  return { schema: P.FLEET_SCHEMA, project: { ...P.PROJECT }, regions: [P.REGION], functions: snap.functions.map(f => f.name).sort(),
-    services: [...snap.scope.runServicesAllRegions].sort(), reviewNote };
+  return { schema: P.FLEET_SCHEMA, project: { ...P.PROJECT }, regions: [P.REGION], cloudFunctions: snap.functions.map(f => f.name).sort(),
+    cloudRunServices: [...snap.scope.runServicesAllRegions].sort(), reviewNote };
 }
 // Every reviewed name present, nothing else, in every region.
 export function inventoryProblems(fleet, snap) {
@@ -213,9 +213,9 @@ export function inventoryProblems(fleet, snap) {
     for (const n of want) if (!got.includes(n)) p.push(`${what} missing from production: ${n}`);
     for (const n of got) if (!want.includes(n)) p.push(`${what} not in the reviewed fleet: ${n}`);
   };
-  cmp('function', fleet.functions, snap.functions.map(f => f.name));
+  cmp('function', fleet.cloudFunctions, snap.functions.map(f => f.name));
   if (!snap.scope || !Array.isArray(snap.scope.runServicesAllRegions)) p.push('no all-region Cloud Run listing');
-  else cmp('Cloud Run service', fleet.services, snap.scope.runServicesAllRegions);
+  else cmp('Cloud Run service', fleet.cloudRunServices, snap.scope.runServicesAllRegions);
   return p;
 }
 

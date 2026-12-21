@@ -7,7 +7,7 @@
   "regions": [
     "us-central1"
   ],
-  "functions": [
+  "cloudFunctions": [
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/adminAddCleaningRule",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/adminAddSegment",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/adminAddSuspension",
@@ -62,7 +62,7 @@
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/updateTrustOnSpotDelete",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/verifyEmailOTP"
   ],
-  "services": [
+  "cloudRunServices": [
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/adminaddcleaningrule",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/adminaddsegment",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/adminaddsuspension",

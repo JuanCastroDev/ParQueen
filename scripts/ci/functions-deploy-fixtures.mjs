@@ -268,14 +268,14 @@ export function defaultFleet() {
 const fnFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/functions/${id}`;
 const svcFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/services/${id.toLowerCase()}`;
 export function defaultFleetBaseline(fleet = defaultFleet(), { standalone = true } = {}) {
-  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], functions: fleet.map(f => fnFull(f.id, f.region)).sort(),
-    services: [...new Set([...fleet.map(f => f.service || svcFull(f.id, f.region)), ...(standalone ? [svcFull('ssr-standalone')] : [])])].sort(),
+  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], cloudFunctions: fleet.map(f => fnFull(f.id, f.region)).sort(),
+    cloudRunServices: [...new Set([...fleet.map(f => f.service || svcFull(f.id, f.region)), ...(standalone ? [svcFull('ssr-standalone')] : [])])].sort(),
     reviewNote: 'Fixture fleet baseline for the simulated project.' };
 }
 // The baseline a snapshot would produce (what `fleet` mode prints for a reviewed update).
 export function fleetBaselineFor(snapshot) {
-  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], functions: snapshot.functions.map(f => f.name).sort(),
-    services: [...snapshot.scope.runServicesAllRegions].sort(), reviewNote: 'Fixture fleet baseline taken from a snapshot.' };
+  return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], cloudFunctions: snapshot.functions.map(f => f.name).sort(),
+    cloudRunServices: [...snapshot.scope.runServicesAllRegions].sort(), reviewNote: 'Fixture fleet baseline taken from a snapshot.' };
 }
 export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = true, otherRegionServices = [] } = {}) {
   const fns = new Map(); const svcs = new Map(); const revs = new Map(); const iams = new Map(); const builds = new Map(); const objects = new Map();

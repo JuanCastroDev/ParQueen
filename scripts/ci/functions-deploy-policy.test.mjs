@@ -175,5 +175,8 @@ describe('G10 round 2: the committed production fleet baseline', () => {
     expect(fleet.regions).toEqual([P.REGION]);
     expect(P.CONTROLLER_FILES).not.toContain(P.FLEET_PATH);
     expect(P.WORKSPACE_PATHS.some(w => P.FLEET_PATH.startsWith(w))).toBe(false);
+    // Its keys are not Firebase config keys: the deploy-surface check does not see a config in it.
+    const { measure } = await import('./deploy-surface-check.mjs');
+    expect(Object.keys(measure([P.FLEET_PATH], p => read(p)).got)).toEqual(['scripts/release-preflight/waitlist-deploy-guard.mjs']);
   });
 });
