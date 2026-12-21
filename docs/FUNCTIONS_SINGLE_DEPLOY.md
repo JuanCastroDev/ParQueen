@@ -73,11 +73,12 @@ and journal record, and production verifies against the anchor on main.
 
 ## Tests
 
-`.github/workflows/pr-gate.yml`, step **DEPLOY GUARD**, runs every suite below, with the signing
-variable forced empty:
+`.github/workflows/pr-gate.yml`, step **DEPLOY GUARD**, runs
+`vitest run --config scripts/ci/functions-deploy.vitest.config.mjs`, with the signing variable
+forced empty. That config lists every guard suite:
 
-- `functions-single-deploy*.test.mjs`: lifecycle and T03–T13.
-- `functions-deploy-policy.test.mjs`: T09, T13 and T15.
+- `functions-single-deploy.*.e2e.mjs`: the runner end to end. Lifecycle and T03–T13, against disposable repositories and a fake cloud. They are heavy, so the root suite does not run them (they do not match `*.test.*`).
+- `functions-deploy-policy.test.mjs`: T09, T13, T15 and the gate wiring.
 - `functions-deploy-artifact.test.mjs`: T01 and T02.
 - `functions-deploy-authority.test.mjs`: T05 and T06.
 - `functions-deploy-journal.test.mjs`: T12, including a multi-process race.

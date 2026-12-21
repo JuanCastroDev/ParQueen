@@ -312,22 +312,9 @@ jobs:
         run: |
           # Root dependencies are already installed for FUNCTIONS; a TOOLING-only change installs them here.
           [ -f node_modules/vitest/vitest.mjs ] || npm ci
-          node node_modules/vitest/vitest.mjs run \
-            scripts/ci/deploy-surface-check.test.mjs \
-            scripts/ci/functions-deploy-policy.test.mjs \
-            scripts/ci/functions-deploy-artifact.test.mjs \
-            scripts/ci/functions-deploy-authority.test.mjs \
-            scripts/ci/functions-deploy-journal.test.mjs \
-            scripts/ci/functions-deploy-live.test.mjs \
-            scripts/ci/functions-single-deploy.test.mjs \
-            scripts/ci/functions-single-deploy.transition.test.mjs \
-            scripts/ci/functions-single-deploy.provenance.test.mjs \
-            scripts/ci/functions-single-deploy.evidence.test.mjs \
-            scripts/ci/functions-single-deploy.authority.test.mjs \
-            scripts/ci/functions-single-deploy.scope.test.mjs \
-            scripts/ci/functions-single-deploy.recovery.test.mjs \
-            scripts/ci/functions-single-deploy.launch.test.mjs \
-            scripts/release-preflight/waitlist-deploy-guard.test.mjs
+          # Every guard suite, including the runner end-to-end suites (*.e2e.mjs) that the root suite
+          # does not run, is listed in this config; a policy test keeps the list complete.
+          node node_modules/vitest/vitest.mjs run --config scripts/ci/functions-deploy.vitest.config.mjs
 
       # ── CLIENT ──────────────────────────────────────────────────────────
       # The root vitest suite globs in functions/*.test.js, and two of those —

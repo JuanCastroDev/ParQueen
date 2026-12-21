@@ -122,15 +122,20 @@ describe('T15 Hosting baselines and the narrow route', () => {
 });
 
 describe('PR gate wiring', () => {
-  it('runs every deploy-guard suite in the DEPLOY GUARD step, with the signing variable empty', () => {
+  it('runs every deploy-guard suite through the guard config, with the signing variable empty', async () => {
+    const { DEPLOY_GUARD_SUITES } = await import('./functions-deploy.vitest.config.mjs');
     const wf = read('.github/workflows/pr-gate.yml');
     const start = wf.indexOf('- name: DEPLOY GUARD'); const end = wf.indexOf('\n      - name:', start + 1);
     const step = wf.slice(start, end < 0 ? undefined : end);
-    const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci')).filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.test\.mjs$/.test(f));
-    expect(suites.length).toBeGreaterThanOrEqual(14);
-    for (const f of suites) expect(step, f).toContain(`scripts/ci/${f}`);
-    expect(step).toContain('scripts/release-preflight/waitlist-deploy-guard.test.mjs');
+    expect(step).toContain('node node_modules/vitest/vitest.mjs run --config scripts/ci/functions-deploy.vitest.config.mjs');
     expect(step).toContain("PARQUEEN_PROVENANCE_SIGNING_KEY: ''");
+    const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci'))
+      .filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.(test|e2e)\.mjs$/.test(f)).map(f => `scripts/ci/${f}`);
+    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(8);
+    expect([...DEPLOY_GUARD_SUITES].sort()).toEqual([...suites, 'scripts/release-preflight/waitlist-deploy-guard.test.mjs'].sort());
+  });
+  it('keeps the end-to-end suites out of the root suite (they do not match *.test.*)', () => {
+    for (const f of readdirSync(join(REPO_ROOT, 'scripts', 'ci')).filter(x => x.endsWith('.e2e.mjs'))) expect(f).not.toMatch(/\.(test|spec)\./);
   });
 });
 

@@ -1,4 +1,4 @@
-// Part of the Functions deploy runner suite (T11, T13, pure helpers); shared header as in functions-single-deploy.test.mjs.
+// Part of the Functions deploy runner suite (T11, T13, pure helpers); shared header as in functions-single-deploy.lifecycle.e2e.mjs.
 // Functions deploy runner: the A→B lifecycle and the adversarial cases (T03-T09, T11-T13).
 // Every case runs against disposable standalone repositories, ephemeral keys and a fake cloud
 // reached through the runner's real GET adapter. Nothing here touches the network or production.
