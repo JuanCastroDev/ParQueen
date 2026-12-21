@@ -146,6 +146,13 @@ vi.mock('./views/StreetParkingView', () => ({
     return null;
   },
 }));
+const messagesHarness = vi.hoisted(() => ({ renderedProps: [] as any[] }));
+vi.mock('./views/MessagesView', () => ({
+  MessagesView: (props: unknown) => {
+    messagesHarness.renderedProps.push(props);
+    return null;
+  },
+}));
 vi.mock('./views/street-parking/useUnreadMessages', () => ({
   useUnreadMessages: vi.fn(() => 0),
 }));
@@ -956,6 +963,67 @@ describe('auth startup watchdog', () => {
     });
     expect(latestRenderedUser()).toEqual({ id: 'user-c' });
 
+    await act(async () => {
+      renderer!.unmount();
+    });
+  });
+});
+
+describe('opening a chat from a Ping', () => {
+  beforeEach(() => {
+    harness.store.clear();
+    harness.listeners.length = 0;
+    harness.snapshotCallbacks.clear();
+    harness.getDoc.mockReset().mockResolvedValue({ exists: () => true });
+    harness.renderedMapProps.length = 0;
+    messagesHarness.renderedProps.length = 0;
+  });
+
+  it('opens Messages for the counterpart without writing who or what to the console', async () => {
+    harness.localStorage.setItem('locationAccessChoice', 'granted');
+    const consoleSpies = (['log', 'info', 'debug', 'warn', 'error'] as const)
+      .map(method => vi.spyOn(console, method).mockImplementation(() => {}));
+    let renderer: TestRenderer.ReactTestRenderer;
+    await act(async () => {
+      renderer = TestRenderer.create(<App />);
+    });
+    await act(async () => {
+      await harness.listeners[0]({
+        uid: 'user-a',
+        getIdTokenResult: vi.fn(async () => ({ claims: {} })),
+      });
+    });
+    for (const spy of consoleSpies) spy.mockClear();
+
+    // The exact shape SpotDetailsCard sends: counterpart uid, "<verb> by <display name>", Ping id.
+    await act(async () => {
+      harness.renderedMapProps[harness.renderedMapProps.length - 1]
+        .onMessageUser('partner-uid-SYNTH-41', 'Spot pinged by SYNTH_NAME_Q9', 'ping-SYNTH-7');
+      await import('./views/MessagesView');
+      await Promise.resolve();
+    });
+
+    const opened = messagesHarness.renderedProps[messagesHarness.renderedProps.length - 1];
+    expect(opened?.activeChatContext).toEqual({ userId: 'partner-uid-SYNTH-41', context: 'Spot pinged by SYNTH_NAME_Q9' });
+    const written = consoleSpies.flatMap(spy => spy.mock.calls).map(args => args.map(String).join(' ')).join('\n');
+    expect(written).not.toContain('partner-uid-SYNTH-41');
+    expect(written).not.toContain('SYNTH_NAME_Q9');
+    expect(written).not.toContain('ping-SYNTH-7');
+    expect(written).not.toMatch(/Starting chat/);
+
+    // Messages is in front: the map layer underneath is hidden from assistive tech.
+    const hiddenMapLayers = () => renderer!.root.findAll(node => node.type === 'div' && node.props['aria-hidden'] === true).length;
+    expect(hiddenMapLayers()).toBe(1);
+    // Back returns to the map.
+    const rendersBeforeBack = messagesHarness.renderedProps.length;
+    await act(async () => {
+      opened.onBack();
+      await Promise.resolve();
+    });
+    expect(hiddenMapLayers()).toBe(0);
+    expect(messagesHarness.renderedProps.length).toBe(rendersBeforeBack);
+
+    for (const spy of consoleSpies) spy.mockRestore();
     await act(async () => {
       renderer!.unmount();
     });

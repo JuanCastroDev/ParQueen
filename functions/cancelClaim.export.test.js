@@ -97,13 +97,13 @@ describe('cancelClaim callable export', () => {
 
   it('leaves sendMessage App Check and its runtime identity unchanged', () => {
     const start = indexSrc.indexOf('exports.sendMessage = onCall(');
-    const flag = indexSrc.indexOf('enforceAppCheck: false', start);
+    const flag = indexSrc.indexOf('enforceAppCheck: true', start);
     const end = indexSrc.indexOf(');', flag);
     expect(start).toBeGreaterThan(-1);
     expect(flag).toBeGreaterThan(start);
     expect(end).toBeGreaterThan(flag);
     const slice = indexSrc.slice(start, end);
-    expect(slice).toMatch(/enforceAppCheck:\s*false/);
+    expect(slice).toMatch(/enforceAppCheck:\s*true/);
     expect(slice).toContain("serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com'");
     expect(slice).not.toContain(CANCEL_SA);
   });

@@ -15,9 +15,14 @@ vi.hoisted(() => {
 });
 
 vi.mock('../firebase', () => ({ db: {} }));
-vi.mock('../services/geminiService', () => ({
-    generateSmartReplies: vi.fn(async () => []),
-    createSmartReplyRequestKey: (chatId: string, msgId: string) => `${chatId}:${msgId}`,
+// WP-01 / Messages D-04: MessagesView must never reach the AI service module.
+// Any access to it from this view fails the test outright.
+const { geminiServiceAccess } = vi.hoisted(() => ({ geminiServiceAccess: [] as string[] }));
+vi.mock('../services/geminiService', () => new Proxy({}, {
+    get: (_target, prop) => {
+        if (typeof prop === 'string' && prop !== 'then' && prop !== '__esModule') geminiServiceAccess.push(prop);
+        return undefined;
+    },
 }));
 vi.mock('../utils/moderation', () => ({ moderateMessage: () => null }));
 interface CallableCall { name: string; payload: any }
@@ -77,6 +82,17 @@ let chatSetDocAuto: 'succeed' | 'permission-denied' | 'pending' = 'succeed';
 // mutual-block denial). 'exists' is an already-created shell.
 let chatGetDocAuto: 'missing' | 'exists' | 'squatted' = 'missing';
 
+// The Ping a conversation was opened from (spots/{id}), read only to pick the
+// approved local quick replies.
+interface SpotSnapshotCall {
+    path: string[];
+    options: any;
+    onNext: (snap: any) => void;
+    onError?: (err: unknown) => void;
+    unsubscribed: boolean;
+}
+let spotSnapshotCalls: SpotSnapshotCall[] = [];
+
 vi.mock('firebase/firestore', () => ({
     collection: (_db: any, ...path: string[]) => ({ __col: path }),
     doc: (_db: any, ...path: string[]) => ({ __doc: path }),
@@ -85,7 +101,14 @@ vi.mock('firebase/firestore', () => ({
     orderBy: (field: string, dir?: string) => ({ __kind: 'orderBy', field, dir }),
     limit: (n: number) => ({ __kind: 'limit', n }),
     startAfter: (cursor: any) => ({ __kind: 'startAfter', cursor }),
-    onSnapshot: (q: any, onNext: any) => {
+    onSnapshot: (q: any, ...args: any[]) => {
+        if (Array.isArray(q.__doc) && q.__doc[0] === 'spots') {
+            const [options, onNext, onError] = typeof args[0] === 'function' ? [undefined, args[0], args[1]] : args;
+            const call: SpotSnapshotCall = { path: q.__doc, options, onNext, onError, unsubscribed: false };
+            spotSnapshotCalls.push(call);
+            return () => { call.unsubscribed = true; };
+        }
+        const onNext = args[0];
         if (Array.isArray(q.__col) && q.__col.length === 1 && q.__col[0] === 'chats') {
             chatsOnNext = onNext;
             return () => { chatsUnsubCount++; };
@@ -154,8 +177,7 @@ const { reportCriticalActionFailure } = vi.hoisted(() => ({ reportCriticalAction
 vi.mock('../utils/errorReporting', () => ({ reportCriticalActionFailure }));
 
 import { MessagesView, formatThreadTime, formatDayLabel, groupThread } from './MessagesView';
-import { t } from '../i18n';
-import { generateSmartReplies } from '../services/geminiService';
+import { t, setLang } from '../i18n';
 
 const T0 = Date.parse('2026-08-27T12:00:00.000Z');
 
@@ -182,9 +204,9 @@ function chatDoc(id: string, participants: string[], opts: {
 // scrollIntoView() on it, messagesContainerRef only ever reads/writes
 // scrollTop/scrollHeight on it. Using one object for both is safe because
 // the two operations never interact.
-let scrollMock: { scrollIntoView: ReturnType<typeof vi.fn>; scrollTop: number; scrollHeight: number };
+let scrollMock: { scrollIntoView: ReturnType<typeof vi.fn>; focus: ReturnType<typeof vi.fn>; scrollTop: number; scrollHeight: number };
 function resetScrollMock() {
-    scrollMock = { scrollIntoView: vi.fn(), scrollTop: 0, scrollHeight: 0 };
+    scrollMock = { scrollIntoView: vi.fn(), focus: vi.fn(), scrollTop: 0, scrollHeight: 0 };
 }
 function createNodeMock() {
     return scrollMock;
@@ -341,7 +363,6 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         olderPageCalls = [];
         olderPageAutoDocs = [];
         reportCriticalActionFailure.mockClear();
-        vi.mocked(generateSmartReplies).mockReset().mockResolvedValue([]);
         resetScrollMock();
     });
 
@@ -477,8 +498,7 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         act(() => renderer.unmount());
     });
 
-    it('uses the same active conversation for Enter, Send, and smart replies', async () => {
-        vi.mocked(generateSmartReplies).mockResolvedValueOnce(['Smart answer']);
+    it('uses the same active conversation for Enter and Send, and an incoming message adds no AI reply', async () => {
         const renderer = await renderTwoConversations();
         openConversationAt(renderer, 1);
 
@@ -493,14 +513,12 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         const incoming = messageDoc('incoming-b', { senderId: 'bob', text: 'Question?', ms: T0 + 2000 });
         emitMessages(0, [incoming], added([incoming]));
         await act(async () => { await flush(); });
-        const smartReply = renderer.root.findAll(n => n.type === 'button' && n.props.children === 'Smart answer')[0];
-        await act(async () => { smartReply.props.onClick(); await flush(); });
 
         expect(callableCalls.filter(call => call.name === 'sendMessage').map(call => call.payload)).toEqual([
             expect.objectContaining({ chatId: 'chat-b', text: 'from Enter' }),
             expect.objectContaining({ chatId: 'chat-b', text: 'from button' }),
-            expect.objectContaining({ chatId: 'chat-b', text: 'Smart answer' }),
         ]);
+        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         act(() => renderer.unmount());
     });
 
@@ -751,7 +769,6 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         callableImpl = () => new Promise(resolve => {
             pending.push({ resolve: () => resolve({ data: { success: true } }) });
         });
-        vi.mocked(generateSmartReplies).mockResolvedValue(['Current suggestion']);
         const renderer = await renderMessages();
         emitChats([chatDoc('chat-x', ['me', 'alice'])]);
         await act(async () => { await flush(); });
@@ -777,12 +794,10 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         const incoming = messageDoc('current-incoming', { senderId: 'alice', text: 'Question?', ms: T0 + 2000 });
         emitMessages(messagesSnapshotCalls.length - 1, [incoming], added([incoming]));
         await act(async () => { await flush(); });
-        expect(renderer.root.findAll(n => n.type === 'button' && n.props.children === 'Current suggestion')).toHaveLength(1);
 
         localStorage.setItem(scopedReadKey('me', 'chat-x'), 'current-session-marker');
         localStorage.setItem('lastReadChat_chat-x', 'legacy-marker');
         await act(async () => { pending[0].resolve(); await flush(); });
-        expect(renderer.root.findAll(n => n.type === 'button' && n.props.children === 'Current suggestion')).toHaveLength(1);
         expect(localStorage.getItem(scopedReadKey('me', 'chat-x'))).toBe('current-session-marker');
         expect(localStorage.getItem('lastReadChat_chat-x')).toBe('legacy-marker');
 
@@ -790,7 +805,7 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         typeDraft(renderer, 'current request');
         act(() => { getSendButton(renderer).props.onClick(); });
         await act(async () => { pending[1].resolve(); await flush(); });
-        expect(renderer.root.findAll(n => n.type === 'button' && n.props.children === 'Current suggestion')).toHaveLength(0);
+        expect(getMessageInput(renderer).props.value).toBe('');
         expect(localStorage.getItem(scopedReadKey('me', 'chat-x'))).not.toBeNull();
         expect(localStorage.getItem('lastReadChat_chat-x')).toBe('legacy-marker');
         act(() => renderer.unmount());
@@ -1981,6 +1996,663 @@ describe('MessagesView — Ping chat-shell init (no read-before-create)', () => 
         await act(async () => { await flush(); });
         expect(isInConversationDetail(renderer)).toBe(true);
         expect(() => getMessageInput(renderer)).not.toThrow();
+        act(() => renderer.unmount());
+    });
+});
+
+// ─── WP-01 · Messages D-04: no automatic AI processing; local quick replies ───
+// All message content below is fictional. Every callable invocation is
+// intercepted by the firebase/functions mock (callableCalls), so these tests
+// prove which network calls the view makes, not just what it renders.
+describe('MessagesView — WP-01 no automatic AI processing and local quick replies', () => {
+    const SECRET = 'Fictional private note 7Q: blue sedan by the hydrant';
+    const pingChatId = 'alice_me';
+    const pingContext = () => ({ userId: 'alice', context: 'Spot pinged by Alice' });
+
+    const consoleSpies: Array<ReturnType<typeof vi.spyOn>> = [];
+    beforeEach(() => {
+        localStorage.clear();
+        setLang('en');
+        userDocCalls = [];
+        chatGetDocCalls = [];
+        chatsOnNext = null;
+        chatsUnsubCount = 0;
+        callableCalls = [];
+        callableImpl = null;
+        messagesSnapshotCalls = [];
+        messagesUnsubCount = 0;
+        olderPageCalls = [];
+        olderPageAutoDocs = [];
+        chatSetDocCalls = [];
+        chatSetDocAuto = 'succeed';
+        chatGetDocAuto = 'missing';
+        spotSnapshotCalls = [];
+        geminiServiceAccess.length = 0;
+        reportCriticalActionFailure.mockClear();
+        resetScrollMock();
+        for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+            consoleSpies.push(vi.spyOn(console, method).mockImplementation(() => {}));
+        }
+    });
+    afterEach(() => {
+        setLang('en');
+        // 14: nothing this view logged or reported carries message content.
+        const logged = JSON.stringify(consoleSpies.map(spy => spy.mock.calls), (_k, v) => (v instanceof Error ? v.message : v));
+        expect(logged).not.toContain(SECRET);
+        expect(JSON.stringify(reportCriticalActionFailure.mock.calls)).not.toContain(SECRET);
+        consoleSpies.splice(0).forEach(spy => spy.mockRestore());
+        vi.useRealTimers();
+    });
+
+    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat');
+    function expectNoAiProcessing() {
+        expect(aiCalls()).toEqual([]);
+        expect(callableCalls.some(call => call.name === 'generateSmartReplies')).toBe(false);
+        expect(JSON.stringify(callableCalls.filter(call => call.name !== 'sendMessage'))).not.toContain(SECRET);
+        expect(geminiServiceAccess).toEqual([]);
+    }
+
+    function incoming(id: string, ms: number, text = SECRET, senderId = 'alice') {
+        return messageDoc(id, { senderId, text, ms });
+    }
+    function quickReplyGroup(renderer: TestRenderer.ReactTestRenderer) {
+        return renderer.root.findAll(n => n.type === 'div' && n.props.role === 'group' && n.props['aria-label'] === t('messages.quick_replies_aria'))[0];
+    }
+    function quickReplies(renderer: TestRenderer.ReactTestRenderer): string[] {
+        const group = quickReplyGroup(renderer);
+        return group ? group.findAllByType('button').map(b => String(b.props.children)) : [];
+    }
+    function tapQuickReply(renderer: TestRenderer.ReactTestRenderer, text: string) {
+        const btn = quickReplyGroup(renderer).findAllByType('button').find(b => b.props.children === text)!;
+        act(() => { btn.props.onClick(); });
+    }
+
+    const now = () => Date.now();
+    function spotSnap(data: any | null, fromCache = false) {
+        return { exists: () => data !== null, data: () => data, metadata: { fromCache } };
+    }
+    function emitPing(data: any | null, fromCache = false, callIndex = spotSnapshotCalls.length - 1) {
+        act(() => { spotSnapshotCalls[callIndex].onNext(spotSnap(data, fromCache)); });
+    }
+    const livePing = (overrides: any = {}) => ({
+        finderId: 'alice', status: 'available', interestedUserId: null, pingMode: 'now', claimState: null,
+        reportedAt: now() - 5 * 60_000, expiresAt: now() + 25 * 60_000, ...overrides,
+    });
+
+    /** Opens the thread from a Ping, as the map's Message button does, with history loaded. */
+    async function openFromPing(pingId: string | null = 'ping-1', history: any[] = []) {
+        const renderer = await renderMessages({ activeChatContext: pingContext(), contextPingId: pingId });
+        await act(async () => { await flush(); });
+        emitChats([chatDoc(pingChatId, ['me', 'alice'], { relatedSpotTitle: 'Spot pinged by Alice' })]);
+        await act(async () => { await flush(); });
+        emitMessages(messagesSnapshotCalls.length - 1, [...history].reverse(), added(history));
+        await act(async () => { await flush(); });
+        return renderer;
+    }
+
+    // ── Automatic invocation paths (1–6) ──
+
+    it('1 · receiving new messages never invokes an AI service', async () => {
+        const renderer = await openFromPing();
+        emitPing(livePing());
+        for (let i = 0; i < 3; i++) {
+            const m = incoming(`in-${i}`, T0 + i * 1000, `${SECRET} #${i}`);
+            emitMessages(0, [m], added([m]));
+            await act(async () => { await flush(); });
+        }
+        expect(messageBubbleTexts(renderer)).toHaveLength(3);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('2 · opening a conversation, from a Ping or from the inbox, never invokes an AI service', async () => {
+        const fromPing = await openFromPing('ping-1', [incoming('h1', T0)]);
+        expect(isInConversationDetail(fromPing)).toBe(true);
+        act(() => fromPing.unmount());
+
+        messagesSnapshotCalls = [];
+        const fromInbox = await renderMessages();
+        emitChats([chatDoc('me_bob', ['me', 'bob'], { lastMessage: SECRET })]);
+        await act(async () => { await flush(); });
+        openFirstConversation(fromInbox);
+        emitMessages(0, [incoming('b1', T0, SECRET, 'bob')], added([incoming('b1', T0, SECRET, 'bob')]));
+        await act(async () => { await flush(); });
+        expect(messageBubbleTexts(fromInbox)).toEqual([SECRET]);
+        expectNoAiProcessing();
+        act(() => fromInbox.unmount());
+    });
+
+    it('3 · loading historical messages never invokes an AI service', async () => {
+        const page = Array.from({ length: 30 }, (_, i) => incoming(`p${29 - i}`, T0 + (29 - i) * 1000)); // newest-first
+        const renderer = await renderMessages();
+        emitChats([chatDoc('me_alice', ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        openFirstConversation(renderer);
+        emitMessages(0, page, added([...page].reverse()));
+        olderPageAutoDocs = [incoming('old-2', T0 - 2000), incoming('old-1', T0 - 3000)];
+        await act(async () => { clickLoadEarlier(renderer); await flush(); });
+        expect(olderPageCalls).toHaveLength(1);
+        expect(messageBubbleTexts(renderer)).toHaveLength(32);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('4 · re-rendering never invokes an AI service', async () => {
+        const renderer = await openFromPing('ping-1', [incoming('h1', T0)]);
+        emitPing(livePing());
+        const props = { user: { id: 'me', blockedUsers: [] }, activeChatContext: pingContext(), contextPingId: 'ping-1', onBack: () => {} };
+        for (let i = 0; i < 5; i++) {
+            await act(async () => { renderer.update(React.createElement(MessagesView, { ...props })); await flush(); });
+        }
+        // The same snapshot delivered again (a listener re-emit) is also inert.
+        emitMessages(0, [incoming('h1', T0)], [{ type: 'modified', doc: incoming('h1', T0) }]);
+        await act(async () => { await flush(); });
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('5 · switching conversations never invokes an AI service', async () => {
+        const renderer = await renderMessages();
+        emitChats([
+            chatDoc('me_alice', ['me', 'alice'], { lastMessageTimestampMs: T0 + 1000 }),
+            chatDoc('me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 }),
+        ]);
+        await act(async () => { await flush(); });
+        for (let round = 0; round < 2; round++) {
+            for (const index of [0, 1]) {
+                openConversationAt(renderer, index);
+                const m = incoming(`r${round}-${index}`, T0 + round * 10 + index, SECRET, index === 0 ? 'alice' : 'bob');
+                emitMessages(messagesSnapshotCalls.length - 1, [m], added([m]));
+                await act(async () => { await flush(); });
+                goBackToInbox(renderer);
+            }
+        }
+        expect(messagesSnapshotCalls.length).toBe(4);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('6 · reconnects, listener re-subscriptions and send retries never invoke an AI service', async () => {
+        let failNext = true;
+        callableImpl = async (name) => {
+            if (name === 'sendMessage' && failNext) {
+                failNext = false;
+                throw Object.assign(new Error('network'), { code: 'functions/unavailable' });
+            }
+            return { data: { success: true } };
+        };
+        const renderer = await renderMessages();
+        emitChats([chatDoc('me_alice', ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        openFirstConversation(renderer);
+        const first = incoming('c1', T0);
+        emitMessages(0, [first], added([first]));
+        await act(async () => { await flush(); });
+
+        // Reconnect: leave and re-enter, which re-attaches the realtime listener and replays history.
+        goBackToInbox(renderer);
+        openFirstConversation(renderer);
+        emitMessages(messagesSnapshotCalls.length - 1, [first], added([first]));
+        await act(async () => { await flush(); });
+        // The conversations list re-emits after a reconnect.
+        emitChats([chatDoc('me_alice', ['me', 'alice'], { lastMessage: SECRET })]);
+        await act(async () => { await flush(); });
+
+        // A failed send, then a manual retry.
+        await typeAndSend(renderer, 'Fictional reply one');
+        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
+        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    // ── Approved local quick replies (7–12) ──
+
+    it('7 · shows the approved replies for each supported stage, and none without a known stage', async () => {
+        const cases: Array<[string, any, string[]]> = [
+            ['before', livePing(), ['Is the spot still available?', 'When are you leaving?', 'Which car?']],
+            ['claim', livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), ['On my way!', "I'm nearby.", 'Which car?']],
+            ['arrived', livePing({ status: 'interested', interestedUserId: 'me', claimState: 'arrived_pending_outcome' }), ['Which car?', 'Thanks!']],
+        ];
+        for (const [, data, expected] of cases) {
+            spotSnapshotCalls = [];
+            messagesSnapshotCalls = [];
+            const renderer = await openFromPing();
+            expect(spotSnapshotCalls).toHaveLength(1);
+            expect(spotSnapshotCalls[0].path).toEqual(['spots', 'ping-1']);
+            expect(spotSnapshotCalls[0].options).toEqual({ includeMetadataChanges: true });
+            expect(quickReplies(renderer)).toEqual([]); // nothing before the Ping is known
+            emitPing(data);
+            expect(quickReplies(renderer)).toEqual(expected);
+            act(() => renderer.unmount());
+            expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        }
+
+        // Reserved for later: uses the Ping's own leave time, not anything from the messages.
+        spotSnapshotCalls = [];
+        messagesSnapshotCalls = [];
+        const leave = new Date(now() + 40 * 60_000);
+        const reserved = await openFromPing();
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', pingMode: 'later', claimState: 'committed', reportedAt: leave.getTime(), expiresAt: leave.getTime() + 30 * 60_000 }));
+        const time = leave.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        expect(quickReplies(reserved)).toEqual([`Still leaving at ${time}?`, 'See you then!', 'Which car?']);
+        act(() => reserved.unmount());
+
+        // Inbox-opened threads have no Ping (conversations are per pair): no replies, no Ping read.
+        spotSnapshotCalls = [];
+        messagesSnapshotCalls = [];
+        const inbox = await renderMessages();
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        openFirstConversation(inbox);
+        emitMessages(0, [], []);
+        await act(async () => { await flush(); });
+        expect(spotSnapshotCalls).toEqual([]);
+        expect(quickReplies(inbox)).toEqual([]);
+        act(() => inbox.unmount());
+
+        // Opened from a Ping without an id (an older entry point): no replies.
+        spotSnapshotCalls = [];
+        messagesSnapshotCalls = [];
+        const noId = await openFromPing(null);
+        expect(spotSnapshotCalls).toEqual([]);
+        expect(quickReplies(noId)).toEqual([]);
+        act(() => noId.unmount());
+        expectNoAiProcessing();
+    });
+
+    it('7 · the sharer sees share replies, then share-claimed replies once this driver claims', async () => {
+        const renderer = await openFromPing();
+        emitPing(livePing({ finderId: 'me' }));
+        expect(quickReplies(renderer)).toEqual(['Leaving soon.', "I'm still here.", 'Thanks!']);
+        emitPing(livePing({ finderId: 'me', status: 'interested', interestedUserId: 'alice', claimState: 'heading' }));
+        expect(quickReplies(renderer)).toEqual(["I'm still here.", 'Which car?', 'Thanks!']);
+        // Ended Ping (deleted), stale cache, or an unreadable Ping: replies disappear.
+        emitPing(null);
+        expect(quickReplies(renderer)).toEqual([]);
+        emitPing(livePing({ finderId: 'me' }), true);
+        expect(quickReplies(renderer)).toEqual([]);
+        emitPing(livePing({ finderId: 'me' }));
+        expect(quickReplies(renderer)).toHaveLength(3);
+        act(() => { spotSnapshotCalls[0].onError!(Object.assign(new Error('denied'), { code: 'permission-denied' })); });
+        expect(quickReplies(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('8, 9 · a tap fills the empty box and focuses it; nothing is sent until Send', async () => {
+        const renderer = await openFromPing();
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }));
+        expect(getMessageInput(renderer).props.value).toBe('');
+        tapQuickReply(renderer, 'On my way!');
+        await act(async () => { await flush(); });
+        expect(getMessageInput(renderer).props.value).toBe('On my way!');
+        expect(scrollMock.focus).toHaveBeenCalled();
+        expect(callableCalls).toEqual([]);
+        // q-filled / q-typing: with text in the box the replies step aside, so nothing can overwrite it.
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        typeDraft(renderer, 'On my way! Blue car');
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        expect(callableCalls).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('8 · replies are hidden while the driver types and return when the box is empty', async () => {
+        const renderer = await openFromPing();
+        emitPing(livePing());
+        typeDraft(renderer, 'Is it the');
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        typeDraft(renderer, '');
+        expect(quickReplies(renderer)).toHaveLength(3);
+        act(() => renderer.unmount());
+    });
+
+    it('10 · manual composition and sending still work, including after a quick reply', async () => {
+        const renderer = await openFromPing();
+        emitPing(livePing());
+        await typeAndSend(renderer, 'Fictional manual message');
+        tapQuickReply(renderer, 'Which car?');
+        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
+        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(callableCalls.map(call => call.payload)).toEqual([
+            expect.objectContaining({ chatId: pingChatId, text: 'Fictional manual message' }),
+            expect.objectContaining({ chatId: pingChatId, text: 'Which car?' }),
+        ]);
+        expect(getMessageInput(renderer).props.value).toBe('');
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('11 · Spanish shows the approved Spanish replies and fills the box in Spanish', async () => {
+        setLang('es');
+        const renderer = await openFromPing();
+        emitPing(livePing());
+        expect(quickReplyGroup(renderer).props['aria-label']).toBe('Respuestas rápidas. Al tocar una se escribe en el cuadro; no se envía hasta que toques Enviar.');
+        expect(quickReplies(renderer)).toEqual(['¿Sigue disponible el lugar?', '¿A qué hora te vas?', '¿Cuál es tu carro?']);
+        tapQuickReply(renderer, '¿Cuál es tu carro?');
+        expect(getMessageInput(renderer).props.value).toBe('¿Cuál es tu carro?');
+        expect(callableCalls).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('12 · existing send restrictions still apply, and replies hide while a failure is shown', async () => {
+        callableImpl = async (name) => {
+            if (name === 'sendMessage') throw Object.assign(new Error('Messages cannot include contact details.'), { code: 'functions/invalid-argument' });
+            return { data: { success: true } };
+        };
+        const renderer = await openFromPing();
+        emitPing(livePing());
+        tapQuickReply(renderer, 'Which car?');
+        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
+        // Server-side moderation still refuses; the draft is kept and the failure shows.
+        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage']);
+        expect(getMessageInput(renderer).props.value).toBe('Which car?');
+        expect(renderer.root.findAll(n => n.props.role === 'alert')).toHaveLength(1);
+        typeDraft(renderer, '');
+        expect(quickReplyGroup(renderer)).toBeUndefined(); // failure visible: no replies
+
+        // Rate limit: same banner path, same rule.
+        callableImpl = async () => { throw Object.assign(new Error('slow'), { code: 'functions/resource-exhausted' }); };
+        typeDraft(renderer, 'Fictional second try');
+        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
+        typeDraft(renderer, '');
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.rate_limited'))).toHaveLength(1);
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+
+        // Empty or whitespace text is never sent, from the box or anywhere else.
+        typeDraft(renderer, '   ');
+        expect(getSendButton(renderer).props.disabled).toBe(true);
+        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('12 · replies wait for the conversation to load and never appear for a pair that is not this Ping’s', async () => {
+        // Ping shared by someone else entirely: the thread with alice gets no replies.
+        const renderer = await openFromPing();
+        emitPing(livePing({ finderId: 'carol' }));
+        expect(quickReplies(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+
+        // Before the first messages snapshot lands, nothing is offered.
+        spotSnapshotCalls = [];
+        messagesSnapshotCalls = [];
+        const loading = await renderMessages({ activeChatContext: pingContext(), contextPingId: 'ping-1' });
+        await act(async () => { await flush(); });
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        emitPing(livePing());
+        expect(quickReplies(loading)).toEqual([]);
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        expect(quickReplies(loading)).toHaveLength(3);
+        act(() => loading.unmount());
+    });
+
+    // ── Temporary Ping bridge boundaries (until WP-50) ──
+
+    it('bridge · no Ping read without an explicit Ping from the entry point, never inferred from the other driver', async () => {
+        // A Ping id without a Ping-opened chat context (e.g. an inbox entry) is ignored.
+        const renderer = await renderMessages({ contextPingId: 'ping-1' });
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        openFirstConversation(renderer);
+        emitMessages(0, [], []);
+        await act(async () => { await flush(); });
+        expect(spotSnapshotCalls).toEqual([]);
+        expect(quickReplies(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('bridge · reads only spots/{the explicit Ping}, keeps no location, and hides replies for an invalid Ping', async () => {
+        const renderer = await openFromPing('ping-1');
+        expect(spotSnapshotCalls.map(call => call.path)).toEqual([['spots', 'ping-1']]);
+        emitPing(livePing({ lat: 40.81, lng: -73.95, address: 'Fictional Address 1', finderName: 'Fictional Name' }));
+        expect(quickReplies(renderer)).toHaveLength(3);
+        expect(JSON.stringify(renderer.toJSON())).not.toMatch(/Fictional Address 1|40\.81|-73\.95|Fictional Name/);
+        emitPing(livePing({ status: 'paused' }));
+        expect(quickReplies(renderer)).toEqual([]);
+        emitPing(livePing({ expiresAt: undefined }));
+        expect(quickReplies(renderer)).toEqual([]);
+        emitPing(livePing({ expiresAt: now() - 1000 }));
+        expect(quickReplies(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('bridge · a new Ping context unsubscribes the old one, and the old listener can no longer populate the thread', async () => {
+        const renderer = await openFromPing('ping-1');
+        emitPing(livePing(), false, 0);
+        expect(quickReplies(renderer)).toEqual(['Is the spot still available?', 'When are you leaving?', 'Which car?']);
+        await act(async () => {
+            renderer.update(React.createElement(MessagesView, {
+                user: { id: 'me', blockedUsers: [] }, activeChatContext: pingContext(), contextPingId: 'ping-2', onBack: () => {},
+            }));
+            await flush();
+        });
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        expect(spotSnapshotCalls[1].path).toEqual(['spots', 'ping-2']);
+        expect(quickReplies(renderer)).toEqual([]); // nothing until ping-2 is known
+        // A late result from the old Ping's listener is ignored.
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'arrived_pending_outcome' }), false, 0);
+        expect(quickReplies(renderer)).toEqual([]);
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), false, 1);
+        expect(quickReplies(renderer)).toEqual(['On my way!', "I'm nearby.", 'Which car?']);
+        act(() => renderer.unmount());
+        expect(spotSnapshotCalls[1].unsubscribed).toBe(true);
+    });
+
+    it('bridge · switching account (sign-out then another sign-in) unsubscribes, and a late result shows nothing', async () => {
+        // App leaves Messages on sign-out (unmount; covered below). An account
+        // change while Messages stays mounted must also drop the old context.
+        const renderer = await openFromPing('ping-1');
+        emitPing(livePing(), false, 0);
+        expect(quickReplies(renderer)).toHaveLength(3);
+        await act(async () => {
+            renderer.update(React.createElement(MessagesView, {
+                user: { id: 'account-b', blockedUsers: [] }, activeChatContext: pingContext(), contextPingId: 'ping-1', onBack: () => {},
+            }));
+            await flush();
+        });
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        // Let account-b's own thread with alice fully load first.
+        emitChats([chatDoc('account-b_alice', ['account-b', 'alice'])]);
+        await act(async () => { await flush(); });
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(true);
+        // The previous account's listener delivers late: it must not populate this thread.
+        emitPing(livePing({ status: 'interested', interestedUserId: 'account-b', claimState: 'arrived_pending_outcome' }), false, 0);
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        // Only account-b's own read of the explicit Ping counts.
+        expect(spotSnapshotCalls).toHaveLength(2);
+        emitPing(livePing(), false, 1);
+        expect(quickReplies(renderer)).toEqual(['Is the spot still available?', 'When are you leaving?', 'Which car?']);
+        expect(callableCalls.filter(call => call.name === 'sendMessage')).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('bridge · leaving Messages unsubscribes; a result arriving afterwards is ignored', async () => {
+        const renderer = await openFromPing('ping-1');
+        act(() => renderer.unmount());
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        expect(() => emitPing(livePing(), false, 0)).not.toThrow();
+        expect(() => act(() => { spotSnapshotCalls[0].onError!(new Error('late')); })).not.toThrow();
+    });
+
+    it('bridge · a far-off Ping time never overflows the re-check timer (no render loop)', async () => {
+        const renderer = await openFromPing('ping-1');
+        const timeoutSpy = vi.spyOn(globalThis, 'setTimeout');
+        emitPing(livePing({ pingMode: 'later', reportedAt: now() + 40 * 24 * 60 * 60_000, expiresAt: now() + 41 * 24 * 60 * 60_000 }));
+        await act(async () => { await flush(); });
+        const delays = timeoutSpy.mock.calls.map(call => Number(call[1] ?? 0));
+        timeoutSpy.mockRestore();
+        expect(delays.length).toBeGreaterThan(0);
+        expect(delays.length).toBeLessThan(10);
+        expect(Math.max(...delays)).toBeLessThanOrEqual(60 * 60_000);
+        expect(quickReplies(renderer)).toHaveLength(3); // still "before": a later Ping can be claimed
+        act(() => renderer.unmount());
+    });
+
+    // ── Scope correction: the Ping belongs only to the thread opened from it ──
+
+    /** The same pair reopened from the inbox, with its history loaded. */
+    async function reopenFromInbox(renderer: TestRenderer.ReactTestRenderer, index = 0) {
+        openConversationAt(renderer, index);
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(true);
+    }
+    async function expectPingReleased(renderer: TestRenderer.ReactTestRenderer) {
+        // No new Ping read, the original listener is closed, and a late delivery
+        // from it (a claim by this driver) populates nothing.
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), false, 0);
+        act(() => { spotSnapshotCalls[0].onError!(Object.assign(new Error('late'), { code: 'unavailable' })); });
+        await act(async () => { await flush(); });
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        // Ordinary manual messaging still works in the reopened thread.
+        await typeAndSend(renderer, 'Fictional: manual note');
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toHaveLength(1);
+        expectNoAiProcessing();
+    }
+    async function typeAndSend(renderer: TestRenderer.ReactTestRenderer, text: string) {
+        const input = getMessageInput(renderer);
+        act(() => { input.props.onChange({ target: { value: text } }); });
+        await act(async () => { clickButtonWithAriaLabel(renderer, t('messages.send_aria')); await flush(); });
+    }
+    async function openFromPingWithReplies() {
+        const renderer = await openFromPing('ping-1', [incoming('h1', T0)]);
+        emitPing(livePing());
+        await act(async () => { await flush(); });
+        expect(quickReplies(renderer)).toEqual(['Is the spot still available?', 'When are you leaving?', 'Which car?']);
+        return renderer;
+    }
+
+    it('scope · remote removal: the same pair reopened from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        emitChats([]); // the other driver removed the conversation
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]); // they write again: same pair, same chat id
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · local deletion: the same pair reopened from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        openDeleteConfirm(renderer);
+        await act(async () => { clickButtonWithText(renderer, 'Delete'); await flush(); });
+        expect(callableCalls.filter(c => c.name === 'deleteChat')).toHaveLength(1);
+        expect(isInConversationDetail(renderer)).toBe(false);
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · blocking: the same pair reopened later from the inbox inherits no Ping', async () => {
+        const renderer = await openFromPingWithReplies();
+        clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        // Unblocked again (the mock keeps blockedUsers empty), the thread is in the inbox.
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer);
+        await expectPingReleased(renderer);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · switching to another conversation and back keeps the Ping released; a new Ping tap starts afresh', async () => {
+        const renderer = await openFromPingWithReplies();
+        emitChats([]);
+        await act(async () => { await flush(); });
+        emitChats([
+            chatDoc(pingChatId, ['me', 'alice'], { lastMessageTimestampMs: T0 + 2000 }),
+            chatDoc('bob_me', ['me', 'bob'], { lastMessageTimestampMs: T0 + 1000 }),
+        ]);
+        await act(async () => { await flush(); });
+        await reopenFromInbox(renderer, 1); // Bob
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        emitChats([chatDoc(pingChatId, ['me', 'alice'], { lastMessageTimestampMs: T0 + 2000 })]); // Bob's thread removed
+        await act(async () => { await flush(); });
+        expect(isInConversationDetail(renderer)).toBe(false);
+        await reopenFromInbox(renderer, 0); // back to Alice
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(quickReplyGroup(renderer)).toBeUndefined();
+        // A new explicit Ping tap is a new entry: it reads that Ping and shows its stage.
+        await act(async () => {
+            renderer.update(React.createElement(MessagesView, {
+                user: { id: 'me', blockedUsers: [] }, activeChatContext: pingContext(), contextPingId: 'ping-1', onBack: () => {},
+            }));
+            await flush();
+        });
+        expect(spotSnapshotCalls).toHaveLength(2);
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'heading' }), false, 1);
+        expect(quickReplies(renderer)).toEqual(['On my way!', "I'm nearby.", 'Which car?']);
+        expectNoAiProcessing();
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('scope · an account change releases the Ping entry, also when the first account returns', async () => {
+        const ctx = pingContext();
+        const renderer = await renderMessages({ activeChatContext: ctx, contextPingId: 'ping-1' });
+        await act(async () => { await flush(); });
+        emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
+        await act(async () => { await flush(); });
+        emitMessages(messagesSnapshotCalls.length - 1, [], []);
+        await act(async () => { await flush(); });
+        emitPing(livePing(), false, 0);
+        expect(quickReplies(renderer)).toHaveLength(3);
+        for (const id of ['account-b', 'me']) {
+            await act(async () => {
+                renderer.update(React.createElement(MessagesView, {
+                    user: { id, blockedUsers: [] }, activeChatContext: ctx, contextPingId: 'ping-1', onBack: () => {},
+                }));
+                await flush();
+            });
+            emitChats([chatDoc([id, 'alice'].sort().join('_'), [id, 'alice'])]);
+            await act(async () => { await flush(); });
+            if (isInConversationDetail(renderer)) emitMessages(messagesSnapshotCalls.length - 1, [], []);
+            await act(async () => { await flush(); });
+            emitPing(livePing({ status: 'interested', interestedUserId: id, claimState: 'heading' }), false, 0);
+            expect(quickReplyGroup(renderer)).toBeUndefined();
+        }
+        expect(spotSnapshotCalls).toHaveLength(1);
+        expect(spotSnapshotCalls[0].unsubscribed).toBe(true);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('scope · a contradictory Ping state in the thread shows no replies, and a valid one still does', async () => {
+        const renderer = await openFromPingWithReplies();
+        for (const bad of [
+            livePing({ interestedUserId: 'me' }), // available, but names this driver
+            livePing({ status: 'interested', interestedUserId: null, claimState: 'heading' }),
+            livePing({ status: 'interested', interestedUserId: 'me', claimState: 'weird' }),
+            livePing({ claimState: 'arrived_pending_outcome', interestedUserId: 'me' }), // arrival without a claim
+            livePing({ pingMode: 'later', reportedAt: now() + 60 * 60_000, expiresAt: now() + 30 * 60_000 }),
+        ]) {
+            emitPing(bad);
+            expect(quickReplyGroup(renderer)).toBeUndefined();
+        }
+        emitPing(livePing({ status: 'interested', interestedUserId: 'me', claimState: 'arrived_pending_outcome' }));
+        expect(quickReplies(renderer)).toEqual(['Which car?', 'Thanks!']);
+        expectNoAiProcessing();
+        act(() => renderer.unmount());
+    });
+
+    it('14 · no new persistence holds message content', async () => {
+        const renderer = await openFromPing('ping-1', [incoming('h1', T0)]);
+        emitPing(livePing());
+        tapQuickReply(renderer, 'Which car?');
+        const stored: string[] = [];
+        for (const key of ['lastReadChat_' + JSON.stringify(['me', pingChatId])]) stored.push(String(localStorage.getItem(key)));
+        expect(stored.join('')).not.toContain(SECRET);
         act(() => renderer.unmount());
     });
 });

@@ -58,7 +58,7 @@ const {
   lockConflict,
 } = require('./claimLockIdentity');
 const { requireCurrentAdmin, requireCurrentAuthenticatedUser } = require('./adminAuth');
-const { assertProductAccess, userRecordDenies } = require('./productAccess');
+const { assertProductAccess, userRecordDenies, throwIfDeleting } = require('./productAccess');
 const { cancelClaim: cancelClaimHandler } = require('./cancelClaim');
 const {
   claimSpot: claimSpotHandler,
@@ -1247,7 +1247,6 @@ const _callableHooks = {
   geminiResponse: null,  // (features) => Promise<{text}> — replaces GoogleGenAI call
   analyzeSignResponse: null,  // (imageBase64, mimeType) => Promise<{text}> — replaces GoogleGenAI vision call
   hydrantResponse: null,  // (lat, lng) => Promise<{ok, meters}> — replaces the NYC DEP lookup
-  smartRepliesResponse: null,  // (lastMessage, context) => Promise<{text}> — replaces GoogleGenAI call
   curbShadowObserver: null,  // ({productionResult, location}) => Promise<same productionResult>
   productMeterLookup: null,
   persistPublicMeterRule: null,
@@ -2196,6 +2195,11 @@ async function sendMessageHandler(request) {
   }
 
   const result = await db.runTransaction(async (tx) => {
+    // Re-read the deletion fence inside the transaction, as the parking
+    // callables do. assertProductAccess reads it before the transaction, so a
+    // fence that deleteAccount commits in between would otherwise not stop
+    // this write, whether users/{uid} still exists or is already gone.
+    throwIfDeleting(await tx.get(db.doc(`accountLifecycle/${uid}`)));
     const callerSnap = await tx.get(db.doc(`users/${uid}`));
     if (userRecordDenies(callerSnap.exists ? callerSnap.data() : null)) {
       throw new HttpsError('permission-denied', 'Product access is not available.');
@@ -2255,16 +2259,17 @@ exports._sendMessageHandler = sendMessageHandler;
 exports.sendMessage = onCall(
   {
     region: 'us-central1',
-    // TEMPORARY RELEASE HOTFIX: production web + TestFlight iOS are reaching
-    // this callable with valid Firebase Auth but are receiving HTTP 401 at
-    // the callable verification boundary. Messaging is otherwise protected
-    // by request.auth, participant membership, rate limiting, server-side
-    // moderation, and mutual block enforcement inside sendMessageHandler.
-    //
-    // Re-enable App Check only after valid-token traffic is proven on both
-    // Web/PWA and Capacitor iOS. Do not silently flip this back on as part of
-    // an unrelated hardening change.
-    enforceAppCheck: false,
+    // App Check stays enforced, matching the deployed sendMessage revision,
+    // which has enforced it since 2026-10-04 (the 2026-10-03 release hotfix
+    // that disabled it here was never the deployed source). Web/PWA uses
+    // reCAPTCHA Enterprise; Capacitor Android and iOS use the native
+    // providers (utils/appCheck.ts). App Check only attests the client app:
+    // request.auth, product access, membership, blocks, moderation and rate
+    // limits inside sendMessageHandler remain the authorization boundary.
+    enforceAppCheck: true,
+    // Explicit scaling ceiling, equal to the deployed value. Without it a
+    // redeploy clears the existing limit.
+    maxInstances: 20,
     serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
   },
   sendMessageHandler
@@ -6445,8 +6450,8 @@ async function _logParseFailure(rawNotes, sweepNYCObjectId, rawSignText, lat, ln
 
 const GEMINI_MODEL = "gemini-3.5-flash";
 
-// analyzeSign only — deliberately NOT shared with generateSmartReplies or
-// generateListingDescription, which have their own generation configs.
+// analyzeSign only — deliberately NOT shared with generateListingDescription,
+// which has its own generation config.
 //
 // Why a responseSchema and not just responseMimeType: with the mime type alone
 // the model opened its reply with the prose preamble "Here is the JSON
@@ -6519,65 +6524,6 @@ function _parseSignAnalysis(text) {
   };
 }
 
-// ─── generateSmartReplies ────────────────────────────────────────────────────
-// Same regression as analyzeSign: thinking tokens are drawn from
-// maxOutputTokens, so the 60-token cap left 2 tokens for the answer (measured:
-// 54 thought / 2 output, finishReason MAX_TOKENS, a 3-character result).
-//
-// The old contract asked for a comma-separated list and split on ",", which
-// also broke on any reply containing a comma and turned an empty response into
-// [""] — a blank suggestion pill that sent an empty message when tapped.
-const SMART_REPLY_COUNT = 3;
-const MAX_REPLY_LENGTH = 80;
-const SMART_REPLIES_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    replies: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      minItems: String(SMART_REPLY_COUNT),
-      maxItems: String(SMART_REPLY_COUNT),
-    },
-  },
-  required: ["replies"],
-};
-// A complete answer measured 43 output tokens with thinking disabled. The hard
-// ceiling is 3 replies x MAX_REPLY_LENGTH plus JSON syntax, well under this.
-const SMART_REPLIES_MAX_OUTPUT_TOKENS = 192;
-const SMART_REPLIES_THINKING_BUDGET = 0;
-
-/**
- * Returns at most SMART_REPLY_COUNT clean, distinct suggestions, or [] when the
- * model output is unusable.
- *
- * [] is deliberate: MessagesView renders the strip only when replies.length > 0,
- * so an empty array degrades to showing nothing. Never return a partial or
- * empty-string reply — the UI turns each entry into a tappable send button.
- */
-function _parseSmartReplies(text) {
-  if (typeof text !== "string" || text.trim() === "") return [];
-  let parsed;
-  try {
-    parsed = JSON.parse(text.replace(/```json/g, "").replace(/```/g, "").trim());
-  } catch {
-    return [];
-  }
-  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.replies)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of parsed.replies) {
-    if (typeof raw !== "string") continue;
-    const reply = raw.trim().slice(0, MAX_REPLY_LENGTH).trim();
-    if (reply === "") continue;
-    const key = reply.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(reply);
-    if (out.length === SMART_REPLY_COUNT) break;
-  }
-  return out;
-}
-
 // ─── generateListingDescription ──────────────────────────────────────────────
 // Measured: 112 thought / 4 output tokens against the old 120-token cap, so the
 // client received a ~20-character fragment. A fragment is truthy, so it also
@@ -6611,9 +6557,8 @@ function _parseListingDescription(text) {
 /**
  * Safe failure logging shared by the Gemini callables.
  *
- * Records only shape and budget metadata. Never the prompt, the conversation,
- * the model text or the key — smart replies carry private message content, so
- * there is nothing here that could echo it.
+ * Records only shape and budget metadata. Never the prompt, the model text or
+ * the key, so there is nothing here that could echo user content.
  */
 function _logGeminiShortfall(fn, response, cap, category) {
   const usage = response?.usageMetadata || {};
@@ -6640,15 +6585,7 @@ exports._signAnalysisConfig = {
   maxOutputTokens: SIGN_ANALYSIS_MAX_OUTPUT_TOKENS,
   thinkingBudget: SIGN_ANALYSIS_THINKING_BUDGET,
 };
-exports._parseSmartReplies       = _parseSmartReplies;
 exports._parseListingDescription = _parseListingDescription;
-exports._smartRepliesConfig = {
-  schema: SMART_REPLIES_SCHEMA,
-  maxOutputTokens: SMART_REPLIES_MAX_OUTPUT_TOKENS,
-  thinkingBudget: SMART_REPLIES_THINKING_BUDGET,
-  replyCount: SMART_REPLY_COUNT,
-  maxReplyLength: MAX_REPLY_LENGTH,
-};
 exports._listingDescriptionConfig = {
   schema: LISTING_DESCRIPTION_SCHEMA,
   maxOutputTokens: LISTING_DESCRIPTION_MAX_OUTPUT_TOKENS,
@@ -6772,67 +6709,23 @@ Give restrictionStartsAt and restrictionEndsAt as ISO timestamps, or null when u
   }
 );
 
+// WP-01b (Messages D-04): smart replies are retired. The app no longer calls
+// this callable, but older web and native builds still do, once per incoming
+// message, with that message's text. It now answers "no suggestions" without
+// reading the request, so message text is never sent to Gemini or any other
+// provider, never logged and never stored.
+//
+// It must stay a *successful* empty answer. Older clients treat any error
+// (including this callable not existing) by showing three canned replies that
+// send on a single tap, and treat a response without `replies` as a crash;
+// `{ replies: [] }` simply hides their suggestion strip and is not retried.
+// No Gemini secret is bound, so this function cannot read the API key.
 exports.generateSmartReplies = onCall(
-  { secrets: [geminiApiKey], enforceAppCheck: false, serviceAccount: 'parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  { enforceAppCheck: false, maxInstances: 20, serviceAccount: 'parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");
     await assertProductAccess(request.auth.uid);
-    const { lastMessage, context } = request.data || {};
-    if (typeof lastMessage !== "string" || lastMessage.length === 0) {
-      throw new HttpsError("invalid-argument", "lastMessage is required.");
-    }
-    if (lastMessage.length > 500) {
-      throw new HttpsError("invalid-argument", "lastMessage must be 500 characters or fewer.");
-    }
-    if (context !== undefined && typeof context !== "string") {
-      throw new HttpsError("invalid-argument", "context must be a string.");
-    }
-    if (typeof context === "string" && context.length > 2000) {
-      throw new HttpsError("invalid-argument", "context must be 2000 characters or fewer.");
-    }
-    // Validation above is O(1) string-length work, cheap before a rate-limit slot.
-    await checkRateLimit(request.auth.uid, 'generateSmartReplies', { limit: 20, windowSec: 3600 });
-    const safeMessage = lastMessage;
-    const safeContext = typeof context === "string" ? context : "";
-    let response;
-    try {
-      if (_callableHooks.smartRepliesResponse) {
-        response = await _callableHooks.smartRepliesResponse(safeMessage, safeContext);
-      } else {
-        const ai = new GoogleGenAI({ apiKey: geminiApiKey.value() });
-        response = await ai.models.generateContent({
-          model: GEMINI_MODEL,
-          // The array shape is enforced by SMART_REPLIES_SCHEMA, so the prompt
-          // no longer asks for a comma-separated list to be split apart.
-          contents: `You are an AI assistant in a parking app called ParQueen.
-The user just received this message: "${safeMessage}".
-Context: ${safeContext}.
-Suggest exactly ${SMART_REPLY_COUNT} short, natural, polite replies the user might send back. Each must be at most 5 words, and all ${SMART_REPLY_COUNT} must be different from each other.`,
-          config: {
-            maxOutputTokens: SMART_REPLIES_MAX_OUTPUT_TOKENS,
-            responseMimeType: "application/json",
-            responseSchema: SMART_REPLIES_SCHEMA,
-            thinkingConfig: { thinkingBudget: SMART_REPLIES_THINKING_BUDGET },
-          },
-        });
-      }
-    } catch (err) {
-      classifyGeminiError("generateSmartReplies", err);
-    }
-    // A truncated reply is not a shorter reply, it is a broken one, so a
-    // MAX_TOKENS finish is rejected even if what arrived happens to parse.
-    const truncated = response?.candidates?.[0]?.finishReason === "MAX_TOKENS";
-    const replies = truncated ? [] : _parseSmartReplies(response?.text);
-    if (replies.length === 0) {
-      _logGeminiShortfall(
-        "generateSmartReplies", response, SMART_REPLIES_MAX_OUTPUT_TOKENS,
-        truncated ? "truncated" : "unusable"
-      );
-    }
-    // Empty means "no suggestions": the chat strip hides itself rather than
-    // offering a blank pill that would send an empty message when tapped.
-    await assertProductAccess(request.auth.uid);
-    return { replies };
+    return { replies: [] };
   }
 );
 

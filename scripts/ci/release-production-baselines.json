@@ -34,6 +34,39 @@
           }
         }
       }
+    },
+    {
+      "sha": "4b0fab57fa4a194a5fd66a84caa478edf8ad27b0",
+      "hostingSite": "parkqueen-46475363-ccf36",
+      "hostingVersion": "9868ef3d932a7f84",
+      "evidence": "All 104 served files byte-identical to a clean LF build of this commit; the version's other 2 files are the Hosting-reserved /__/firebase/init.js and init.json (read-only inventory, 2026-12-17; live release reconfirmed 2026-12-18).",
+      "verifier": {
+        "historical": {
+          "scripts/ci/provenance-change-guard.mjs": {
+            "blob": "0a9d8ac59910511035c7aa0e246c6da9ffa92d03",
+            "sha256": "40ba5e5f219c7bf8c214822b3f0b55856069a92412658a4869c9293baf6f06da"
+          },
+          "scripts/ci/provenance-evidence.mjs": {
+            "blob": "d07aee7333a3cf9ab4493a7e6e84e0f1f2a05ae2",
+            "sha256": "050075b7b0ed4dfd4d164c35617172dccdff288ee8e2b4fa88508b7efbaed271"
+          },
+          "scripts/ci/provenance-trust-anchor.json": {
+            "blob": "d569c7cc88741c9275aa59916acbce06fd68bbfd",
+            "sha256": "cc178e99295379d54321bb848655038ecaed65b8bc266b552a0d9981289be8e9"
+          }
+        },
+        "currentPolicy": {
+          "scripts/ci/provenance-change-guard.mjs": {
+            "sha256": "40ba5e5f219c7bf8c214822b3f0b55856069a92412658a4869c9293baf6f06da"
+          },
+          "scripts/ci/provenance-evidence.mjs": {
+            "sha256": "050075b7b0ed4dfd4d164c35617172dccdff288ee8e2b4fa88508b7efbaed271"
+          },
+          "scripts/ci/provenance-trust-anchor.json": {
+            "sha256": "cc178e99295379d54321bb848655038ecaed65b8bc266b552a0d9981289be8e9"
+          }
+        }
+      }
     }
   ]
 }
