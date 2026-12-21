@@ -76,6 +76,14 @@ describe('T11 entry point and launch environment', () => {
     expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')[0]).toBe('C:\\node');
     expect(env.PATH).not.toContain('evil');
   });
+  it('gives npm two distinct empty config files and nothing else from the caller', () => {
+    const dir = tmp();
+    const env = R.npmEnv({ SYSTEMROOT: 'C:\\Windows', NPM_CONFIG_REGISTRY: 'https://evil.example', npm_config_userconfig: 'x', FIREBASE_TOKEN: 't' }, { nodeDir: 'C:\\node' }, dir);
+    expect(Object.keys(env).sort()).toEqual(['PATH', 'SYSTEMROOT', 'npm_config_globalconfig', 'npm_config_userconfig']);
+    expect(env.npm_config_userconfig).not.toBe(env.npm_config_globalconfig);
+    for (const f of [env.npm_config_userconfig, env.npm_config_globalconfig]) expect(readFileSync(f, 'utf8')).toBe('');
+    expect(R.NPM_CI_ARGS).toEqual(['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier']);
+  });
   it('gives the launched CLI only the allowlist, PATH and its own session', async () => {
     const s = setup();
     s.deps.env = { SYSTEMROOT: 'C:\\Windows', PARQUEEN_PROVENANCE_SIGNING_KEY: 'never', TEMP: 'C:\\t' };

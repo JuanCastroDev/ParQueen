@@ -710,21 +710,29 @@ function ghApi(path) {
   let body = null; try { body = JSON.parse(out.slice(split).trim()); } catch { /* status says */ }
   return { status, date, body };
 }
+// npm reads a user and a global config file. Both are empty, runner-owned files, and they must be
+// distinct: npm 11 refuses to load one file twice ("double-loading config").
+export function npmEnv(env, tc, dir) {
+  const user = join(dir, 'empty-user.npmrc'); const global = join(dir, 'empty-global.npmrc');
+  for (const f of [user, global]) if (!existsSync(f) || readFileSync(f).length) writeFileSync(f, '');
+  return childEnv(env, tc.nodeDir, { npm_config_userconfig: user, npm_config_globalconfig: global });
+}
+export const NPM_CI_ARGS = Object.freeze(['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier']);
+
 export async function productionDeps(env = process.env) {
   problemsOr('ambient-environment', P.ambientProblems(env).map(k => `${k} is set`));
   const toolchain = verifyToolchain();
   const { get, principalSha256 } = await cliGet(toolchain.cliRoot);
   const stateDir = join(env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'ParQueen', 'functions-deploy');
   mkdirSync(stateDir, { recursive: true });
-  const empty = join(stateDir, 'empty.npmrc'); if (!existsSync(empty)) writeFileSync(empty, '');
   return Object.freeze({
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
     toolchain: async () => toolchain, principalSha256, live: liveAdapters({ get }),
     controllerBytes: f => readFileSync(join(REPO_ROOT, ...f.split('/'))),
     install: async (dir, tc) => {
       try {
-        execFileSync(tc.nodePath, [tc.npmCli, 'ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier'],
-          { cwd: dir, env: childEnv(env, tc.nodeDir, { npm_config_userconfig: empty, npm_config_globalconfig: empty }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000, maxBuffer: 1 << 26 });
+        execFileSync(tc.nodePath, [tc.npmCli, ...NPM_CI_ARGS],
+          { cwd: dir, env: npmEnv(env, tc, stateDir), stdio: ['ignore', 'pipe', 'pipe'], timeout: 10 * 60 * 1000, maxBuffer: 1 << 26 });
       } catch { refuse('dependency-install'); }
     },
     discover: async (root, tc) => {
