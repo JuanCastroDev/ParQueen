@@ -513,9 +513,13 @@ export async function prepare(input, deps) {
   const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
   let predecessorReceipt = null;
   if (op.predecessor) {
-    const verified = journal.attempts().filter(a => a.operation === op.predecessor && a.status === 'verified');
-    if (!verified.length) refuse('predecessor-missing', `no verified Operation ${op.predecessor} receipt in the ${deps.environment} journal`);
-    predecessorReceipt = verified[verified.length - 1].terminal.receipt;
+    // The LATEST predecessor attempt must be the verified one: an older verified receipt never
+    // stands in for a later attempt that failed, did not apply or is unresolved.
+    const attempts = journal.attempts().filter(x => x.operation === op.predecessor);
+    const latest = attempts[attempts.length - 1];
+    if (!latest) refuse('predecessor-missing', `no Operation ${op.predecessor} attempt in the ${deps.environment} journal`);
+    if (latest.status !== 'verified') refuse('predecessor-missing', `the latest Operation ${op.predecessor} attempt ${latest.id} is ${latest.status}`);
+    predecessorReceipt = latest.terminal.receipt;
   }
   const { snapshot: before, sha256: beforeSha256 } = await deps.live.stableSnapshot();
   problemsOr('start-state', beforeProblems(op, before, { predecessorReceipt }));

@@ -80,7 +80,10 @@ export function openJournal(dir, { environment }) {
     return { id, operation: recs[0].operation, decisionId: recs[0].decisionId, intent: recs[0], terminal: terminal || null,
       status: terminal ? terminal.status : 'unresolved', resolvedBy: terminal?.resolvedBy || null };
   };
-  const attempts = () => readdirSync(join(dir, 'attempts')).filter(f => ID.test(f)).sort().map(status);
+  // Chronological by the intent's millisecond timestamp (attempts are serialized by the lock); the
+  // id breaks exact ties. The id alone has one-second precision before its random suffix.
+  const attempts = () => readdirSync(join(dir, 'attempts')).filter(f => ID.test(f)).map(status)
+    .sort((x, y) => String(x.intent.at).localeCompare(String(y.intent.at)) || x.id.localeCompare(y.id));
   // Attempts that block: never finished, or finished `failed` and not yet resolved by a later
   // attempt whose founder decision named them.
   const blocking = () => {

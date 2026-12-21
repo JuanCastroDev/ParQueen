@@ -64,6 +64,22 @@ describe('T12 interrupted operations and recovery', () => {
     expect(s.cloud.state.mutations).toBe(1);
     expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'after-unavailable', 'reconcile', 'terminal']);
   }, 60000);
+  it('lets B use only the LATEST A attempt, never an older verified receipt', async () => {
+    const s = setup();
+    const a = await runA(s);
+    expect(a.status).toBe('verified');
+    expect((await R.inspect(inputB(), s.deps)).expected.prerequisites.predecessorReceiptSha256).toMatch(/^[0-9a-f]{64}$/);
+    const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
+    for (const status of ['failed', 'not-applied']) {
+      const later = j.reserve({ decisionId: `later-a-${status}-0001`, operation: 'A', resolves: j.blocking().map(x => x.id), intent: { before: {}, beforeSha256: 'x' } });
+      j.finish(later.attemptId, status, {}, later.token);
+      expect(await refusal(R.inspect(inputB(), s.deps))).toBe('predecessor-missing');
+    }
+    const open = j.reserve({ decisionId: 'later-a-open-0001', operation: 'A', resolves: j.blocking().map(x => x.id), intent: { before: {}, beforeSha256: 'x' } });
+    expect(await refusal(R.inspect(inputB(), s.deps))).toBe('predecessor-missing');
+    expect(j.status(open.attemptId).status).toBe('unresolved');
+    expect(s.cloud.state.mutations).toBe(1);
+  }, 60000);
   it('requires confirmation that the CLI is gone after a crash between launch and exit', async () => {
     const s = setup();
     const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
