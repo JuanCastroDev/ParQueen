@@ -11,7 +11,7 @@ import * as R from './functions-single-deploy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import {
   makeKey, buildCanonical, fakeCloud, defaultFleet, fakeCli, fakeGithub, simDeps, signDecision, signDeviceProof, functionsFiles,
-  readRepo, tmp, g, storedZip, walkUpload, PID,
+  readRepo, tmp, g, storedZip, walkUpload, PID, passingRuns, workflowRun,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -62,7 +62,7 @@ describe('T12 interrupted operations and recovery', () => {
     expect(r.status).toBe('verified');
     expect(s.launch.calls.length).toBe(1);
     expect(s.cloud.state.mutations).toBe(1);
-    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'after-unavailable', 'reconcile', 'observation', 'terminal']);
+    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'session-consumed', 'exit', 'after-unavailable', 'reconcile', 'observation', 'terminal']);
   }, 60000);
   it('lets B use only the LATEST A attempt, never an older verified receipt', async () => {
     const s = setup();
@@ -114,7 +114,7 @@ describe('T12 interrupted operations and recovery', () => {
     const s = setup({ cloud, launch: fakeCli(cloud, { skipDeploy: true, result: { code: 1, signal: null }, afterHook: async () => { cloud.startOperation('sendMessage'); } }) });
     const a = await runA(s);
     expect(a.status).toBe('unresolved');
-    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'pending-operation']);
+    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'session-consumed', 'exit', 'pending-operation']);
     expect(await refusal(runA(setup({ cloud, stateDir: s.deps.stateDir })))).toBe('journal-unresolved');
     expect((await R.reconcile({ attempt: a.attemptId, processGone: false }, s.deps)).status).toBe('unresolved');
     cloud.completeOperation('sendMessage');
@@ -130,19 +130,71 @@ describe('T12 interrupted operations and recovery', () => {
     expect(a.status).toBe('failed');
     expect(s.cloud.state.mutations).toBe(0);
   }, 60000);
-  it('calls a clean exit with nothing changed "not applied" only after a settled second read with no operation', async () => {
+  // S4-01 (Stage 4): this case replaces "not applied after a settled second read". Empty reads and
+  // elapsed time are no proof once the predeploy gate opened.
+  it('S4-01: a clean exit with nothing visible after the gate opened stays unresolved; empty reads and time are no proof', async () => {
     const cloud = fakeCloud();
     const s = setup({ cloud, behaviour: { skipDeploy: true } });
-    let slept = 0; s.deps.sleep = async (ms) => { slept = ms; };
+    const a = await runA(s);
+    expect(a.status).toBe('unresolved');
+    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'session-consumed', 'exit', 'after-unchanged']);
+    t += 24 * 60 * 60 * 1000; // a day later, still nothing visible: still unresolved
+    expect((await R.reconcile({ attempt: a.attemptId, processGone: true }, s.deps)).status).toBe('unresolved');
+    expect(await refusal(runA(setup({ cloud, stateDir: s.deps.stateDir })))).toBe('journal-unresolved');
+    expect(s.launch.calls.length).toBe(1);
+  }, 60000);
+  it('S4-01: a write that becomes visible only after the outcome read (stale listings) is never cleared, and fails once it surfaces', async () => {
+    const cloud = fakeCloud();
+    const s = setup({ cloud, behaviour: { skipDeploy: true, result: { code: 1, signal: null } } });
+    const a = await runA(s);
+    expect(a.status).toBe('unresolved');
+    expect((await R.reconcile({ attempt: a.attemptId, processGone: false }, s.deps)).status).toBe('unresolved');
+    expect((await R.reconcile({ attempt: a.attemptId, processGone: false }, s.deps)).status).toBe('unresolved');
+    // The delayed effect lands: the operation appears and production changes.
+    cloud.startOperation('sendMessage'); cloud.completeOperation('sendMessage');
+    const r = await R.reconcile({ attempt: a.attemptId, processGone: false }, s.deps);
+    expect(r.status).toBe('failed');
+    expect(R.status(s.deps).blocking).toEqual([a.attemptId]);
+    expect(s.launch.calls.length).toBe(1);
+  }, 60000);
+  it('S4-01: an operation the provider lists without a target is ambiguous, pending or finished, whether or not the gate opened', async () => {
+    const untarget = (cloud) => { for (const o of cloud.ops.values()) delete o.metadata.target; };
+    // Gate opened, operation running without a target.
+    const c1 = fakeCloud();
+    const s1 = setup({ cloud: c1, launch: fakeCli(c1, { skipDeploy: true, result: { code: 1, signal: null }, afterHook: async () => { c1.startOperation('sendMessage'); untarget(c1); } }) });
+    const a1 = await runA(s1);
+    expect(a1.status).toBe('unresolved');
+    expect(stages(s1.deps, a1.attemptId).at(-1)).toBe('ambiguous-operation');
+    // Gate never opened (the CLI stopped before the hook), but a finished operation without a target exists.
+    const c2 = fakeCloud();
+    const noHook = async () => { c2.startOperation('sendMessage'); c2.failOperation('sendMessage', 9); untarget(c2); return { code: 1, signal: null }; };
+    const s2 = setup({ cloud: c2, launch: Object.assign(noHook, { calls: [] }) });
+    const a2 = await runA(s2);
+    expect(a2.status).toBe('unresolved');
+    expect(stages(s2.deps, a2.attemptId)).toEqual(['intent', 'launch', 'exit', 'ambiguous-operation']);
+  }, 60000);
+  it('S4-01: "not applied" after a launch only with positive proof: the gate never opened and its session is closed', async () => {
+    const cloud = fakeCloud();
+    const stopsBeforeHook = Object.assign(async () => ({ code: 1, signal: null }), { calls: [] });
+    const s = setup({ cloud, launch: stopsBeforeHook });
     const a = await runA(s);
     expect(a.status).toBe('not-applied');
-    expect(slept).toBe(P.LIMITS.noWriteSettleMs);
     expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'no-write', 'terminal']);
-    // The same, but the write lands during the settle interval: unresolved, not not-applied.
-    const cloud2 = fakeCloud();
-    const s2 = setup({ cloud: cloud2, behaviour: { skipDeploy: true } });
-    s2.deps.sleep = async () => { cloud2.deploy('sendMessage', { hash: 'c'.repeat(40), upload: Buffer.alloc(0) }); };
-    expect((await runA(s2)).status).toBe('unresolved');
+    const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
+    expect(j.records(a.attemptId).find(r => r.stage === 'no-write').evidence).toMatchObject({ sessionConsumed: false, sessionClosed: 'exit-recorded', operationsOnTarget: 0, ambiguousOperations: 0 });
+    expect(cloud.state.mutations).toBe(0);
+  }, 60000);
+  it('S4-01: a crash after the gate opened stays unresolved even with --process-gone; before it opened, --process-gone closes it', async () => {
+    const s = setup();
+    const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
+    const before = await s.deps.live.stableSnapshot();
+    const target = before.snapshot.functions.find(f => f.id === 'sendMessage').name;
+    const { attemptId, token } = j.reserve({ decisionId: 'crash-gate-decision', operation: 'A', intent: { before: before.snapshot, beforeSha256: before.sha256, targetName: target, expected: {}, predictedHash: 'x', manifest: { entries: [] } } });
+    j.append(attemptId, 'launch', {}, token);
+    j.append(attemptId, 'session-consumed', {}, token);
+    expect((await R.reconcile({ attempt: attemptId, processGone: true }, s.deps)).status).toBe('unresolved');
+    expect((await R.reconcile({ attempt: attemptId, processGone: true }, s.deps)).status).toBe('unresolved');
+    expect(stages(s.deps, attemptId)).toEqual(['intent', 'launch', 'session-consumed', 'reconcile', 'after-unchanged', 'reconcile', 'after-unchanged']);
   }, 60000);
   it('leaves the outcome unresolved when the operations listing cannot be read', async () => {
     const s = setup({ behaviour: { skipDeploy: true } });
@@ -207,4 +259,112 @@ describe('G06 round 2: clocks crossing and interleaved workers', () => {
     expect(s.launch.calls.length).toBe(1);
     expect(R.status(s.deps).attempts.map(a => a.operation)).toEqual(['A', 'A']);
   }, 60000);
+});
+
+// S4-02 (Stage 4): every deadline must hold at the dispatch boundary, measured AFTER the slow work.
+// Time moves while the final production snapshot is read (the last slow step before launch).
+describe('S4-02: deadlines hold through dispatch', () => {
+  const advanceDuringFinalSnapshot = (s, ms) => {
+    const real = s.deps.live.stableSnapshot; let n = 0;
+    s.deps.live = { ...s.deps.live, stableSnapshot: async (...x) => { const out = await real(...x); if (++n === 2) t += ms; return out; } };
+  };
+  const zeroLaunches = (s) => {
+    expect(s.launch.calls.length).toBe(0);
+    expect(s.cloud.state.mutations).toBe(0);
+    expect(R.status(s.deps).attempts.map(a => a.status)).toEqual(['not-applied']);
+  };
+  for (const [name, make] of [
+    ['the device proof', () => ({ deviceProof: signDeviceProof(key, { now: t, override: { expiresAt: new Date(t + 4 * 60_000).toISOString() } }).text })],
+    ['the decision', () => ({ lifetimeMs: 4 * 60_000 })],
+    ['the HOLD exception', () => ({ hold: { expiresAt: new Date(t + 4 * 60_000).toISOString() } })],
+  ]) {
+    it(`refuses with zero launches when ${name} expires while the final snapshot is read`, async () => {
+      const s = setup();
+      const o = make();
+      const p = o.deviceProof || proof();
+      const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+      const decision = signDecision(ins.expected, key, { now: t, ...(o.lifetimeMs ? { lifetimeMs: o.lifetimeMs } : {}), ...(o.hold ? { hold: o.hold } : {}) }).text;
+      advanceDuringFinalSnapshot(s, 5 * 60_000);
+      expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps))).toBe('deadline-at-dispatch');
+      zeroLaunches(s);
+    }, 60000);
+  }
+  it('refuses with zero launches when founder evidence expires while the final snapshot is read', async () => {
+    const s = setup({ now: t0 + 7 * 86400000 - 6 * 60_000 });
+    const p = proof();
+    const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+    const decision = signDecision(ins.expected, key, { now: t }).text;
+    advanceDuringFinalSnapshot(s, 5 * 60_000);
+    expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps))).toBe('deadline-at-dispatch');
+    zeroLaunches(s);
+  }, 60000);
+  it('the Stage 4 clock case: a proof valid at the main read but expiring 90 s later never reaches the launch', async () => {
+    const s = setup();
+    const p = signDeviceProof(key, { now: t, override: { expiresAt: new Date(t + 90_000).toISOString() } }).text;
+    const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+    const decision = signDecision(ins.expected, key, { now: t }).text;
+    advanceDuringFinalSnapshot(s, 5 * 60_000);
+    expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps))).toBe('deadline-at-dispatch');
+    zeroLaunches(s);
+  }, 60000);
+  it('refuses with zero launches when trusted time is missing or goes backwards at the final read', async () => {
+    for (const mode of ['missing', 'backwards']) {
+      const s = setup();
+      const p = proof();
+      const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+      const decision = signDecision(ins.expected, key, { now: t }).text;
+      let calls = 0; const base = s.deps.github;
+      s.deps.github = async (path) => {
+        const r = await base(path);
+        if (path.endsWith('/ParQueen/branches/main') && ++calls === 3) {
+          if (mode === 'missing') return { ...r, date: '' };
+          return { ...r, date: new Date(t - 60_000).toUTCString() };
+        }
+        return r;
+      };
+      expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps))).toBe(mode === 'missing' ? 'clock' : 'clock-uncertain');
+      zeroLaunches(s);
+    }
+  }, 120000);
+  it('the predeploy gate refuses once the dispatch budget is spent: the CLI stops before any write and the attempt is not applied', async () => {
+    let mono = 0;
+    const cloud = fakeCloud();
+    const s = setup({ cloud, behaviour: { before: async () => { mono += 2 * 60 * 60_000; } } });
+    s.deps.monotonic = () => mono;
+    const a = await runA(s);
+    expect(a.status).toBe('not-applied');
+    expect(cloud.state.mutations).toBe(0);
+    const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
+    const recs = j.records(a.attemptId);
+    expect(recs.map(r => r.stage)).toEqual(['intent', 'launch', 'exit', 'no-write', 'terminal']);
+    expect(recs.find(r => r.stage === 'exit')).toMatchObject({ hookConsumed: false, consumeRefusedLate: true });
+  }, 60000);
+});
+
+// S4-03 (Stage 4): the required workflow results are re-read inside the reservation, immediately
+// before dispatch. A newer failed, cancelled or still-running run after preparation stops the launch.
+describe('S4-03: required workflow results are rechecked inside the reservation', () => {
+  const runsPath = sha => `/repos/${P.REPOSITORY}/actions/runs?head_sha=${sha}&per_page=100`;
+  for (const [which, over] of [['source', { conclusion: 'failure' }], ['source', { conclusion: 'cancelled' }], ['plan', { status: 'in_progress', conclusion: null }]]) {
+    it(`refuses with zero launches when a newer ${which} gate run is ${over.conclusion || over.status} after preparation`, async () => {
+      const s = setup();
+      const p = proof();
+      const ins = await R.inspect(inputA({ deviceProof: p }), s.deps);
+      const decision = signDecision(ins.expected, key, { now: t }).text;
+      const sha = which === 'source' ? repo.prs[10].head : repo.prs[11].head;
+      const req = P.REQUIRED_WORKFLOWS[which][0];
+      let calls = 0; const base = s.deps.github;
+      s.deps.github = async (path) => {
+        if (path === runsPath(sha) && ++calls === 2) {
+          const runs = [...passingRuns(sha), workflowRun(sha, req.path, req.event, over)];
+          return { status: 200, date: new Date(t).toUTCString(), body: { total_count: runs.length, workflow_runs: runs } };
+        }
+        return base(path);
+      };
+      expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps))).toBe('workflow-not-successful');
+      expect(calls).toBe(2);
+      expect(s.launch.calls.length).toBe(0);
+      expect(s.cloud.state.mutations).toBe(0);
+    }, 60000);
+  }
 });

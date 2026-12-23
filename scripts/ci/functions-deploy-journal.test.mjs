@@ -181,4 +181,19 @@ describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local d
     expect(transitionProblems('x', [...base, { stage: 'launch', seq: 1 }, { stage: 'launch', seq: 2 }], 'simulation')).toContain('repeated launch, exit or terminal');
     expect(transitionProblems('x', [...base, { stage: 'terminal', seq: 1, status: 'not-applied', launched: false }, { stage: 'reconcile', seq: 2 }], 'simulation')).toContain('records after the terminal');
   });
+  it('S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed', () => {
+    const base = [{ stage: 'intent', seq: 0, operation: 'A' }, { stage: 'launch', seq: 1 }];
+    const closed = { stage: 'no-write', seq: 3, evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded' } };
+    const done = seq => ({ stage: 'terminal', seq, status: 'not-applied' });
+    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2, hookConsumed: false }, closed, done(4)], 'simulation')).toEqual([]);
+    expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { stage: 'exit', seq: 3 }, { ...closed, seq: 4 }, done(5)], 'simulation'))
+      .toContain('not-applied after the predeploy gate opened');
+    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2, hookConsumed: true }, closed, done(4)], 'simulation'))
+      .toContain('not-applied although the exit record says the hook consumed its session');
+    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2 }, { stage: 'no-write', seq: 3, evidence: { reads: 2, settleMs: 120000 } }, done(4)], 'simulation'))
+      .toContain('no-write evidence does not prove the gate stayed closed');
+    expect(transitionProblems('x', [{ stage: 'intent', seq: 0, operation: 'A' }, { stage: 'session-consumed', seq: 1 }], 'simulation')).toContain('session-consumed outside its launch');
+    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2 }, { stage: 'session-consumed', seq: 3 }], 'simulation')).toContain('session-consumed outside its launch');
+    expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { stage: 'session-consumed', seq: 3 }], 'simulation')).toContain('repeated session-consumed');
+  });
 });

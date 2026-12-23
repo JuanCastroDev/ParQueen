@@ -59,7 +59,7 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     expect(fnRow(mid, 'sendMessage').runtime.revision).not.toBe(P.OPERATIONS.A.start.revision);
     expect(fnRow(mid, 'generateSmartReplies')).toEqual(fnRow(before, 'generateSmartReplies'));
     expect(R.deniedOccurrences(mid).every(d => d.includes('generatesmartreplies') || d.includes('generateSmartReplies'))).toBe(true);
-    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'exit', 'observation', 'terminal']);
+    expect(stages(s.deps, a.attemptId)).toEqual(['intent', 'launch', 'session-consumed', 'exit', 'observation', 'terminal']);
 
     const b = await runB(s);
     expect(b.status).toBe('verified');

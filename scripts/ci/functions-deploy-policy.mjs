@@ -247,9 +247,10 @@ export const LIMITS = Object.freeze({
   launchTimeoutMs: 30 * 60 * 1000,
   settleReads: 12,
   settleIntervalMs: 10 * 1000,
-  // Before an unchanged production after a launch may be called "not applied": a second read this
-  // much later must still show no change and no Cloud Functions operation on the target.
-  noWriteSettleMs: 2 * 60 * 1000,
+  // S4-02: every deadline (decision, HOLD exception, device proof, both founder evidences) must hold
+  // for at least this long after the final trusted-time read, and the predeploy gate refuses once
+  // that budget is spent. Equal to the allowed clock skew, so a skewed local clock cannot stretch it.
+  dispatchMarginMs: 120 * 1000,
 });
 
 // The legacy Stage A handoff runner deploys from its own manifest. It must never be a route to

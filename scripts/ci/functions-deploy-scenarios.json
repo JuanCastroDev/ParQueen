@@ -167,6 +167,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use"
     },
     {
@@ -575,15 +579,71 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when founder evidence expires while the final snapshot is read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the HOLD exception expires while the final snapshot is read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the decision expires while the final snapshot is read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the device proof expires while the final snapshot is read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when trusted time is missing or goes backwards at the final read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > the Stage 4 clock case: a proof valid at the main read but expiring 90 s later never reaches the launch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > the predeploy gate refuses once the dispatch budget is spent: the CLI stops before any write and the attempt is not applied"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-03: required workflow results are rechecked inside the reservation > refuses with zero launches when a newer plan gate run is in_progress after preparation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-03: required workflow results are rechecked inside the reservation > refuses with zero launches when a newer source gate run is cancelled after preparation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-03: required workflow results are rechecked inside the reservation > refuses with zero launches when a newer source gate run is failure after preparation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: \"not applied\" after a launch only with positive proof: the gate never opened and its session is closed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a clean exit with nothing visible after the gate opened stays unresolved; empty reads and time are no proof"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a crash after the gate opened stays unresolved even with --process-gone; before it opened, --process-gone closes it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a write that becomes visible only after the outcome read (stale listings) is never cleared, and fails once it surfaces"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: an operation the provider lists without a target is ambiguous, pending or finished, whether or not the gate opened"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "T12 interrupted operations and recovery > Stage 3 D5: a non-zero exit with a cloud operation still running is unresolved, and the late write fails it on reconcile"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "T12 interrupted operations and recovery > an operation that ran on the target and ended in error, with production unchanged, is failed, never not-applied"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > calls a clean exit with nothing changed \"not applied\" only after a settled second read with no operation"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",

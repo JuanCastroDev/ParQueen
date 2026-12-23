@@ -14,7 +14,8 @@
 //   - each attempt's records form a hash chain whose first record is anchored in the decision file;
 //   - stages follow the allowed transitions, and a terminal status must agree with the observation
 //     record before it (`verified` only with a clean observation whose receipt digest it carries;
-//     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence);
+//     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence
+//     and never once the predeploy gate opened, i.e. after a `session-consumed` record);
 //   - an append-only ledger (exclusively created, hash-chained entries) independently records the
 //     digest of every intent and every terminal record, and the attempt sequence is contiguous.
 // So editing one record, or a record and its chain, is detected. This is LOCAL TAMPER DETECTION,
@@ -34,8 +35,8 @@ const fail = (code, detail) => { throw new JournalError(code, detail); };
 const ID = /^[0-9A-Za-z][0-9A-Za-z._-]{7,120}$/;
 export const TERMINAL_OK = Object.freeze(['verified', 'not-applied']);
 export const TERMINAL_ALL = Object.freeze(['verified', 'not-applied', 'failed']);
-export const STAGES = Object.freeze(['intent', 'launch', 'exit', 'after-unavailable', 'after-unchanged', 'pending-operation', 'observation',
-  'no-write', 'reconcile', 'terminal']);
+export const STAGES = Object.freeze(['intent', 'launch', 'session-consumed', 'exit', 'after-unavailable', 'after-unchanged', 'pending-operation',
+  'ambiguous-operation', 'observation', 'no-write', 'reconcile', 'terminal']);
 export const LEDGER_SCHEMA = 'parqueen-functions-deploy-ledger/v1';
 
 function writeExclusive(path, text) {
@@ -61,6 +62,10 @@ export function transitionProblems(id, recs, environment) {
   }
   if (count('launch') > 1 || count('exit') > 1 || count('terminal') > 1) p.push('repeated launch, exit or terminal');
   if (count('exit') && (index('launch') < 0 || index('exit') < index('launch'))) p.push('exit without a launch before it');
+  if (count('session-consumed') > 1) p.push('repeated session-consumed');
+  if (count('session-consumed') && (index('launch') < 0 || index('session-consumed') < index('launch') || (count('exit') && index('session-consumed') > index('exit')))) {
+    p.push('session-consumed outside its launch');
+  }
   const ti = index('terminal');
   if (ti >= 0 && ti !== recs.length - 1) p.push('records after the terminal');
   if (ti < 0) return p;
@@ -85,6 +90,11 @@ export function transitionProblems(id, recs, environment) {
   }
   if (t.status === 'not-applied') {
     if (launched && !before.some(r => r.stage === 'no-write')) p.push('not-applied after a launch without no-write evidence');
+    if (before.some(r => r.stage === 'session-consumed')) p.push('not-applied after the predeploy gate opened');
+    const nw = [...before].reverse().find(r => r.stage === 'no-write');
+    if (launched && nw && (nw.evidence?.sessionConsumed !== false || !['exit-recorded', 'process-gone'].includes(nw.evidence?.sessionClosed))) p.push('no-write evidence does not prove the gate stayed closed');
+    const ex = before.find(r => r.stage === 'exit');
+    if (ex && ex.hookConsumed === true) p.push('not-applied although the exit record says the hook consumed its session');
     if (!launched && t.launched !== false) p.push('not-applied without launch must say so');
   }
   return p;

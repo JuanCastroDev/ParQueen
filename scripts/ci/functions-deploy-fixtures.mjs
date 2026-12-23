@@ -472,7 +472,7 @@ export function simDeps({ repo, cloud, key, clock, github, launch, stateDir = tm
         options: { serviceAccountEmail: P.OPERATIONS.A.declared.serviceAccount, maxInstances: 20, timeoutSeconds: { nonLiteral: 'ResetValue' }, labels: {} } },
     ],
     userEnv: async root => parseDotenv(readFileSync(join(root, 'functions', `.env.${PID}`), 'utf8')),
-    launch: launch || fakeCli(cloud), npmCacheDir: null, sleep: async () => {},
+    launch: launch || fakeCli(cloud), npmCacheDir: null, monotonic: () => performance.now(),
     ...overrides,
   };
 }

@@ -36,7 +36,7 @@
 //      trusted clock, production unchanged, workspace and dependencies intact; write-ahead journal
 //      records, a fixed argv, an allowlisted environment, the predeploy session; then a stable
 //      after-read, the Cloud Functions operations on the target, the transition check and artifact
-//      linkage. Nothing is called "not applied" after a launch without settled no-write evidence.
+//      linkage. Nothing is called "not applied" after a launch unless the predeploy gate provably never opened (S4-01).
 // Every external effect is injected through `deps`; tests use isolated transports.
 import { createHash, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -363,6 +363,13 @@ export function verifyToolchain({ execPath = process.execPath, version = process
 }
 
 // ── Trusted main, controller and provenance (G03, G04) ────────────────────────────────────────────
+// Git's own last error line, so a refused fetch says why it failed. Local paths are masked; the
+// canonical URL carries no credential.
+function gitFailure(e) {
+  const lines = String(e?.stderr || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const last = lines.filter(x => /^(fatal|error):/.test(x)).pop() || lines.pop() || String(e?.code || e?.status || 'unknown');
+  return last.replace(/[A-Za-z]:[\\/][^ '"]*/g, '[path]').slice(0, 200);
+}
 function cacheGit(deps) {
   const dir = join(deps.stateDir, 'cache.git');
   if (!existsSync(join(dir, 'HEAD'))) { mkdirSync(dir, { recursive: true }); rawGit(dir, ['init', '--bare', '-q']); }
@@ -389,7 +396,7 @@ function cacheGit(deps) {
   };
   return {
     dir,
-    fetch: (refspecs) => { try { run(['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', deps.canonicalUrl, ...refspecs]); } catch { refuse('canonical-fetch', refspecs.join(' ')); } },
+    fetch: (refspecs) => { try { run(['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', deps.canonicalUrl, ...refspecs]); } catch (e) { refuse('canonical-fetch', `${refspecs.join(' ')}: ${gitFailure(e)}`); } },
     rev: ref => tryRun(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
     tree: (commit, path = '') => tryRun(['rev-parse', '--verify', '--quiet', path ? `${commit}:${path}` : `${commit}^{tree}`]),
     blobId: (commit, path) => index(commit).get(path) ?? null,
@@ -502,11 +509,16 @@ export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pi
   if (undetermined.length) refuse('provenance-undetermined-path', String(pr));
   const critical = changed.files.filter(f => decisionForPath(f) === 'critical').sort();
   const blobSha = path => { const x = cache.blob(head, path); if (!x) refuse('provenance-blob', path); return sha256(x); };
-  const verdict = verifyFounderEvidence(readEvidence(cache, head), {
+  const evidenceText = readEvidence(cache, head);
+  const verdict = verifyFounderEvidence(evidenceText, {
     head, tree: cache.tree(head), base, criticalPaths: critical, runnerSha256: blobSha(RUNNER_PATH), suiteSha256: blobSha(SUITE_PATH),
     trustAnchor: anchor, now: new Date(main.now),
   });
   if (!verdict.ok) refuse('founder-evidence', `PR ${pr}: ${verdict.reason}`);
+  // The verified document's own expiry, so dispatch can hold the evidence valid through the launch.
+  let evidenceExpiresAt = NaN;
+  try { evidenceExpiresAt = Date.parse(JSON.parse(evidenceText).payload.expiresAt); } catch { /* refused below */ }
+  if (!Number.isFinite(evidenceExpiresAt)) refuse('founder-evidence', `PR ${pr}: no readable expiry`);
   // Covered paths map into the merge result exactly. Deployable paths (the workspace) and the
   // given `pinned` paths must also be unchanged on main since that merge; later reviewed edits to
   // other paths are not this PR's concern.
@@ -516,7 +528,7 @@ export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pi
     if (cache.blobId(head, f) !== cache.blobId(merge, f)) refuse('pr-mapping', `PR ${pr} ${f}: the merge result is not the reviewed head`);
     if (deployable(f) && cache.blobId(merge, f) !== cache.blobId(main.commit, f)) refuse('pr-mapping', `PR ${pr} ${f} changed on main after its merge`);
   }
-  return Object.freeze({ pr, head, base, merge, changed: changed.files, critical, attestationId: verdict.attestationId });
+  return Object.freeze({ pr, head, base, merge, changed: changed.files, critical, attestationId: verdict.attestationId, evidenceExpiresAt });
 }
 export function readPlan(cache, main, planPath) {
   if (typeof planPath !== 'string' || !planPath.startsWith(P.PLAN_DIR) || !/^[A-Za-z0-9._/-]+\.json$/.test(planPath) || planPath.includes('..')) refuse('plan-path');
@@ -673,14 +685,25 @@ export async function inspect(input, deps) {
 // ── Controlled launch: one-time session the predeploy hook must consume ────────────────────────────
 // Not exported. The launch capability comes only from simulation deps; the disabled build has no
 // production launcher to pass here.
-async function runControlled({ binding, args, cwd, env, timeoutMs }, launch) {
+//
+// The predeploy hook is the write boundary: the pinned CLI runs it before any step that can write
+// (only permission reads precede it), and it lets the deploy continue only on a 204 from this
+// server. So the server records the consumption in the journal BEFORE answering (onConsume), and
+// refuses once the dispatch budget is spent (S4-02: deadlines hold through the actual handoff, by a
+// monotonic clock measured from the last trusted-time check). The server closes before this
+// function returns, so after the exit record nothing can open the gate any more.
+async function runControlled({ binding, args, cwd, env, timeoutMs, consumeBy, monotonic, onConsume }, launch) {
   exactKeys(binding, BINDING_KEYS, 'binding-shape');
+  if (typeof monotonic !== 'function' || typeof onConsume !== 'function' || !Number.isFinite(consumeBy)) refuse('dispatch-boundary');
   const nonce = randomBytes(32).toString('hex');
   const expires = Date.now() + timeoutMs;
-  let consumed = false;
+  let consumed = false; let refusedLate = false;
   const server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/consume' && req.headers.authorization === `Bearer ${nonce}`
       && req.headers['x-parqueen-binding'] === digestOf(binding) && !consumed && Date.now() < expires) {
+      const at = monotonic();
+      if (!Number.isFinite(at) || at > consumeBy) { refusedLate = true; res.writeHead(403).end(); return; }
+      try { onConsume(); } catch { res.writeHead(403).end(); return; }
       consumed = true; res.writeHead(204).end();
     } else res.writeHead(403).end();
   });
@@ -690,7 +713,7 @@ async function runControlled({ binding, args, cwd, env, timeoutMs }, launch) {
     let out;
     try { out = await launch([...args], { cwd, env: childEnvironment, timeoutMs }); } catch (e) { out = { code: null, signal: null, timedOut: false, error: String(e?.code || 'launch-error') }; }
     return { code: out?.code ?? null, signal: out?.signal ?? null, timedOut: out?.timedOut === true, error: out?.error ?? null, hookConsumed: consumed,
-      exited: !out?.error && !out?.timedOut && out?.code !== null && out?.code !== undefined };
+      consumeRefusedLate: refusedLate, exited: !out?.error && !out?.timedOut && out?.code !== null && out?.code !== undefined };
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise(ok => server.close(ok));
@@ -708,25 +731,42 @@ export function isolatedEnv(env, nodeDir, home, extra = {}) {
   return { ...base, ...extra };
 }
 
-// ── Outcome: settled after-read, operations, transition check, artifact linkage ────────────────────
-// `launch` says what is KNOWN about the launch: launched (a launch record exists), exited (an exit
-// record says the process ended normally) and processGone (the operator confirmed no process from
-// this attempt runs). Nothing is assumed: no exit record means "not known to have exited".
+// ── Outcome: after-read, operations, transition check, artifact linkage ────────────────────────────
+// `launch` says what is KNOWN about the launch: launched (a launch record exists), sessionConsumed
+// (the journal holds a `session-consumed` record: the predeploy gate opened, so a submission may have
+// happened), sessionClosed (an exit record exists, written after the gate's server closed, or the
+// operator confirmed that the runner and CLI of this attempt are gone, which takes the server with
+// them), exited, code, hookConsumed. Nothing is assumed from silence.
+//
+// S4-01. After a launch, absence of evidence is never evidence of absence: empty or stale reads,
+// elapsed time, a process exit and an operation the provider lists without a target never clear an
+// attempt. It ends only with:
+//   - a correlated outcome: production changed (verified or failed by the checks below), or a
+//     finished operation on the target with production unchanged (failed); or
+//   - positive no-submission proof: the gate never opened (no `session-consumed` record) and can no
+//     longer open (session closed), with production unchanged and no operation that could be ours.
+//     The proof rests on the pinned CLI running the sealed predeploy hook before any write; that
+//     is the FD-G3 boundary for the reviewed launcher.
+// Anything else stays unresolved and blocks; no relaunch until it is reconciled.
 async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
   const op = P.operation(intent.operation);
   const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
-  const read = async () => {
-    const after = await deps.live.stableSnapshot();
-    const since = Date.parse(intent.at) - P.LIMITS.clockSkewMs;
-    const ops = (await deps.live.operations(P.REGION)).filter(o => o.target === intent.targetName && Date.parse(o.createTime) >= since);
-    return { after, ops };
-  };
-  let r;
-  try { r = await read(); } catch (e) {
+  const since = Date.parse(intent.at) - P.LIMITS.clockSkewMs;
+  let after, listed;
+  try { after = await deps.live.stableSnapshot(); listed = await deps.live.operations(P.REGION); } catch (e) {
     return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'after-state or operations unavailable: run reconcile');
   }
-  const pendingOps = rr => rr.ops.filter(o => !o.done);
-  if (pendingOps(r).length) return unresolved('pending-operation', { operations: pendingOps(r).map(o => o.name) }, 'a Cloud Functions operation on the target is still running: run reconcile later');
+  // An operation whose target or time is unknown could be this attempt's: it is ambiguous, never ignored.
+  const created = o => Date.parse(o.createTime);
+  const timeKnown = o => Number.isFinite(created(o));
+  const targetUnknown = o => o.target === null || o.target === undefined;
+  const mayBeOurs = o => targetUnknown(o) || o.target === intent.targetName;
+  const ambiguous = listed.filter(o => mayBeOurs(o) && (!timeKnown(o) || (targetUnknown(o) && created(o) >= since)));
+  const ops = listed.filter(o => o.target === intent.targetName && timeKnown(o) && created(o) >= since);
+  const pending = ops.filter(o => !o.done);
+  if (pending.length) return unresolved('pending-operation', { operations: pending.map(o => o.name) }, 'a Cloud Functions operation on the target is still running: run reconcile later');
+  if (ambiguous.length) return unresolved('ambiguous-operation', { operations: ambiguous.map(o => o.name) }, 'an operation without a target or time could be this attempt: run reconcile when the provider names it');
+  const r = { after, ops };
 
   if (r.after.sha256 === intent.beforeSha256) {
     if (!launch.launched) {
@@ -740,24 +780,23 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
       journal.finish(attemptId, 'failed', { problems: ['a cloud operation ran without a verifiable result'], afterSha256: r.after.sha256 }, token, { resolvedBy });
       return { status: 'failed', attemptId, problems: ['a cloud operation ran without a verifiable result'] };
     }
-    if (!launch.exited && !launch.processGone) return unresolved('after-unchanged', { afterSha256: r.after.sha256 }, 'no change seen, but the CLI is not known to have exited: run reconcile');
-    // No-write evidence: the launcher is known to be finished, and after a settle interval
-    // production is still unchanged and still shows no operation on the target.
-    await deps.sleep(P.LIMITS.noWriteSettleMs);
-    let r2; try { r2 = await read(); } catch (e) { return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'settled re-read unavailable: run reconcile'); }
-    if (r2.after.sha256 !== intent.beforeSha256 || r2.ops.length) {
-      return unresolved('after-unchanged', { afterSha256: r2.after.sha256, operations: r2.ops.map(o => o.name) }, 'production or operations moved during settling: run reconcile');
+    if (launch.sessionConsumed || launch.hookConsumed) {
+      return unresolved('after-unchanged', { afterSha256: r.after.sha256, sessionConsumed: true },
+        'the predeploy gate opened and no result is visible: a submission may still surface; run reconcile, never relaunch');
     }
-    journal.append(attemptId, 'no-write', { evidence: { afterSha256: r2.after.sha256, reads: 2, settleMs: P.LIMITS.noWriteSettleMs, operationsOnTarget: 0,
-      exitRecorded: launch.exited === true, processGoneConfirmed: launch.processGone === true } }, token);
-    journal.finish(attemptId, 'not-applied', { cliExit: launch.code ?? null, hookConsumed: launch.hookConsumed === true, afterSha256: r2.after.sha256 }, token, { resolvedBy });
+    if (!launch.sessionClosed) {
+      return unresolved('after-unchanged', { afterSha256: r.after.sha256, sessionConsumed: false },
+        'the gate has not opened, but its session is not known to be closed: run reconcile with --process-gone once the runner and CLI are gone');
+    }
+    journal.append(attemptId, 'no-write', { evidence: { sessionConsumed: false, sessionClosed: launch.closedBy, consumeRefusedLate: launch.consumeRefusedLate === true,
+      afterSha256: r.after.sha256, operationsOnTarget: 0, ambiguousOperations: 0 } }, token);
+    journal.finish(attemptId, 'not-applied', { cliExit: launch.code ?? null, hookConsumed: false, afterSha256: r.after.sha256 }, token, { resolvedBy });
     return { status: 'not-applied', attemptId, launched: true };
   }
 
-  const { after } = r;
   const problems = [...afterProblems(op, intent.before, after.snapshot, { predictedHash: intent.predictedHash }), ...inventoryProblems(intent.fleet, after.snapshot)];
   if (!launch.exited || launch.code !== 0) problems.push(`firebase CLI did not exit 0 (${launch.timedOut ? 'timed out' : launch.signal || launch.error || launch.code})`);
-  if (!launch.hookConsumed) problems.push('the predeploy session was not consumed');
+  if (!launch.hookConsumed || !launch.sessionConsumed) problems.push('the predeploy session was not consumed');
   for (const o of r.ops) if (o.errorCode !== null) problems.push(`operation ${o.name.split('/').pop()} ended with error ${o.errorCode}`);
   let link = null;
   try {
@@ -801,7 +840,7 @@ export async function execute(input, deps) {
   // Production stops here while disabled, before any file, credential, network or journal access.
   if (deps?.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) refuse('production-execution-disabled', P.PRODUCTION_EXECUTION_BLOCKERS.join('; '));
   if (deps?.environment !== 'simulation') refuse('environment', 'only simulation can launch in this build');
-  if (typeof deps.launch !== 'function' || typeof deps.sleep !== 'function') refuse('simulation-transport');
+  if (typeof deps.launch !== 'function' || typeof deps.monotonic !== 'function') refuse('simulation-transport');
   const earlyJournal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
   const unresolved = earlyJournal.blocking().filter(a => a.status === 'unresolved');
   if (unresolved.length) refuse('journal-unresolved', `${unresolved.map(a => a.id).join(', ')}: run reconcile first`);
@@ -824,39 +863,65 @@ export async function execute(input, deps) {
     environment: deps.environment, project: P.PROJECT.id, root: c.ws.root, source: join(c.ws.root, P.FUNCTIONS_SOURCE), manifestPath: c.ws.manifestPath,
     manifestSha256: c.ws.manifestSha256, dependenciesPath: c.ws.dependenciesPath, dependenciesSha256: c.ws.dependenciesSha256, argsSha256: digestOf(c.args), attemptId,
   };
+  let consumeBy;
   try {
-    // Immediately before dispatch, by the trusted clock: same main and rules, authority and HOLD
-    // exception still valid, device proof still fresh, founder evidence still valid, toolchain
-    // still the pinned bytes, production unchanged, workspace and dependencies intact.
+    // Inside the reservation, immediately before dispatch: same main and rules, the required
+    // workflow results still the latest and still passing (S4-03), authority and HOLD exception
+    // valid, device proof fresh, founder evidence valid, toolchain still the pinned bytes,
+    // production unchanged, workspace and dependencies intact.
     const again = await trustedMain(deps, c.cache);
     if (again.commit !== c.main.commit || again.tree !== c.main.tree) refuse('main-moved');
     problemsOr('main-rules', await mainRuleProblems(deps));
     if (again.now >= Date.parse(decision.expiresAt) || again.now >= Date.parse(decision.holdException.expiresAt)) refuse('authority-expired');
+    let proof = null;
     if (op.requiresDeviceProof) {
-      const proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: again.now });
+      proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: again.now });
       if (proof.sha256 !== c.expected.prerequisites.deviceProofSha256) refuse('device-proof-changed');
     }
-    await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: again, pinned: [c.plan.path] });
-    await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: again });
+    await requireWorkflows(deps, c.source.head, P.REQUIRED_WORKFLOWS.source);
+    await requireWorkflows(deps, c.planPr.head, P.REQUIRED_WORKFLOWS.plan);
+    const planEvidence = await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: again, pinned: [c.plan.path] });
+    const sourceEvidence = await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: again });
     await deps.toolchain({ recheck: true });
     const now = await deps.live.stableSnapshot();
     if (now.sha256 !== c.beforeSha256) refuse('inventory-moved', 'production changed after the decision was bound');
     problemsOr('workspace-integrity', verifyWorkspace(c.ws.root, c.ws.manifest, { dependencies: c.ws.dependencies }).problems);
+    // S4-02. The slow work above can outlast any deadline. Read trusted time again AFTER it, and
+    // require every deadline to hold for the dispatch margin; the gate then enforces the remaining
+    // budget by a monotonic clock until the hook consumes its session. Missing, backward or
+    // non-finite time refuses.
+    const final = await trustedMain(deps, c.cache);
+    if (final.commit !== c.main.commit || final.tree !== c.main.tree) refuse('main-moved');
+    if (!(final.now >= again.now)) refuse('clock-uncertain', 'trusted time went backwards during dispatch');
+    const deadlines = [
+      ['decision', Date.parse(decision.expiresAt)], ['hold-exception', Date.parse(decision.holdException.expiresAt)],
+      ['plan-evidence', planEvidence.evidenceExpiresAt], ['source-evidence', sourceEvidence.evidenceExpiresAt],
+    ];
+    if (proof) deadlines.push(['device-proof', Math.min(Date.parse(proof.expiresAt), Date.parse(proof.observedAt) + P.LIMITS.deviceProofMaxAgeMs)]);
+    for (const [name, at] of deadlines) if (!Number.isFinite(at)) refuse('clock-uncertain', `${name} has no readable deadline`);
+    const [firstName, firstAt] = [...deadlines].sort((a, b) => a[1] - b[1])[0];
+    const budget = firstAt - final.now - P.LIMITS.dispatchMarginMs;
+    if (budget <= 0) refuse('deadline-at-dispatch', `${firstName} does not stay valid through the launch`);
+    const t0 = deps.monotonic();
+    if (!Number.isFinite(t0)) refuse('clock-uncertain', 'no monotonic clock');
+    consumeBy = t0 + budget;
   } catch (e) {
     c.journal.finish(attemptId, 'not-applied', { reason: String(e.code || e.message), launched: false }, token);
     throw e;
   }
   c.journal.append(attemptId, 'launch', { argsSha256: binding.argsSha256 }, token);
   const launched = await runControlled({ binding, args: c.args, cwd: c.ws.root,
-    env: isolatedEnv(deps.env, c.toolchain.nodeDir, join(deps.stateDir, 'isolated-home')), timeoutMs: P.LIMITS.launchTimeoutMs }, deps.launch);
+    env: isolatedEnv(deps.env, c.toolchain.nodeDir, join(deps.stateDir, 'isolated-home')), timeoutMs: P.LIMITS.launchTimeoutMs,
+    consumeBy, monotonic: deps.monotonic, onConsume: () => c.journal.append(attemptId, 'session-consumed', { argsSha256: binding.argsSha256 }, token) }, deps.launch);
   c.journal.append(attemptId, 'exit', launched, token);
-  return outcome(deps, c.journal, attemptId, token, c.journal.records(attemptId)[0], { ...launched, launched: true });
+  const recs = c.journal.records(attemptId);
+  return outcome(deps, c.journal, attemptId, token, recs[0], { ...launched, launched: true,
+    sessionConsumed: recs.some(r => r.stage === 'session-consumed'), sessionClosed: true, closedBy: 'exit-recorded' });
 }
 
 // ── Reconcile, status, revoke ────────────────────────────────────────────────────────────────────
 export async function reconcile(input, deps) {
   exactKeys(input, ['attempt', 'processGone'], 'input-shape');
-  if (typeof deps.sleep !== 'function') refuse('reconcile-transport');
   const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
   const lock = journal.currentLock();
   // A lock whose attempt never wrote its intent launched nothing: clear it, nothing else.
@@ -873,13 +938,18 @@ export async function reconcile(input, deps) {
   const intent = recs[0];
   const launchRec = recs.find(r => r.stage === 'launch'); const exitRec = recs.find(r => r.stage === 'exit');
   if (launchRec && !exitRec && input.processGone !== true) {
-    refuse('reconcile-process-unknown', 'confirm no firebase process from this attempt is still running, then pass --process-gone');
+    refuse('reconcile-process-unknown', 'confirm that the runner and every firebase process of this attempt are gone, then pass --process-gone');
   }
   const token = journal.tokenOf(input.attempt);
   journal.append(input.attempt, 'reconcile', { processGone: input.processGone === true }, token);
+  // Reconcile never synthesizes an exit and never treats time or silence as proof: it re-runs the
+  // same outcome rules on what the journal and production show now.
   const launch = {
     launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone: input.processGone === true,
     code: exitRec ? exitRec.code : null, hookConsumed: exitRec ? exitRec.hookConsumed === true : false,
+    sessionConsumed: recs.some(r => r.stage === 'session-consumed'),
+    sessionClosed: Boolean(exitRec) || input.processGone === true, closedBy: exitRec ? 'exit-recorded' : (input.processGone === true ? 'process-gone' : null),
+    consumeRefusedLate: exitRec?.consumeRefusedLate === true,
     timedOut: exitRec?.timedOut === true, signal: exitRec?.signal ?? null, error: exitRec?.error ?? (exitRec ? null : 'no exit record'),
   };
   return outcome(deps, journal, input.attempt, token, intent, launch, { resolvedBy: 'reconcile' });
@@ -918,7 +988,7 @@ function ghApi(path) {
 // runner's own: the dependency check reads every tarball from it by the lockfile's digest.
 export function npmEnv(env, tc, dir) {
   const user = join(dir, 'empty-user.npmrc'); const global = join(dir, 'empty-global.npmrc');
-  for (const f of [user, global]) if (!existsSync(f) || readFileSync(f).length) writeFileSync(f, '');
+  for (const f of [user, global]) writeFileSync(f, ''); // always (re)written empty: no check-then-write
   return isolatedEnv(env, tc.nodeDir, join(dir, 'isolated-home'), { npm_config_userconfig: user, npm_config_globalconfig: global, npm_config_cache: join(dir, 'npm-cache') });
 }
 // --no-bin-links: no .bin shims, so every installed file belongs to a locked tarball.
@@ -933,7 +1003,7 @@ async function productionReadDeps(env = process.env) {
   return Object.freeze({
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
     toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain(); return toolchain; },
-    principalSha256, live: liveAdapters({ get }), npmCacheDir: join(stateDir, 'npm-cache'), sleep: ms => new Promise(r => setTimeout(r, ms)),
+    principalSha256, live: liveAdapters({ get }), npmCacheDir: join(stateDir, 'npm-cache'), monotonic: () => performance.now(),
     controllerBytes: f => readFileSync(join(REPO_ROOT, ...f.split('/'))),
     install: async (dir, tc) => {
       try {
