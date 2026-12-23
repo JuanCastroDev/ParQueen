@@ -179,6 +179,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > Stage 6 grammar (S6-R1): not-applied without a launch record is only the refusal of the runner that owned the attempt, never a reconcile inference"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use"
     },
     {
@@ -844,6 +848,22 @@
     {
       "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
       "title": "Stage 5 R: recovery integrity (S4-01) > R-n: unavailable cloud observations after a crash keep the attempt unresolved"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 6 R: an intent-only history is never proof that nothing launched (S6-R1) > a refusal the runner records before the launch is still not-applied: it is durable, replays, releases a lock left by a crash, and lets a new attempt run"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 6 R: an intent-only history is never proof that nothing launched (S6-R1) > an admitted, crashed run stays unresolved and fenced with 0, 1 or 2 tail records lost, with and without --process-gone, however often it is reconciled"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 6 R: an intent-only history is never proof that nothing launched (S6-R1) > elapsed time never clears an intent-only history, and every production view keeps it unresolved: unavailable, running, ended, changed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 6 R: an intent-only history is never proof that nothing launched (S6-R1) > interrupted or partial losses at the launch boundary are refused as damaged, never read as \"not launched\""
     },
     {
       "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",

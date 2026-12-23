@@ -219,4 +219,19 @@ describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local d
     expect(transitionProblems('x', [...base, { ...shut, hookConsumed: true, admissions: 1, consumeAttempts: 1 }], 'simulation')).toContain(admits);
     expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { ...shut, seq: 3, hookConsumed: true, admissions: 1, consumeAttempts: 1 }], 'simulation')).toEqual([]);
   });
+  it('Stage 6 grammar (S6-R1): not-applied without a launch record is only the refusal of the runner that owned the attempt, never a reconcile inference', () => {
+    const why = 'not-applied without a launch record must be the refusal of the runner that owned the attempt, not a later inference';
+    const done = (seq, resolvedBy) => ({ stage: 'terminal', seq, status: 'not-applied', launched: false, resolvedBy });
+    const first = { stage: 'intent', seq: 0, operation: 'A' };
+    expect(transitionProblems('x', [first, done(1, null)], 'simulation')).toEqual([]);
+    expect(transitionProblems('x', [first, done(1, 'reconcile')], 'simulation')).toEqual([why]);
+    expect(transitionProblems('x', [first, { stage: 'reconcile', seq: 1 }, done(2, 'reconcile')], 'simulation')).toEqual([why]);
+    // The journal refuses to write it, and the attempt keeps blocking.
+    const j = J(tmp());
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
+    expect(code(() => j.finish(a.attemptId, 'not-applied', { reason: 'never launched', launched: false }, a.token, { resolvedBy: 'reconcile' }))).toBe('journal-transition');
+    expect(j.blocking().map(b => b.id)).toEqual([a.attemptId]);
+    j.finish(a.attemptId, 'not-applied', { reason: 'main-moved', launched: false }, a.token);
+    expect(j.blocking()).toEqual([]);
+  });
 });

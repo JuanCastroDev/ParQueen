@@ -805,6 +805,13 @@ export function isolatedEnv(env, nodeDir, home, extra = {}) {
 // an attempt that never surfaces needs the founder procedure of FD-G2. The no-submission proof itself
 // rests on the pinned CLI running the sealed predeploy hook before any write: that is the FD-G3
 // boundary for the reviewed launcher, not something a local journal can establish.
+//
+// S6-R1 (Stage 6). An attempt with NO launch record is not known never to have launched: its launch
+// and session-consumed records may be the ones that were lost. Only `reconcile` can arrive here that
+// way, and it reaches no terminal status from it, whatever production shows: the attempt stays
+// unresolved and blocking (FD-G2 disposition). The affirmative proof that nothing launched is the
+// terminal record `execute` itself writes when it refuses before the launch, while it still owns the
+// attempt; the journal rejects a no-launch `not-applied` from anyone else.
 async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
   const op = P.operation(intent.operation);
   const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
@@ -825,11 +832,15 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
   if (ambiguous.length) return unresolved('ambiguous-operation', { operations: ambiguous.map(o => o.name) }, 'an operation without a target or time could be this attempt: run reconcile when the provider names it');
   const r = { after, ops };
 
+  if (!launch.launched) {
+    const seen = [];
+    if (r.after.sha256 !== intent.beforeSha256) seen.push('production changed since the intent, but no launch record ties the change to this attempt');
+    if (r.ops.length) seen.push(`${r.ops.length} Cloud Functions operation(s) ran on ${op.function}, but no launch record ties them to this attempt`);
+    const why = 'no launch record, and a missing record is no proof that nothing launched: the attempt stays unresolved; disposing of it needs FD-G2';
+    if (!seen.length) return unresolved('after-unchanged', { afterSha256: r.after.sha256, launchRecord: false }, why);
+    return unresolved('observation', { afterSha256: r.after.sha256, problems: seen, receiptSha256: null, launchRecord: false }, `${why} (${seen.join('; ')})`);
+  }
   if (r.after.sha256 === intent.beforeSha256) {
-    if (!launch.launched) {
-      journal.finish(attemptId, 'not-applied', { reason: 'never launched', launched: false }, token, { resolvedBy });
-      return { status: 'not-applied', attemptId, launched: false };
-    }
     if (r.ops.length) {
       // A write was attempted on the target and production shows no change: never "not applied".
       journal.observe(attemptId, { afterSha256: r.after.sha256, problems: [`${r.ops.length} Cloud Functions operation(s) ran on ${op.function} but production is unchanged`],

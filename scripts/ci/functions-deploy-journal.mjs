@@ -16,7 +16,9 @@
 //     record before it (`verified` only with a clean observation whose receipt digest it carries;
 //     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence,
 //     only after an exit record stating that the gate closed with zero consumption attempts, and
-//     never once the predeploy gate may have opened, i.e. after a `session-consumed` record);
+//     never once the predeploy gate may have opened, i.e. after a `session-consumed` record;
+//     `not-applied` without a launch record only as the runner's own refusal before the launch,
+//     never as a later reconcile's inference from the missing record);
 //   - an exit record that says the gate admitted the CLI needs the `session-consumed` record before
 //     it (a lost consumption record with its exit record intact is detected, not silently absent);
 //   - an append-only ledger (exclusively created, hash-chained entries) independently records the
@@ -109,6 +111,9 @@ export function transitionProblems(id, recs, environment) {
       p.push('not-applied after a launch without an exit record proving the gate closed unopened');
     }
     if (!launched && t.launched !== false) p.push('not-applied without launch must say so');
+    // S6-R1 (Stage 6): a launch record can be the one that was lost. Only the process that owned the
+    // attempt knows that it refused before the launch; a reconcile can never conclude it.
+    if (!launched && t.resolvedBy != null) p.push('not-applied without a launch record must be the refusal of the runner that owned the attempt, not a later inference');
   }
   return p;
 }
