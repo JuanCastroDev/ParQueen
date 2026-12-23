@@ -1,0 +1,74 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "354677b78cce715fd6e1f579890ef14cfb8990de",
+    "tree": "34a9d38c5b2296cf6d60865722a4c2a6c4f3baee",
+    "base": "ab442ed4beaf8cf156fe5486f1cff9c191fe5c8e",
+    "criticalPaths": [
+      ".github/workflows/pr-gate.yml",
+      "scripts/ci/deploy-surface-check.mjs",
+      "scripts/ci/deploy-surface-check.test.mjs",
+      "scripts/ci/deploy-surface-pins.json",
+      "scripts/ci/functions-deploy-artifact.mjs",
+      "scripts/ci/functions-deploy-artifact.test.mjs",
+      "scripts/ci/functions-deploy-authority.mjs",
+      "scripts/ci/functions-deploy-authority.test.mjs",
+      "scripts/ci/functions-deploy-discover.cjs",
+      "scripts/ci/functions-deploy-fixtures.mjs",
+      "scripts/ci/functions-deploy-fleet.json",
+      "scripts/ci/functions-deploy-journal.mjs",
+      "scripts/ci/functions-deploy-journal.test.mjs",
+      "scripts/ci/functions-deploy-live.mjs",
+      "scripts/ci/functions-deploy-live.test.mjs",
+      "scripts/ci/functions-deploy-policy.mjs",
+      "scripts/ci/functions-deploy-policy.test.mjs",
+      "scripts/ci/functions-deploy-scenarios.json",
+      "scripts/ci/functions-deploy-scenarios.mjs",
+      "scripts/ci/functions-deploy-scenarios.test.mjs",
+      "scripts/ci/functions-deploy-session-guard.mjs",
+      "scripts/ci/functions-deploy.vitest.config.mjs",
+      "scripts/ci/functions-single-deploy.authority.e2e.mjs",
+      "scripts/ci/functions-single-deploy.evidence.e2e.mjs",
+      "scripts/ci/functions-single-deploy.launch.e2e.mjs",
+      "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
+      "scripts/ci/functions-single-deploy.mjs",
+      "scripts/ci/functions-single-deploy.provenance.e2e.mjs",
+      "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "scripts/ci/functions-single-deploy.scope.e2e.mjs",
+      "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "scripts/ci/functions-single-deploy.transition.e2e.mjs"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-23T21:12:59.729Z",
+    "attestationId": "a93874d2-3413-4839-990b-1c22369007ef",
+    "expiresAt": "2027-01-06T21:12:59.729Z"
+  },
+  "signature": "9wQ5did6vLVclUTxBzCihttwAb2//QCOkJzkknwNbU0bUV3OPGYgwvnYwfkb1q2MChsbPQI3P6wVEglxiDUSAA=="
+}
