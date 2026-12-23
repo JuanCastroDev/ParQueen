@@ -31,6 +31,8 @@ describe('T14 deploy surface', () => {
     expect(Object.keys(r.got).sort()).toEqual(Object.keys(PINS.pins).sort());
     expect(Object.keys(PINS.pins)).toContain('firebase.json');
   });
+  // Measures the whole tracked repository several times: over the root suite's 5 s default on
+  // a loaded Windows host (Stage 5). The guard config already allows 120 s; assertions unchanged.
   it('accepts a reviewed pin update, line endings, key order and a header-only Hosting edit', () => {
     const edited = repo(f => f.json('firebase.json', j => { j.functions.ignore = ['x']; }));
     expect(check(...edited, PINS).ok).toBe(false);
@@ -38,7 +40,7 @@ describe('T14 deploy surface', () => {
     expect(run(f => f.set(HOOK_FILES[0], BASE.get(HOOK_FILES[0]).replace(/\r?\n/g, '\r\n'))).ok).toBe(true);
     expect(run(f => f.json('.firebaserc', j => { const p = j.projects; delete j.projects; j.projects = p; })).ok).toBe(true);
     expect(run(f => f.json('firebase.json', j => { hosting(j).headers = [...(hosting(j).headers || []), { source: '/x', headers: [{ key: 'X-T', value: '1' }] }]; })).ok).toBe(true);
-  });
+  }, 30_000);
   it.each([
     ['the session hook is removed', f => f.json('firebase.json', j => { j.functions.predeploy = j.functions.predeploy.slice(0, 1); }), 'firebase.json differs from the reviewed pin'],
     ['the hooks are reordered', f => f.json('firebase.json', j => { j.functions.predeploy = [...j.functions.predeploy].reverse(); }), 'firebase.json differs from the reviewed pin'],
@@ -62,6 +64,8 @@ describe('T14 deploy surface', () => {
     expect(r.ok).toBe(false);
     expect(r.problems).toContain(problem);
   });
+  // Measures the whole tracked repository several times: over the root suite's 5 s default on
+  // a loaded Windows host (Stage 5). The guard config already allows 120 s; assertions unchanged.
   it('fails closed on unreadable or invalid surfaces and malformed or unknown pins', () => {
     expect(run(f => f.set('firebase.json', '{ not json')).problems).toContain('firebase.json is not valid JSON');
     // G14 round 2: an arbitrarily named file the CLI could be pointed at with --config is refused, not skipped.
@@ -71,7 +75,7 @@ describe('T14 deploy surface', () => {
     expect(run(undefined, null).ok).toBe(false);
     expect(run(undefined, { schema: 'parqueen-deploy-surface-pins/v1', pins: PINS.pins }).ok).toBe(false);
     expect(run(undefined, { schema: PINS_SCHEMA, pins: { ...PINS.pins, extra: 'x' } }).problems).toContain('extra is pinned but no longer present');
-  });
+  }, 30_000);
   it('never selects untracked files: only the tracked list is measured', () => {
     const [list, read] = repo();
     expect(Object.keys(measure(list.filter(p => p !== 'firebase.interim-rules.json'), read).got)).not.toContain('firebase.interim-rules.json');
