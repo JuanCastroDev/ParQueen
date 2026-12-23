@@ -9,11 +9,10 @@
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { mkdirSync, renameSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import {
-  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, passingRuns, workflowRun, passingJobs, fakeGithub,
+  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, fakeGithub,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });

@@ -7,13 +7,12 @@
 // Every case runs against disposable repositories, ephemeral keys and a fake cloud. Time is the
 // shared fake clock (the simulated monotonic clock follows it), so every timing case is exact.
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { mkdirSync, renameSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import {
-  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, passingRuns, workflowRun, passingJobs, fakeGithub,
+  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, fakeGithub,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -38,17 +37,6 @@ async function refusal(promise) {
   try { await promise; } catch (e) { return e.code; }
   throw new Error('expected a refusal');
 }
-// A hand-made attempt, as a crashed runner leaves it: intent, launch, then whatever `after` writes.
-async function crashedAttempt(s, after = []) {
-  const j = journalOf(s);
-  const before = await s.deps.live.stableSnapshot();
-  const target = before.snapshot.functions.find(f => f.id === 'sendMessage').name;
-  const { attemptId, token } = j.reserve({ decisionId: `crash-${Math.random().toString(16).slice(2, 12)}`, operation: 'A',
-    intent: { before: before.snapshot, beforeSha256: before.sha256, targetName: target, expected: {}, predictedHash: 'x', manifest: { entries: [] } } });
-  j.append(attemptId, 'launch', {}, token);
-  for (const [stage, body] of after) j.append(attemptId, stage, body, token);
-  return { j, attemptId, token, dir: join(s.deps.stateDir, 'journal-simulation', 'attempts', attemptId) };
-}
 
 // T: a whole-second start so GitHub's Date names the exact instant, and a device proof that leaves
 // a 4 s budget: expiry 125 s after the start, less the 120 s margin, less 1 s of Date resolution.
@@ -64,7 +52,6 @@ async function timed(o, at) {
   try { result = (await R.execute({ ...inputA({ deviceProof: p }), decision }, s.deps)).status; } catch (e) { result = e.code; }
   return { s, result };
 }
-const counting = (fn, n, effect) => { let k = 0; return async (...x) => { const out = await fn(...x); if (++k === n) effect(); return out; }; };
 
 describe('Stage 5 T: authorization expiry at the predeploy gate (S4-02)', () => {
   it('time spent in CLI start-up is charged at the gate: below the budget it admits, at the budget (equality) or over it the gate refuses and nothing is written', async () => {
