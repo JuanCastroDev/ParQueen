@@ -189,6 +189,9 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
 // GitHub API stand-in over the canonical repository. Date comes from the shared fake clock.
 export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null } = {}) {
   const calls = [];
+  // GitHub returns the same runs (same ids and attempts) for a head until a new run starts: the
+  // default passing runs are created once per head, not on every query.
+  const stable = new Map();
   const fn = async (path) => {
     calls.push(path);
     const date = new Date(clock()).toUTCString();
@@ -208,7 +211,7 @@ export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {},
     if (path === `/repos/${REPOSITORY}/rules/branches/main`) return { status: 200, date, body: rules ? rules() : mainRules() };
     m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/.exec(path);
     if (m) {
-      const runs = workflows[m[1]] ? workflows[m[1]](m[1]) : passingRuns(m[1]);
+      const runs = workflows[m[1]] ? workflows[m[1]](m[1]) : (stable.get(m[1]) || stable.set(m[1], passingRuns(m[1])).get(m[1]));
       return { status: 200, date, body: { total_count: runs.length, workflow_runs: runs } };
     }
     m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/.exec(path);
@@ -242,7 +245,7 @@ export function passingJobs(run, { stepConclusion = () => 'success' } = {}) {
   const reqs = REQ().filter(q => q.path === run.path && q.event === run.event);
   const byJob = new Map();
   for (const q of reqs) byJob.set(q.job, [...new Set([...(byJob.get(q.job) || []), ...q.steps])]);
-  return [...byJob].map(([name, steps]) => ({ name, head_sha: run.head_sha, status: 'completed', conclusion: 'success',
+  return [...byJob].map(([name, steps], k) => ({ id: run.id * 100 + k, run_id: run.id, run_attempt: run.run_attempt, name, head_sha: run.head_sha, status: 'completed', conclusion: 'success',
     steps: steps.map((st, i) => ({ number: i + 1, name: st, status: 'completed', conclusion: stepConclusion(st) })) }));
 }
 export function mainRules() {
@@ -472,7 +475,10 @@ export function simDeps({ repo, cloud, key, clock, github, launch, stateDir = tm
         options: { serviceAccountEmail: P.OPERATIONS.A.declared.serviceAccount, maxInstances: 20, timeoutSeconds: { nonLiteral: 'ResetValue' }, labels: {} } },
     ],
     userEnv: async root => parseDotenv(readFileSync(join(root, 'functions', `.env.${PID}`), 'utf8')),
-    launch: launch || fakeCli(cloud), npmCacheDir: null, monotonic: () => performance.now(),
+    launch: launch || fakeCli(cloud), npmCacheDir: null,
+    // The simulated monotonic clock advances with the shared fake wall clock, as a real one does with
+    // real time; tests that move time move both (a test that needs them to disagree overrides it).
+    monotonic: () => clock(),
     ...overrides,
   };
 }

@@ -23,6 +23,10 @@ export const DEPLOY_GUARD_SUITES = Object.freeze([
   'scripts/ci/functions-single-deploy.scope.e2e.mjs',
   'scripts/ci/functions-single-deploy.recovery.e2e.mjs',
   'scripts/ci/functions-single-deploy.launch.e2e.mjs',
+  'scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs',
+  'scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs',
+  'scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs',
+  'scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs',
   'scripts/release-preflight/waitlist-deploy-guard.test.mjs',
 ]);
 

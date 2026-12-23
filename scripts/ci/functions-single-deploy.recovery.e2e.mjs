@@ -92,8 +92,11 @@ describe('T12 interrupted operations and recovery', () => {
     j.append(attemptId, 'launch', {}, token);
     expect(await refusal(R.reconcile({ attempt: attemptId, processGone: false }, s.deps))).toBe('reconcile-process-unknown');
     expect(await refusal(runA(s))).toBe('journal-unresolved');
+    // Stage 5 (S4-01): this case used to end "not-applied". A launch-only history is exactly what a
+    // lost final record leaves behind (Codex tail-probe), so --process-gone is no proof: unresolved.
     const r = await R.reconcile({ attempt: attemptId, processGone: true }, s.deps);
-    expect(r.status).toBe('not-applied');
+    expect(r.status).toBe('unresolved');
+    expect(R.status(s.deps).blocking).toEqual([attemptId]);
     expect(s.cloud.state.mutations).toBe(0);
   }, 60000);
   for (const [name, behaviour, want] of [
@@ -184,7 +187,9 @@ describe('T12 interrupted operations and recovery', () => {
     expect(j.records(a.attemptId).find(r => r.stage === 'no-write').evidence).toMatchObject({ sessionConsumed: false, sessionClosed: 'exit-recorded', operationsOnTarget: 0, ambiguousOperations: 0 });
     expect(cloud.state.mutations).toBe(0);
   }, 60000);
-  it('S4-01: a crash after the gate opened stays unresolved even with --process-gone; before it opened, --process-gone closes it', async () => {
+  // Stage 5: renamed. The old title also claimed "before it opened, --process-gone closes it", which
+  // a lost record makes unsafe (no body assertion changed).
+  it('S4-01: a crash after the gate opened stays unresolved even with --process-gone, however often it is reconciled', async () => {
     const s = setup();
     const j = openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
     const before = await s.deps.live.stableSnapshot();

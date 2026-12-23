@@ -471,25 +471,35 @@ function readEvidence(cache, head) {
 // Behaviour evidence for one exact head: for each required workflow (by file path and event, not
 // display name), the newest run on that head SHA completed successfully, and in its latest attempt
 // the named job succeeded and every named step ran and succeeded (a skipped step is no evidence).
+// Returns the exact evidence used (run id, run attempt, job id per requirement) so a later check can
+// require that it is still the current evidence (Stage 5, S4-03): a run that cannot be ordered (no
+// integer id, no attempt number, two runs with one id) makes the result ambiguous and refuses.
 export async function requireWorkflows(deps, sha, requirements) {
   if (!H40.test(sha || '')) refuse('workflow-sha');
   const r = await github(deps, `/repos/${P.REPOSITORY}/actions/runs?head_sha=${sha}&per_page=100`);
   const runs = r.body.workflow_runs;
   if (!Array.isArray(runs) || !Number.isSafeInteger(r.body.total_count) || r.body.total_count > runs.length) refuse('workflow-unreadable', sha.slice(0, 12));
+  const evidence = [];
   for (const q of requirements) {
-    const mine = runs.filter(x => x?.path === q.path && x?.event === q.event && x?.head_sha === sha).sort((a, b) => b.id - a.id);
-    const run = mine[0];
-    if (!run || run.status !== 'completed' || run.conclusion !== 'success' || !Number.isSafeInteger(run.id)) refuse('workflow-not-successful', `${q.path} ${q.event} on ${sha.slice(0, 12)}`);
+    const all = runs.filter(x => x?.path === q.path && x?.event === q.event && x?.head_sha === sha);
+    if (all.some(x => !Number.isSafeInteger(x.id) || !Number.isSafeInteger(x.run_attempt) || x.run_attempt < 1)
+      || new Set(all.map(x => x.id)).size !== all.length) refuse('workflow-ambiguous', `${q.path} ${q.event} on ${sha.slice(0, 12)}`);
+    const run = [...all].sort((a, b) => b.id - a.id)[0];
+    if (!run || run.status !== 'completed' || run.conclusion !== 'success') refuse('workflow-not-successful', `${q.path} ${q.event} on ${sha.slice(0, 12)}`);
     const j = await github(deps, `/repos/${P.REPOSITORY}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
     const jobs = j.body.jobs;
     if (!Array.isArray(jobs) || !Number.isSafeInteger(j.body.total_count) || j.body.total_count > jobs.length) refuse('workflow-unreadable', `jobs of ${run.id}`);
     const job = jobs.filter(x => x?.name === q.job && x?.head_sha === sha);
     if (job.length !== 1 || job[0].status !== 'completed' || job[0].conclusion !== 'success') refuse('workflow-job', `${q.job} in ${q.path} on ${sha.slice(0, 12)}`);
+    // The job must belong to exactly this run and this attempt of it (a re-run is a new attempt).
+    if (job[0].run_id !== run.id || job[0].run_attempt !== run.run_attempt || !Number.isSafeInteger(job[0].id)) refuse('workflow-ambiguous', `${q.job} is not from run ${run.id} attempt ${run.run_attempt}`);
     for (const step of q.steps) {
       const st = (job[0].steps || []).filter(x => x?.name === step);
       if (st.length !== 1 || st[0].status !== 'completed' || st[0].conclusion !== 'success') refuse('workflow-step', `${step} did not run and succeed on ${sha.slice(0, 12)}`);
     }
+    evidence.push({ path: q.path, event: q.event, job: q.job, sha, runId: run.id, runAttempt: run.run_attempt, jobId: job[0].id });
   }
+  return Object.freeze(evidence);
 }
 // A merged PR, its founder evidence verified with CI's semantics, and its covered paths mapped
 // byte-for-byte into main.
@@ -604,8 +614,10 @@ export async function prepare(input, deps) {
   if (!planPr.changed.includes(plan.path)) refuse('plan-pr', 'the plan PR did not add or change this plan');
   const source = await verifiedPr(deps, cache, { pr: plan.plan.sourceEvidence.pr, expectHead: plan.plan.sourceEvidence.head, anchor, main });
   if (cache.tree(source.head, P.FUNCTIONS_SOURCE) !== cache.tree(main.commit, P.FUNCTIONS_SOURCE)) refuse('source-tree', 'functions on main differ from the reviewed source');
-  await requireWorkflows(deps, source.head, P.REQUIRED_WORKFLOWS.source);
-  await requireWorkflows(deps, planPr.head, P.REQUIRED_WORKFLOWS.plan);
+  const workflowEvidence = Object.freeze({
+    source: await requireWorkflows(deps, source.head, P.REQUIRED_WORKFLOWS.source),
+    plan: await requireWorkflows(deps, planPr.head, P.REQUIRED_WORKFLOWS.plan),
+  });
 
   const ws = await buildWorkspace(deps, cache, main, toolchain);
   const discovered = await deps.discover(ws.root, toolchain);
@@ -663,7 +675,7 @@ export async function prepare(input, deps) {
   const args = ['deploy', '--project', P.PROJECT.id, '--only', only, '--non-interactive'];
   if (deps.environment === 'simulation') args.push(P.SIMULATION_ONLY_ARG);
   return Object.freeze({ op, toolchain, cache, main, controller, anchor, fleet, plan, planPr, source, ws, only, journal, before, beforeSha256,
-    predictedHash, delta, expected, deviceProof, deviceProofText: input.deviceProof, predecessorReceipt, args: Object.freeze(args) });
+    predictedHash, delta, expected, deviceProof, deviceProofText: input.deviceProof, predecessorReceipt, workflowEvidence, args: Object.freeze(args) });
 }
 
 export async function inspect(input, deps) {
@@ -682,42 +694,84 @@ export async function inspect(input, deps) {
   };
 }
 
+// ── Dispatch timeline (Stage 5, S4-02) ─────────────────────────────────────────────────────────────
+// Elapsed time from the start of the dispatch phase, measured BEFORE the first trusted-time request
+// so that everything after GitHub sampled its Date (the request itself, the canonical fetch, every
+// later check, journal writes) is charged. Both clocks are sampled every time: a reading that is not
+// finite, that goes backwards from any earlier reading, or where the monotonic and wall clocks
+// disagree by more than LIMITS.clockAgreementMs is untrustworthy, and every caller refuses on it.
+// The charge is the larger of the two elapsed values. A protected time source for production is
+// FD-G3: here both clocks are the runner host's.
+function dispatchTimeline(monotonic, clock) {
+  if (typeof monotonic !== 'function' || typeof clock !== 'function') refuse('clock-uncertain', 'no clocks for dispatch');
+  const t0 = monotonic(); const w0 = clock();
+  if (!Number.isFinite(t0) || !Number.isFinite(w0)) refuse('clock-uncertain', 'no usable clock at the start of dispatch');
+  let lastM = t0; let lastW = w0;
+  return Object.freeze({
+    sample() {
+      const m = monotonic(); const w = clock();
+      if (!Number.isFinite(m) || !Number.isFinite(w)) return { error: 'a clock reading is not a finite number' };
+      if (m < lastM || w < lastW) return { error: 'a clock went backwards' };
+      lastM = m; lastW = w;
+      const dm = m - t0; const dw = w - w0;
+      if (Math.abs(dm - dw) > P.LIMITS.clockAgreementMs) return { error: 'the monotonic and wall clocks disagree' };
+      return { spent: Math.max(dm, dw) };
+    },
+  });
+}
+
 // ── Controlled launch: one-time session the predeploy hook must consume ────────────────────────────
 // Not exported. The launch capability comes only from simulation deps; the disabled build has no
 // production launcher to pass here.
 //
 // The predeploy hook is the write boundary: the pinned CLI runs it before any step that can write
 // (only permission reads precede it), and it lets the deploy continue only on a 204 from this
-// server. So the server records the consumption in the journal BEFORE answering (onConsume), and
-// refuses once the dispatch budget is spent (S4-02: deadlines hold through the actual handoff, by a
-// monotonic clock measured from the last trusted-time check). The server closes before this
-// function returns, so after the exit record nothing can open the gate any more.
-async function runControlled({ binding, args, cwd, env, timeoutMs, consumeBy, monotonic, onConsume }, launch) {
+// server. The gate is the final boundary this runner enforces (S4-02):
+//   1. the dispatch timeline is sampled; an untrustworthy reading or a spent budget refuses (403);
+//   2. the consumption attempt is counted, then recorded in the journal (onConsume); a failed
+//      append refuses;
+//   3. the timeline is sampled AGAIN, charging the append; if the budget is now spent the gate
+//      refuses, and the written record keeps the attempt fenced as "the gate may have opened";
+//   4. only then 204.
+// The budget is strict: a reading equal to it is spent. The server closes before this function
+// returns, so the result (gateClosed, consumeAttempts, admissions) is the durable statement of what
+// the gate did, and the exit record carries it (S4-01).
+async function runControlled({ binding, args, cwd, env, timeoutMs, timeline, budget, onConsume }, launch) {
   exactKeys(binding, BINDING_KEYS, 'binding-shape');
-  if (typeof monotonic !== 'function' || typeof onConsume !== 'function' || !Number.isFinite(consumeBy)) refuse('dispatch-boundary');
+  if (!timeline || typeof timeline.sample !== 'function' || typeof onConsume !== 'function' || !Number.isFinite(budget)) refuse('dispatch-boundary');
   const nonce = randomBytes(32).toString('hex');
   const expires = Date.now() + timeoutMs;
-  let consumed = false; let refusedLate = false;
+  let consumed = false; let refusedLate = false; let busy = false; let consumeAttempts = 0; let admissions = 0;
+  const inBudget = () => { const r = timeline.sample(); return !r.error && r.spent < budget; };
   const server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/consume' && req.headers.authorization === `Bearer ${nonce}`
-      && req.headers['x-parqueen-binding'] === digestOf(binding) && !consumed && Date.now() < expires) {
-      const at = monotonic();
-      if (!Number.isFinite(at) || at > consumeBy) { refusedLate = true; res.writeHead(403).end(); return; }
+      && req.headers['x-parqueen-binding'] === digestOf(binding) && !consumed && !busy && Date.now() < expires) {
+      busy = true;
+      if (!inBudget()) { refusedLate = true; res.writeHead(403).end(); return; }
+      consumeAttempts++;
       try { onConsume(); } catch { res.writeHead(403).end(); return; }
-      consumed = true; res.writeHead(204).end();
+      if (!inBudget()) { refusedLate = true; res.writeHead(403).end(); return; }
+      consumed = true; admissions++; res.writeHead(204).end();
     } else res.writeHead(403).end();
   });
+  let result;
   try {
-    await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
-    const childEnvironment = { ...env, [SESSION_ENV]: JSON.stringify({ nonce, port: server.address().port, expires, binding }) };
-    let out;
-    try { out = await launch([...args], { cwd, env: childEnvironment, timeoutMs }); } catch (e) { out = { code: null, signal: null, timedOut: false, error: String(e?.code || 'launch-error') }; }
-    return { code: out?.code ?? null, signal: out?.signal ?? null, timedOut: out?.timedOut === true, error: out?.error ?? null, hookConsumed: consumed,
-      consumeRefusedLate: refusedLate, exited: !out?.error && !out?.timedOut && out?.code !== null && out?.code !== undefined };
+    let listening = true;
+    try { await new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); }); } catch { listening = false; }
+    if (!listening) result = { code: null, signal: null, timedOut: false, error: 'gate-listen', exited: false };
+    else {
+      const childEnvironment = { ...env, [SESSION_ENV]: JSON.stringify({ nonce, port: server.address().port, expires, binding }) };
+      let out;
+      try { out = await launch([...args], { cwd, env: childEnvironment, timeoutMs }); } catch (e) { out = { code: null, signal: null, timedOut: false, error: String(e?.code || 'launch-error') }; }
+      result = { code: out?.code ?? null, signal: out?.signal ?? null, timedOut: out?.timedOut === true, error: out?.error ?? null,
+        exited: !out?.error && !out?.timedOut && out?.code !== null && out?.code !== undefined };
+    }
   } finally {
     server.closeAllConnections();
     if (server.listening) await new Promise(ok => server.close(ok));
   }
+  // Reached only once the server is closed: nothing can open the gate after this point.
+  return { ...result, gateClosed: true, consumeAttempts, admissions, hookConsumed: consumed, consumeRefusedLate: refusedLate };
 }
 
 // Child environment for anything that runs dependency or CLI code: the allowlist, with every
@@ -733,21 +787,24 @@ export function isolatedEnv(env, nodeDir, home, extra = {}) {
 
 // ── Outcome: after-read, operations, transition check, artifact linkage ────────────────────────────
 // `launch` says what is KNOWN about the launch: launched (a launch record exists), sessionConsumed
-// (the journal holds a `session-consumed` record: the predeploy gate opened, so a submission may have
-// happened), sessionClosed (an exit record exists, written after the gate's server closed, or the
-// operator confirmed that the runner and CLI of this attempt are gone, which takes the server with
-// them), exited, code, hookConsumed. Nothing is assumed from silence.
+// (the journal holds a `session-consumed` record: the predeploy gate may have opened), exitRecord (the
+// exit record, written only after the gate's server closed; it states gateClosed, consumeAttempts and
+// admissions), exited, code, hookConsumed. Nothing is assumed from silence or from a missing record.
 //
-// S4-01. After a launch, absence of evidence is never evidence of absence: empty or stale reads,
-// elapsed time, a process exit and an operation the provider lists without a target never clear an
-// attempt. It ends only with:
+// S4-01 (Stage 5). Invariant R1: a launched attempt stays unresolved unless trustworthy affirmative
+// evidence establishes its terminal outcome. Missing, truncated, unavailable, contradictory or
+// delayed evidence never establishes that nothing was deployed. It ends only with:
 //   - a correlated outcome: production changed (verified or failed by the checks below), or a
 //     finished operation on the target with production unchanged (failed); or
-//   - positive no-submission proof: the gate never opened (no `session-consumed` record) and can no
-//     longer open (session closed), with production unchanged and no operation that could be ours.
-//     The proof rests on the pinned CLI running the sealed predeploy hook before any write; that
-//     is the FD-G3 boundary for the reviewed launcher.
-// Anything else stays unresolved and blocks; no relaunch until it is reconciled.
+//   - positive no-submission proof: an exit record that states the gate CLOSED having seen ZERO
+//     consumption attempts and admitted nothing, no `session-consumed` record, production unchanged
+//     and no operation that could be ours.
+// A launch with no exit record (a crash, a lost or quarantined record, an interrupted write) never
+// qualifies, with or without --process-gone: the process being gone says nothing about whether the
+// gate admitted the CLI before it died. Such an attempt stays unresolved and blocking; disposing of
+// an attempt that never surfaces needs the founder procedure of FD-G2. The no-submission proof itself
+// rests on the pinned CLI running the sealed predeploy hook before any write: that is the FD-G3
+// boundary for the reviewed launcher, not something a local journal can establish.
 async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
   const op = P.operation(intent.operation);
   const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
@@ -780,16 +837,17 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
       journal.finish(attemptId, 'failed', { problems: ['a cloud operation ran without a verifiable result'], afterSha256: r.after.sha256 }, token, { resolvedBy });
       return { status: 'failed', attemptId, problems: ['a cloud operation ran without a verifiable result'] };
     }
-    if (launch.sessionConsumed || launch.hookConsumed) {
+    const ex = launch.exitRecord;
+    if (launch.sessionConsumed || launch.hookConsumed || (ex && (ex.hookConsumed !== false || ex.admissions !== 0 || ex.consumeAttempts !== 0))) {
       return unresolved('after-unchanged', { afterSha256: r.after.sha256, sessionConsumed: true },
-        'the predeploy gate opened and no result is visible: a submission may still surface; run reconcile, never relaunch');
+        'the predeploy gate may have opened and no result is visible: a submission may still surface; run reconcile, never relaunch');
     }
-    if (!launch.sessionClosed) {
-      return unresolved('after-unchanged', { afterSha256: r.after.sha256, sessionConsumed: false },
-        'the gate has not opened, but its session is not known to be closed: run reconcile with --process-gone once the runner and CLI are gone');
+    if (!ex || ex.gateClosed !== true) {
+      return unresolved('after-unchanged', { afterSha256: r.after.sha256, sessionConsumed: null, gateClosure: 'unproven' },
+        'no exit record proves that the gate closed without admitting the CLI (a crash, or a lost record, is no proof): the attempt stays unresolved; disposing of it needs FD-G2');
     }
-    journal.append(attemptId, 'no-write', { evidence: { sessionConsumed: false, sessionClosed: launch.closedBy, consumeRefusedLate: launch.consumeRefusedLate === true,
-      afterSha256: r.after.sha256, operationsOnTarget: 0, ambiguousOperations: 0 } }, token);
+    journal.append(attemptId, 'no-write', { evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded', gateClosed: true, consumeAttempts: 0, admissions: 0,
+      consumeRefusedLate: ex.consumeRefusedLate === true, afterSha256: r.after.sha256, operationsOnTarget: 0, ambiguousOperations: 0 } }, token);
     journal.finish(attemptId, 'not-applied', { cliExit: launch.code ?? null, hookConsumed: false, afterSha256: r.after.sha256 }, token, { resolvedBy });
     return { status: 'not-applied', attemptId, launched: true };
   }
@@ -863,36 +921,44 @@ export async function execute(input, deps) {
     environment: deps.environment, project: P.PROJECT.id, root: c.ws.root, source: join(c.ws.root, P.FUNCTIONS_SOURCE), manifestPath: c.ws.manifestPath,
     manifestSha256: c.ws.manifestSha256, dependenciesPath: c.ws.dependenciesPath, dependenciesSha256: c.ws.dependenciesSha256, argsSha256: digestOf(c.args), attemptId,
   };
-  let consumeBy;
+  let timeline; let budget;
   try {
-    // Inside the reservation, immediately before dispatch: same main and rules, the required
-    // workflow results still the latest and still passing (S4-03), authority and HOLD exception
-    // valid, device proof fresh, founder evidence valid, toolchain still the pinned bytes,
-    // production unchanged, workspace and dependencies intact.
-    const again = await trustedMain(deps, c.cache);
-    if (again.commit !== c.main.commit || again.tree !== c.main.tree) refuse('main-moved');
+    // The final bounded dispatch phase, inside the reservation (Stage 5: S4-02 and S4-03).
+    // Invariant T1: no dispatch and no gate admission after any mandatory deadline (decision, HOLD
+    // exception, device proof, both founder evidences) less the dispatch margin. Elapsed time is
+    // charged from BEFORE the trusted-time request, through every slow step, to the gate itself.
+    // Invariant W1: the workflow evidence that authorized the attempt must still be the current
+    // evidence, re-read as the LAST remote check before launch, and identical (run, attempt, job) to
+    // what preparation verified; a newer run of any outcome supersedes it.
+    timeline = dispatchTimeline(deps.monotonic, deps.clock);
+    const start = await trustedMain(deps, c.cache);
+    if (start.commit !== c.main.commit || start.tree !== c.main.tree) refuse('main-moved');
+    if (!(start.now >= c.main.now)) refuse('clock-uncertain', 'trusted time went backwards since preparation');
     problemsOr('main-rules', await mainRuleProblems(deps));
-    if (again.now >= Date.parse(decision.expiresAt) || again.now >= Date.parse(decision.holdException.expiresAt)) refuse('authority-expired');
+    if (start.now >= Date.parse(decision.expiresAt) || start.now >= Date.parse(decision.holdException.expiresAt)) refuse('authority-expired');
     let proof = null;
     if (op.requiresDeviceProof) {
-      proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: again.now });
+      proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: start.now });
       if (proof.sha256 !== c.expected.prerequisites.deviceProofSha256) refuse('device-proof-changed');
     }
-    await requireWorkflows(deps, c.source.head, P.REQUIRED_WORKFLOWS.source);
-    await requireWorkflows(deps, c.planPr.head, P.REQUIRED_WORKFLOWS.plan);
-    const planEvidence = await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: again, pinned: [c.plan.path] });
-    const sourceEvidence = await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: again });
+    const planEvidence = await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: start, pinned: [c.plan.path] });
+    const sourceEvidence = await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: start });
     await deps.toolchain({ recheck: true });
     const now = await deps.live.stableSnapshot();
     if (now.sha256 !== c.beforeSha256) refuse('inventory-moved', 'production changed after the decision was bound');
     problemsOr('workspace-integrity', verifyWorkspace(c.ws.root, c.ws.manifest, { dependencies: c.ws.dependencies }).problems);
-    // S4-02. The slow work above can outlast any deadline. Read trusted time again AFTER it, and
-    // require every deadline to hold for the dispatch margin; the gate then enforces the remaining
-    // budget by a monotonic clock until the hook consumes its session. Missing, backward or
-    // non-finite time refuses.
-    const final = await trustedMain(deps, c.cache);
-    if (final.commit !== c.main.commit || final.tree !== c.main.tree) refuse('main-moved');
-    if (!(final.now >= again.now)) refuse('clock-uncertain', 'trusted time went backwards during dispatch');
+    // A second trusted read after the slow work: main unchanged, and GitHub's clock consistent with
+    // the local elapsed time (never behind the first read, never ahead of what the clocks measured).
+    const last = await trustedMain(deps, c.cache);
+    if (last.commit !== c.main.commit || last.tree !== c.main.tree) refuse('main-moved');
+    if (!(last.now >= start.now)) refuse('clock-uncertain', 'trusted time went backwards during dispatch');
+    const mid = timeline.sample();
+    if (mid.error) refuse('clock-uncertain', mid.error);
+    if (last.now > start.now + P.LIMITS.trustedDateResolutionMs + mid.spent + P.LIMITS.clockAgreementMs) refuse('clock-uncertain', 'GitHub time ran ahead of the local clocks');
+    // S4-03: the latest required workflow results, as the last remote check before launch.
+    const current = { source: await requireWorkflows(deps, c.source.head, P.REQUIRED_WORKFLOWS.source),
+      plan: await requireWorkflows(deps, c.planPr.head, P.REQUIRED_WORKFLOWS.plan) };
+    if (digestOf(current) !== digestOf(c.workflowEvidence)) refuse('workflow-superseded', 'the required workflow evidence changed after preparation');
     const deadlines = [
       ['decision', Date.parse(decision.expiresAt)], ['hold-exception', Date.parse(decision.holdException.expiresAt)],
       ['plan-evidence', planEvidence.evidenceExpiresAt], ['source-evidence', sourceEvidence.evidenceExpiresAt],
@@ -900,11 +966,11 @@ export async function execute(input, deps) {
     if (proof) deadlines.push(['device-proof', Math.min(Date.parse(proof.expiresAt), Date.parse(proof.observedAt) + P.LIMITS.deviceProofMaxAgeMs)]);
     for (const [name, at] of deadlines) if (!Number.isFinite(at)) refuse('clock-uncertain', `${name} has no readable deadline`);
     const [firstName, firstAt] = [...deadlines].sort((a, b) => a[1] - b[1])[0];
-    const budget = firstAt - final.now - P.LIMITS.dispatchMarginMs;
-    if (budget <= 0) refuse('deadline-at-dispatch', `${firstName} does not stay valid through the launch`);
-    const t0 = deps.monotonic();
-    if (!Number.isFinite(t0)) refuse('clock-uncertain', 'no monotonic clock');
-    consumeBy = t0 + budget;
+    // Charged from the latest instant GitHub's first Date could stand for.
+    budget = firstAt - P.LIMITS.dispatchMarginMs - (start.now + P.LIMITS.trustedDateResolutionMs);
+    const handoff = timeline.sample();
+    if (handoff.error) refuse('clock-uncertain', handoff.error);
+    if (handoff.spent >= budget) refuse('deadline-at-dispatch', `${firstName} does not stay valid through the launch`);
   } catch (e) {
     c.journal.finish(attemptId, 'not-applied', { reason: String(e.code || e.message), launched: false }, token);
     throw e;
@@ -912,11 +978,11 @@ export async function execute(input, deps) {
   c.journal.append(attemptId, 'launch', { argsSha256: binding.argsSha256 }, token);
   const launched = await runControlled({ binding, args: c.args, cwd: c.ws.root,
     env: isolatedEnv(deps.env, c.toolchain.nodeDir, join(deps.stateDir, 'isolated-home')), timeoutMs: P.LIMITS.launchTimeoutMs,
-    consumeBy, monotonic: deps.monotonic, onConsume: () => c.journal.append(attemptId, 'session-consumed', { argsSha256: binding.argsSha256 }, token) }, deps.launch);
-  c.journal.append(attemptId, 'exit', launched, token);
+    timeline, budget, onConsume: () => c.journal.append(attemptId, 'session-consumed', { argsSha256: binding.argsSha256 }, token) }, deps.launch);
+  const exitRecord = c.journal.append(attemptId, 'exit', launched, token);
   const recs = c.journal.records(attemptId);
-  return outcome(deps, c.journal, attemptId, token, recs[0], { ...launched, launched: true,
-    sessionConsumed: recs.some(r => r.stage === 'session-consumed'), sessionClosed: true, closedBy: 'exit-recorded' });
+  return outcome(deps, c.journal, attemptId, token, recs[0], { ...launched, launched: true, exitRecord,
+    sessionConsumed: recs.some(r => r.stage === 'session-consumed') });
 }
 
 // ── Reconcile, status, revoke ────────────────────────────────────────────────────────────────────
@@ -944,12 +1010,12 @@ export async function reconcile(input, deps) {
   journal.append(input.attempt, 'reconcile', { processGone: input.processGone === true }, token);
   // Reconcile never synthesizes an exit and never treats time or silence as proof: it re-runs the
   // same outcome rules on what the journal and production show now.
+  // A missing exit record is never replaced by --process-gone: only the exit record states what the
+  // gate did (S4-01, Stage 5).
   const launch = {
-    launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone: input.processGone === true,
+    launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone: input.processGone === true, exitRecord: exitRec || null,
     code: exitRec ? exitRec.code : null, hookConsumed: exitRec ? exitRec.hookConsumed === true : false,
     sessionConsumed: recs.some(r => r.stage === 'session-consumed'),
-    sessionClosed: Boolean(exitRec) || input.processGone === true, closedBy: exitRec ? 'exit-recorded' : (input.processGone === true ? 'process-gone' : null),
-    consumeRefusedLate: exitRec?.consumeRefusedLate === true,
     timedOut: exitRec?.timedOut === true, signal: exitRec?.signal ?? null, error: exitRec?.error ?? (exitRec ? null : 'no exit record'),
   };
   return outcome(deps, journal, input.attempt, token, intent, launch, { resolvedBy: 'reconcile' });

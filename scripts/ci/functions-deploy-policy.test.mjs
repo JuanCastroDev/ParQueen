@@ -138,7 +138,7 @@ describe('PR gate wiring', () => {
     expect(node).not.toMatch(/^\s+if:/m);
     const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci'))
       .filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.(test|e2e)\.mjs$/.test(f)).map(f => `scripts/ci/${f}`);
-    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(8);
+    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(12);
     expect([...DEPLOY_GUARD_SUITES].sort()).toEqual([...suites, 'scripts/release-preflight/waitlist-deploy-guard.test.mjs'].sort());
   });
   it('keeps the end-to-end suites out of the root suite (they do not match *.test.*)', () => {

@@ -11,19 +11,19 @@
     },
     {
       "file": "scripts/ci/deploy-surface-check.test.mjs",
-      "title": "T14 deploy surface > fails when a Hosting lifecycle command is added"
-    },
-    {
-      "file": "scripts/ci/deploy-surface-check.test.mjs",
-      "title": "T14 deploy surface > fails when a Hosting rewrite to a function is added"
-    },
-    {
-      "file": "scripts/ci/deploy-surface-check.test.mjs",
       "title": "T14 deploy surface > fails when a config hides hooks deeper down"
     },
     {
       "file": "scripts/ci/deploy-surface-check.test.mjs",
       "title": "T14 deploy surface > fails when a generated config under another name is added"
+    },
+    {
+      "file": "scripts/ci/deploy-surface-check.test.mjs",
+      "title": "T14 deploy surface > fails when a Hosting lifecycle command is added"
+    },
+    {
+      "file": "scripts/ci/deploy-surface-check.test.mjs",
+      "title": "T14 deploy surface > fails when a Hosting rewrite to a function is added"
     },
     {
       "file": "scripts/ci/deploy-surface-check.test.mjs",
@@ -87,10 +87,6 @@
     },
     {
       "file": "scripts/ci/functions-deploy-artifact.test.mjs",
-      "title": "T01 lockfile-exact dependency install > Stage 3 D1: refuses installed bytes that differ from the lockfile tarball, even with a valid lockfile"
-    },
-    {
-      "file": "scripts/ci/functions-deploy-artifact.test.mjs",
       "title": "T01 lockfile-exact dependency install > accepts the exact install, with a platform-optional package absent"
     },
     {
@@ -100,6 +96,10 @@
     {
       "file": "scripts/ci/functions-deploy-artifact.test.mjs",
       "title": "T01 lockfile-exact dependency install > refuses without the cache, with a tarball missing from it, or with a cached tarball whose bytes are not the lock digest"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-artifact.test.mjs",
+      "title": "T01 lockfile-exact dependency install > Stage 3 D1: refuses installed bytes that differ from the lockfile tarball, even with a valid lockfile"
     },
     {
       "file": "scripts/ci/functions-deploy-artifact.test.mjs",
@@ -171,10 +171,6 @@
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
-      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed"
-    },
-    {
-      "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use"
     },
     {
@@ -196,6 +192,10 @@
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > runs the caller check under the lock, releases the lock if it refuses, and numbers attempts monotonically"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed"
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
@@ -283,10 +283,6 @@
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
-      "title": "T09 main keeps the A/B source safeguards > A refuses: Gemini reference added"
-    },
-    {
-      "file": "scripts/ci/functions-deploy-policy.test.mjs",
       "title": "T09 main keeps the A/B source safeguards > A refuses: cap changed"
     },
     {
@@ -296,6 +292,10 @@
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
       "title": "T09 main keeps the A/B source safeguards > A refuses: cap unset"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "T09 main keeps the A/B source safeguards > A refuses: Gemini reference added"
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
@@ -319,11 +319,11 @@
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
-      "title": "T09 main keeps the A/B source safeguards > B refuses: Gemini reintroduced"
+      "title": "T09 main keeps the A/B source safeguards > B refuses: cap changed"
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
-      "title": "T09 main keeps the A/B source safeguards > B refuses: cap changed"
+      "title": "T09 main keeps the A/B source safeguards > B refuses: Gemini reintroduced"
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
@@ -467,6 +467,14 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
+      "title": "pure helpers > builds independent manifests identically"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
+      "title": "pure helpers > predicts the CLI label with the env in the CLI order"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
       "title": "Stage 3 D4 / G11 round 2: the disabled build has no production launch capability > contains no code that starts the Firebase CLI: three fixed child processes, none of them the CLI"
     },
     {
@@ -522,14 +530,6 @@
       "title": "T13 the default-config hook is a consistency check, not authority > refuses every functions deploy from the default config without a runner session"
     },
     {
-      "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
-      "title": "pure helpers > builds independent manifests identically"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
-      "title": "pure helpers > predicts the CLI label with the env in the CLI order"
-    },
-    {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
       "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > blocks B when A drifted after its verified receipt"
     },
@@ -539,11 +539,11 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
-      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses B first, before any launch"
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a stale, simulator, wrong-app or wrong-project device proof"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
-      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a stale, simulator, wrong-app or wrong-project device proof"
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses B first, before any launch"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
@@ -587,10 +587,6 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the HOLD exception expires while the final snapshot is read"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the decision expires while the final snapshot is read"
     },
     {
@@ -599,15 +595,19 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when the HOLD exception expires while the final snapshot is read"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "S4-02: deadlines hold through dispatch > refuses with zero launches when trusted time is missing or goes backwards at the final read"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "S4-02: deadlines hold through dispatch > the Stage 4 clock case: a proof valid at the main read but expiring 90 s later never reaches the launch"
+      "title": "S4-02: deadlines hold through dispatch > the predeploy gate refuses once the dispatch budget is spent: the CLI stops before any write and the attempt is not applied"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "S4-02: deadlines hold through dispatch > the predeploy gate refuses once the dispatch budget is spent: the CLI stops before any write and the attempt is not applied"
+      "title": "S4-02: deadlines hold through dispatch > the Stage 4 clock case: a proof valid at the main read but expiring 90 s later never reaches the launch"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
@@ -620,30 +620,6 @@
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "S4-03: required workflow results are rechecked inside the reservation > refuses with zero launches when a newer source gate run is failure after preparation"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > S4-01: \"not applied\" after a launch only with positive proof: the gate never opened and its session is closed"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > S4-01: a clean exit with nothing visible after the gate opened stays unresolved; empty reads and time are no proof"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > S4-01: a crash after the gate opened stays unresolved even with --process-gone; before it opened, --process-gone closes it"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > S4-01: a write that becomes visible only after the outcome read (stale listings) is never cleared, and fails once it surfaces"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > S4-01: an operation the provider lists without a target is ambiguous, pending or finished, whether or not the gate opened"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
-      "title": "T12 interrupted operations and recovery > Stage 3 D5: a non-zero exit with a cloud operation still running is unresolved, and the late write fails it on reconcile"
     },
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
@@ -690,6 +666,30 @@
       "title": "T12 interrupted operations and recovery > requires confirmation that the CLI is gone after a crash between launch and exit"
     },
     {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: \"not applied\" after a launch only with positive proof: the gate never opened and its session is closed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a clean exit with nothing visible after the gate opened stays unresolved; empty reads and time are no proof"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a crash after the gate opened stays unresolved even with --process-gone, however often it is reconciled"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: a write that becomes visible only after the outcome read (stale listings) is never cleared, and fails once it surfaces"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > S4-01: an operation the provider lists without a target is ambiguous, pending or finished, whether or not the gate opened"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
+      "title": "T12 interrupted operations and recovery > Stage 3 D5: a non-zero exit with a cloud operation still running is unresolved, and the late write fails it on reconcile"
+    },
+    {
       "file": "scripts/ci/functions-single-deploy.scope.e2e.mjs",
       "title": "Stage 3 D2 / G10 round 2: the inventory must be the reviewed fleet, in every region > fleet mode prints the observed baseline for a reviewed update, read-only"
     },
@@ -734,6 +734,138 @@
       "title": "T08/T09 scope and runtime policy > refuses when the deployed env differs from the dotenv the CLI would deploy"
     },
     {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer cancelled plan run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer cancelled source run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer failed plan run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer failed source run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer in progress plan run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer in progress source run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer queued plan run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer queued source run that appears during the final inventory read refuses with zero launches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > a newer run whose required step failed refuses; a newer successful run, or a re-run attempt of the same run, supersedes the verified evidence"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > ambiguous results refuse: a run with no attempt number, two runs with one id, a job from another attempt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-freshness.e2e.mjs",
+      "title": "Stage 5 W: verification freshness (S4-03) > preparation and dispatch read the same evidence: with nothing changed, the run, attempt and job ids match and the launch proceeds"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > a monotonic clock that goes backwards at the gate (Codex rollback) is refused, even with budget left"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > a wall clock that goes backwards, or clocks that disagree, or a non-finite reading at the gate are refused"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > founder evidence binds the gate: with its expiry 125 s away the gate refuses at the budget"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > GitHub time running ahead of what the local clocks measured is untrustworthy and refuses before launch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > the decision binds the gate like the device proof: at its budget the gate refuses"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > the HOLD exception binds the gate like the device proof: at its budget the gate refuses"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > the journal append at the gate is charged: if the budget is spent by the time the record is written, the gate refuses and the written admission stays fenced"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at the predeploy gate (S4-02) > time spent in CLI start-up is charged at the gate: below the budget it admits, at the budget (equality) or over it the gate refuses and nothing is written"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-c/R-d/R-h/R-l: every crash history without an exit record stays unresolved, with or without the gate having opened"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-e: a failed consumption append (the record name occupied) never lets the CLI through and never ends not-applied"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-e: an interrupted (empty or truncated) record write is refused as corrupt by reconcile, status and execute, never read as absent"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-g/R-o: a crash after admission stays unresolved through empty reads, then fails (never verifies) when the delayed write surfaces"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-i/R5: positive proof ends not-applied once; replay is idempotent; a second reservation then proceeds, while an unresolved one never relaunches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-j (Codex tail-probe): a quarantined final session-consumed record leaves the attempt unresolved and fenced, even with --process-gone"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-k: a lost session-consumed record with the exit record intact is detected (a gap, or an exit that admits without one)"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-recovery.e2e.mjs",
+      "title": "Stage 5 R: recovery integrity (S4-01) > R-n: unavailable cloud observations after a crash keep the attempt unresolved"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent during founder evidence verification is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent during the final inventory read is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent during the final workflow verification is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent during the second trusted read is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent during the toolchain recheck is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs",
+      "title": "Stage 5 T: authorization expiry at every boundary (S4-02) > time spent inside the first trusted read, after GitHub sampled its Date is charged: below the budget launches, at or over it refuses before launch with zero writes"
+    },
+    {
       "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",
       "title": "T07 transition model refuses or fails anything but the exact transition > fails (never verifies) when both targets change together, and blocks B"
     },
@@ -751,15 +883,15 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",
-      "title": "T07 transition model refuses or fails anything but the exact transition > refuses A before dispatch with B at a different start"
-    },
-    {
-      "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",
       "title": "T07 transition model refuses or fails anything but the exact transition > refuses A before dispatch with a denied hash under a new revision name"
     },
     {
       "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",
       "title": "T07 transition model refuses or fails anything but the exact transition > refuses A before dispatch with an unexpected denied sibling"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",
+      "title": "T07 transition model refuses or fails anything but the exact transition > refuses A before dispatch with B at a different start"
     },
     {
       "file": "scripts/ci/functions-single-deploy.transition.e2e.mjs",

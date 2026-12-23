@@ -183,9 +183,11 @@ describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local d
   });
   it('S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed', () => {
     const base = [{ stage: 'intent', seq: 0, operation: 'A' }, { stage: 'launch', seq: 1 }];
-    const closed = { stage: 'no-write', seq: 3, evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded' } };
+    // Stage 5: the exit record must state a closed gate with zero consumption attempts and admissions.
+    const closed = { stage: 'no-write', seq: 3, evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded', gateClosed: true, consumeAttempts: 0 } };
     const done = seq => ({ stage: 'terminal', seq, status: 'not-applied' });
-    expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2, hookConsumed: false }, closed, done(4)], 'simulation')).toEqual([]);
+    const shut = { stage: 'exit', seq: 2, hookConsumed: false, gateClosed: true, consumeAttempts: 0, admissions: 0 };
+    expect(transitionProblems('x', [...base, shut, closed, done(4)], 'simulation')).toEqual([]);
     expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { stage: 'exit', seq: 3 }, { ...closed, seq: 4 }, done(5)], 'simulation'))
       .toContain('not-applied after the predeploy gate opened');
     expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2, hookConsumed: true }, closed, done(4)], 'simulation'))

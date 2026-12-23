@@ -14,8 +14,11 @@
 //   - each attempt's records form a hash chain whose first record is anchored in the decision file;
 //   - stages follow the allowed transitions, and a terminal status must agree with the observation
 //     record before it (`verified` only with a clean observation whose receipt digest it carries;
-//     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence
-//     and never once the predeploy gate opened, i.e. after a `session-consumed` record);
+//     `failed` only with a failing one; `not-applied` after a launch only with no-write evidence,
+//     only after an exit record stating that the gate closed with zero consumption attempts, and
+//     never once the predeploy gate may have opened, i.e. after a `session-consumed` record);
+//   - an exit record that says the gate admitted the CLI needs the `session-consumed` record before
+//     it (a lost consumption record with its exit record intact is detected, not silently absent);
 //   - an append-only ledger (exclusively created, hash-chained entries) independently records the
 //     digest of every intent and every terminal record, and the attempt sequence is contiguous.
 // So editing one record, or a record and its chain, is detected. This is LOCAL TAMPER DETECTION,
@@ -66,6 +69,10 @@ export function transitionProblems(id, recs, environment) {
   if (count('session-consumed') && (index('launch') < 0 || index('session-consumed') < index('launch') || (count('exit') && index('session-consumed') > index('exit')))) {
     p.push('session-consumed outside its launch');
   }
+  const exitRec = recs.find(r => r.stage === 'exit');
+  if (exitRec && (exitRec.hookConsumed === true || (Number.isSafeInteger(exitRec.admissions) && exitRec.admissions > 0)) && !count('session-consumed')) {
+    p.push('the exit record says the gate admitted the CLI but no session-consumed record precedes it');
+  }
   const ti = index('terminal');
   if (ti >= 0 && ti !== recs.length - 1) p.push('records after the terminal');
   if (ti < 0) return p;
@@ -92,9 +99,15 @@ export function transitionProblems(id, recs, environment) {
     if (launched && !before.some(r => r.stage === 'no-write')) p.push('not-applied after a launch without no-write evidence');
     if (before.some(r => r.stage === 'session-consumed')) p.push('not-applied after the predeploy gate opened');
     const nw = [...before].reverse().find(r => r.stage === 'no-write');
-    if (launched && nw && (nw.evidence?.sessionConsumed !== false || !['exit-recorded', 'process-gone'].includes(nw.evidence?.sessionClosed))) p.push('no-write evidence does not prove the gate stayed closed');
+    if (launched && nw && (nw.evidence?.sessionConsumed !== false || nw.evidence?.sessionClosed !== 'exit-recorded' || nw.evidence?.gateClosed !== true
+      || nw.evidence?.consumeAttempts !== 0)) p.push('no-write evidence does not prove the gate stayed closed');
     const ex = before.find(r => r.stage === 'exit');
     if (ex && ex.hookConsumed === true) p.push('not-applied although the exit record says the hook consumed its session');
+    // Stage 5 (S4-01): a missing exit record, or one that does not state a closed gate with zero
+    // consumption attempts and zero admissions, is no proof that the gate never opened.
+    if (launched && (!ex || ex.gateClosed !== true || ex.consumeAttempts !== 0 || ex.admissions !== 0 || ex.hookConsumed !== false)) {
+      p.push('not-applied after a launch without an exit record proving the gate closed unopened');
+    }
     if (!launched && t.launched !== false) p.push('not-applied without launch must say so');
   }
   return p;

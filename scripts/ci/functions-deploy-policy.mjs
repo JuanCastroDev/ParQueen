@@ -251,6 +251,12 @@ export const LIMITS = Object.freeze({
   // for at least this long after the final trusted-time read, and the predeploy gate refuses once
   // that budget is spent. Equal to the allowed clock skew, so a skewed local clock cannot stretch it.
   dispatchMarginMs: 120 * 1000,
+  // Stage 5 (S4-02): GitHub's Date header has whole-second resolution, so the instant it names may be
+  // up to this much earlier than the moment GitHub sampled it; dispatch time is charged from it.
+  trustedDateResolutionMs: 1000,
+  // Stage 5 (S4-02): elapsed time is measured on BOTH the monotonic and the wall clock from the start
+  // of the dispatch phase; if they disagree by more than this the readings are untrustworthy.
+  clockAgreementMs: 2000,
 });
 
 // The legacy Stage A handoff runner deploys from its own manifest. It must never be a route to
