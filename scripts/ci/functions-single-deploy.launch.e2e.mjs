@@ -70,10 +70,11 @@ describe('T11 entry point and launch environment', () => {
     }
   });
   it('rebuilds the child environment from the allowlist', () => {
+    const nodeDir = process.platform === 'win32' ? 'C:\\node' : '/opt/node';
     const env = R.childEnv({ SYSTEMROOT: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u', FIREBASE_TOKEN: 't', NODE_OPTIONS: '--require x', HTTPS_PROXY: 'http://p',
-      PARQUEEN_PROVENANCE_SIGNING_KEY: 'path', GOOGLE_APPLICATION_CREDENTIALS: 'c', PATH: 'C:\\evil', FIREBASE_FUNCTIONS_V2_URL: 'https://x' }, 'C:\\node');
+      PARQUEEN_PROVENANCE_SIGNING_KEY: 'path', GOOGLE_APPLICATION_CREDENTIALS: 'c', PATH: 'C:\\evil', FIREBASE_FUNCTIONS_V2_URL: 'https://x' }, nodeDir);
     expect(Object.keys(env).sort()).toEqual(['PATH', 'SYSTEMROOT', 'USERPROFILE']);
-    expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')[0]).toBe('C:\\node');
+    expect(env.PATH.split(process.platform === 'win32' ? ';' : ':')[0]).toBe(nodeDir);
     expect(env.PATH).not.toContain('evil');
   });
   it('gives npm two distinct empty config files and nothing else from the caller', () => {
