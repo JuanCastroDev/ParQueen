@@ -198,4 +198,25 @@ describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local d
     expect(transitionProblems('x', [...base, { stage: 'exit', seq: 2 }, { stage: 'session-consumed', seq: 3 }], 'simulation')).toContain('session-consumed outside its launch');
     expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { stage: 'session-consumed', seq: 3 }], 'simulation')).toContain('repeated session-consumed');
   });
+  it('Stage 5 grammar: not-applied after a launch needs an exit record proving a closed, unopened gate; an exit that admits needs its session-consumed record', () => {
+    const base = [{ stage: 'intent', seq: 0, operation: 'A' }, { stage: 'launch', seq: 1 }];
+    const nw = seq => ({ stage: 'no-write', seq, evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded', gateClosed: true, consumeAttempts: 0 } });
+    const done = seq => ({ stage: 'terminal', seq, status: 'not-applied' });
+    const shut = { stage: 'exit', seq: 2, hookConsumed: false, gateClosed: true, consumeAttempts: 0, admissions: 0 };
+    const why = 'not-applied after a launch without an exit record proving the gate closed unopened';
+    expect(transitionProblems('x', [...base, shut, nw(3), done(4)], 'simulation')).toEqual([]);
+    // No exit record at all (a crash, or a lost record), even with no-write evidence claiming process-gone.
+    expect(transitionProblems('x', [...base, { ...nw(2), evidence: { sessionConsumed: false, sessionClosed: 'process-gone' } }, done(3)], 'simulation')).toContain(why);
+    // An exit record that does not state a closed gate, or saw a consumption attempt, or admitted.
+    for (const ex of [{ hookConsumed: false }, { ...shut, gateClosed: false }, { ...shut, consumeAttempts: 1 }, { ...shut, admissions: 1 }]) {
+      expect(transitionProblems('x', [...base, { ...ex, stage: 'exit', seq: 2 }, nw(3), done(4)], 'simulation')).toContain(why);
+    }
+    // No-write evidence that does not carry the gate proof.
+    expect(transitionProblems('x', [...base, shut, { stage: 'no-write', seq: 3, evidence: { sessionConsumed: false, sessionClosed: 'exit-recorded' } }, done(4)], 'simulation'))
+      .toContain('no-write evidence does not prove the gate stayed closed');
+    // A lost session-consumed record behind an exit that says the gate admitted the CLI is detected.
+    const admits = 'the exit record says the gate admitted the CLI but no session-consumed record precedes it';
+    expect(transitionProblems('x', [...base, { ...shut, hookConsumed: true, admissions: 1, consumeAttempts: 1 }], 'simulation')).toContain(admits);
+    expect(transitionProblems('x', [...base, { stage: 'session-consumed', seq: 2 }, { ...shut, seq: 3, hookConsumed: true, admissions: 1, consumeAttempts: 1 }], 'simulation')).toEqual([]);
+  });
 });

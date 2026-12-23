@@ -175,6 +175,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > Stage 5 grammar: not-applied after a launch needs an exit record proving a closed, unopened gate; an exit that admits needs its session-consumed record"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use"
     },
     {
