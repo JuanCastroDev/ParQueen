@@ -83,6 +83,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-artifact.test.mjs",
+      "title": "Stage 4 reliability: no background Git maintenance in guard repositories > runs every guard Git command with automatic maintenance and auto-gc off, and a fetch starts no maintenance child"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-artifact.test.mjs",
       "title": "T01 lockfile-exact dependency install > Stage 3 D1: refuses installed bytes that differ from the lockfile tarball, even with a valid lockfile"
     },
     {

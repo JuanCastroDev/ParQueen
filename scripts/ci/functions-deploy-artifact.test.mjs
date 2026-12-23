@@ -4,10 +4,11 @@ import { describe, it, expect } from 'vitest';
 import { mkdirSync, writeFileSync, symlinkSync, renameSync, readFileSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  sealManifest, materialize, verifyWorkspace, verifyLockedInstall, readZip, compareUpload, expectedUpload, cliSourceHash, listTree, digestOf, CLI_IGNORED,
+  sealManifest, materialize, verifyWorkspace, verifyLockedInstall, readZip, compareUpload, expectedUpload, cliSourceHash, listTree, digestOf, CLI_IGNORED, gitEnv,
 } from './functions-deploy-artifact.mjs';
 import { tmp, initRepo, writeFiles, commit, g, storedZip, walkUpload, npmTarball, cachePut } from './functions-deploy-fixtures.mjs';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 const sha1 = b => createHash('sha1').update(b).digest('hex');
 function repoWith(files) { const dir = initRepo(join(tmp(), 'r')); writeFiles(dir, files); return { dir, head: commit(dir, 'c') }; }
@@ -169,5 +170,30 @@ describe('T02 upload comparison', () => {
     const independent = sha1(walkUpload(join(ws, 'functions')).map(([, b]) => sha1(b)).sort().join(''));
     expect(cliSourceHash(m, bytes)).toBe(independent);
     expect(readFileSync(join(ws, 'functions', 'index.js'), 'utf8')).toBe(FILES['functions/index.js']);
+  });
+});
+
+// Guard-test reliability (Stage 4): no detached background maintenance rewrites a guard repository
+// while the guard reads it. Every guard Git command (runner cache, fixture repositories) carries
+// the settings, and a fetch into a bare cache starts no `maintenance` child.
+describe('Stage 4 reliability: no background Git maintenance in guard repositories', () => {
+  it('runs every guard Git command with automatic maintenance and auto-gc off, and a fetch starts no maintenance child', async () => {
+    const { GIT_ARGS } = await import('./functions-deploy-artifact.mjs');
+    expect(GIT_ARGS).toEqual(expect.arrayContaining(['maintenance.auto=false', 'gc.auto=0']));
+    const src = initRepo(join(tmp(), 'src'));
+    writeFiles(src, Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`f${i}.txt`, `${i}\n`])));
+    const a = commit(src, 'a');
+    writeFiles(src, Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`g${i}.txt`, `${i}\n`])));
+    const b = commit(src, 'b');
+    const cache = join(tmp(), 'cache.git'); mkdirSync(cache); g(cache, ['init', '--bare', '-q']);
+    expect(g(cache, ['config', '--get', 'maintenance.auto']).trim()).toBe('false');
+    expect(g(cache, ['config', '--get', 'gc.auto']).trim()).toBe('0');
+    g(cache, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', src, `+${a}:refs/x/a`]);
+    // The second fetch is the one that, with maintenance on, starts a detached geometric repack.
+    const trace = join(tmp(), 'trace.json');
+    execFileSync('git', [...GIT_ARGS, '-C', cache, 'fetch', '-q', '--no-tags', '--no-write-fetch-head', src, `+${b}:refs/x/b`],
+      { env: { ...gitEnv(), GIT_TRACE2_EVENT: trace }, stdio: 'ignore' });
+    const children = readFileSync(trace, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(e => e.event === 'child_start').map(e => e.argv.join(' '));
+    expect(children.some(c => /\bmaintenance\b|\brepack\b|\bgc\b/.test(c))).toBe(false);
   });
 });

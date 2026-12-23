@@ -41,9 +41,15 @@ export function gitEnv(base = process.env) {
     GIT_OPTIONAL_LOCKS: '0',
   };
 }
+// No automatic maintenance: since Git 2.5x a fetch or commit starts a DETACHED background
+// `maintenance run --auto` (geometric `repack -d --cruft --write-midx`, multi-pack-index rewrite)
+// that deletes and replaces pack files while the guard's next command reads the same repository.
+// The guard's repositories (the runner's canonical cache, the fixture repositories) are read
+// while nothing else writes them.
+export const GIT_ARGS = Object.freeze(['--no-replace-objects', '-c', 'core.autocrlf=false', '-c', 'core.fsmonitor=false',
+  '-c', 'core.safecrlf=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0']);
 export function git(repo, args, { input, encoding = 'utf8' } = {}) {
-  return execFileSync('git', ['--no-replace-objects', '-c', 'core.autocrlf=false', '-c', 'core.fsmonitor=false',
-    '-c', 'core.safecrlf=false', '-C', repo, ...args], {
+  return execFileSync('git', [...GIT_ARGS, '-C', repo, ...args], {
     env: gitEnv(), input: typeof input === 'string' ? Buffer.from(input, 'utf8') : input, encoding, maxBuffer: 1 << 29, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
