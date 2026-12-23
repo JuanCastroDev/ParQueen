@@ -29,11 +29,6 @@ function setup(o = {}) {
   const deps = simDeps({ repo, cloud, key, clock, launch, github: o.github || fakeGithub(repo, clock, o.gh || {}), stateDir: o.stateDir });
   return { cloud, launch, deps };
 }
-async function refusal(promise) {
-  try { await promise; } catch (e) { return e.code; }
-  throw new Error('expected a refusal');
-}
-
 // T: a whole-second start so GitHub's Date names the exact instant, and a device proof that leaves
 // a 4 s budget: expiry 125 s after the start, less the 120 s margin, less 1 s of Date resolution.
 const W = Math.ceil(t0 / 1000) * 1000 + 1000;
