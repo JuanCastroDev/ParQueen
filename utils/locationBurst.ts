@@ -27,7 +27,10 @@ export interface AggregatedLocation {
 export const LOCATION_BURST_POLICY = {
   targetSamples: 5,
   minimumTargetSamples: 3,
-  maximumDurationMs: 1_800,
+  // A real Android phone delivers a distinct GPS fix roughly every one to three
+  // seconds, so a shorter window ended before three fixes existed and the curb
+  // lookup was never sent. The burst still stops at the first qualifying fix.
+  maximumDurationMs: 10_000,
   maximumSeedAgeMs: 5_000,
   maximumSampleAgeMs: 10_000,
   maximumReportedAccuracyMeters: 100,
@@ -38,7 +41,7 @@ export const LOCATION_BURST_POLICY = {
   oldestSampleFreshnessWeight: 0.5,
 } as const;
 
-/** Isolated Street Intelligence QA only. Production keeps maximumDurationMs at 1,800. */
+/** Production uses the longer acquisition window that was first proven in QA. */
 export const STREET_INTEL_QA_BURST_MAXIMUM_DURATION_MS = 10_000;
 export const STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS = 2_000;
 export const STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS = 1_000;
@@ -50,21 +53,15 @@ export const locationBurstMaximumDurationMs = (qaBuild: boolean): number => (
 );
 
 export const locationBurstWatchOptions = (
-  qaBuild: boolean,
+  _qaBuild: boolean,
   maximumDurationMs: number,
-): AppPositionOptions => {
-  const options: AppPositionOptions = {
-    enableHighAccuracy: true,
-    maximumAge: 0,
-    timeout: maximumDurationMs,
-  };
-  if (!qaBuild) return options;
-  return {
-    ...options,
-    interval: STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS,
-    minimumUpdateInterval: STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS,
-  };
-};
+): AppPositionOptions => ({
+  enableHighAccuracy: true,
+  maximumAge: 0,
+  timeout: maximumDurationMs,
+  interval: STREET_INTEL_QA_BURST_UPDATE_INTERVAL_MS,
+  minimumUpdateInterval: STREET_INTEL_QA_BURST_MINIMUM_UPDATE_INTERVAL_MS,
+});
 
 let qaSampleOffsetsMs: number[] | null = null;
 
