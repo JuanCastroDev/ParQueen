@@ -252,6 +252,15 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Provenance Option 1: the Firebase deploy surface outside scripts/ci/ (firebase.json minus
+      # hosting, other root firebase*.json, .firebaserc, the waitlist predeploy guard) is pinned in
+      # scripts/ci/deploy-surface-pins.json. Unconditional and dependency-free: a change to that
+      # surface fails here unless the provenance-critical pins change with it. Hosting-only
+      # firebase.json edits are not pinned, so the narrow Hosting route is unaffected.
+      - name: DEPLOY SURFACE — pinned Firebase deploy configuration
+        shell: bash
+        run: node scripts/ci/deploy-surface-check.mjs
+
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/setup-node/git/ref/tags/v4 --jq .object.sha
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -288,6 +297,32 @@ jobs:
       - name: Install root dependencies
         if: steps.classify.outputs.run_client == 'true' || steps.classify.outputs.run_functions == 'true' || steps.classify.outputs.run_firestore == 'true' || steps.classify.outputs.run_storage == 'true'
         run: npm ci
+
+      # The Functions deploy runner (T01-T15 acceptance cases), its policy, artifact, authority,
+      # journal and read-only production adapters, and the deploy-surface check. All of it runs
+      # against disposable Git repositories, ephemeral keys and a fake cloud: no network, no
+      # deploy, no real key. The policy suite reads committed baseline blobs, so it relies on the
+      # full-history checkout above. Runs on EVERY pull request: the guard's inputs include
+      # scripts/release-preflight, firebase.json, .firebaserc, functions/ and alternate configs, and a
+      # path filter that misses one of them would leave the guard unexercised. After the suites, the
+      # required-scenario gate fails unless every reviewed scenario ran and passed (none skipped,
+      # filtered or deleted).
+      - name: DEPLOY GUARD — Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: DEPLOY GUARD — Functions deploy guard tests
+        env:
+          # Never a real signing key in this step.
+          PARQUEEN_PROVENANCE_SIGNING_KEY: ''
+        run: |
+          # Root dependencies are already installed for FUNCTIONS; a TOOLING-only change installs them here.
+          [ -f node_modules/vitest/vitest.mjs ] || npm ci
+          # Every guard suite, including the runner end-to-end suites (*.e2e.mjs) that the root suite
+          # does not run, is listed in this config; a policy test keeps the list complete.
+          node node_modules/vitest/vitest.mjs run --config scripts/ci/functions-deploy.vitest.config.mjs --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/deploy-guard-results.json"
+          node scripts/ci/functions-deploy-scenarios.mjs "$RUNNER_TEMP/deploy-guard-results.json"
 
       # ── CLIENT ──────────────────────────────────────────────────────────
       # The root vitest suite globs in functions/*.test.js, and two of those —

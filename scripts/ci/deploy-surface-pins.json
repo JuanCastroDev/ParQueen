@@ -1,0 +1,12 @@
+{
+  "schema": "parqueen-deploy-surface-pins/v2",
+  "pins": {
+    ".firebaserc": "64b7bd7b65f70aee2116dce971d7140a5a375c5c338c285e9dfe80e6596c104e",
+    "firebase.interim-rules.json": "2a054aec0120a27eba1e715dd4ee0e35de1fe2d297c9a6378e4e7cedc39d1a17",
+    "firebase.json": "e3d446358f7141cbc8fdc7009f4c770edd1d85d69a06a49fadc4068e15749333",
+    "firebase.ping-delete-test.json": "c3fd6f1ae4c3d17cc58d14283a5ca664afeabe03abae42f53c0e85c370b9c6c9",
+    "functions/package.json#deploy-scripts": "d9bbe54b59e9a6fc39fbbaf10ba2d048ed3120a99302bce989bc5eb6eab6e405",
+    "package.json#deploy-scripts": "7a30f6d2c0f8c26d9f0545735c79c07003a997bc0db8adc183b5293212438503",
+    "scripts/release-preflight/waitlist-deploy-guard.mjs": "c4fbd51626672eb3c8bffdfac5b8244a0cb590a42b7c4de6548891e7e4d58b46"
+  }
+}
