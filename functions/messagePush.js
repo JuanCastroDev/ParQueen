@@ -4,7 +4,7 @@
 // id: only that there is a message, and which conversation to open. Legacy pair ids are built from user ids, so for those
 // the push opens the inbox instead.
 
-const { membersOf, isArchive } = require('./conversations');
+const { membersOf } = require('./conversations');
 
 const MAX_AGE_MS = 10 * 60_000; // a delivery that is retried much later is no longer news.
 const CONVERSATION_ID_RE = /^p_[A-Za-z0-9_-]{43}$/;
@@ -14,13 +14,12 @@ function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDeni
     const { chatId, messageId } = event.params || {};
     const message = event.data && event.data.data && event.data.data();
     if (!chatId || !messageId || !message || typeof message.senderId !== 'string' || typeof event.id !== 'string' || !event.id) return 'ignored';
-    if (chatId.startsWith('l_')) return 'archive'; // copied history, not a new message.
     const sentAt = message.timestamp && typeof message.timestamp.toMillis === 'function' ? message.timestamp.toMillis() : 0;
     if (now() - sentAt > MAX_AGE_MS) return 'stale';
 
     const chatSnap = await db.doc(`chats/${chatId}`).get();
     const chat = chatSnap.exists ? chatSnap.data() : null;
-    if (!chat || chat.deleting || chat.restrictedAt || isArchive(chat)) return 'closed';
+    if (!chat || chat.deleting || chat.restrictedAt) return 'closed';
     const recipientId = membersOf(chat).find(member => member !== message.senderId);
     if (!recipientId || !Array.isArray(chat.participants) || !chat.participants.includes(recipientId) || !chat.participants.includes(message.senderId)) return 'removed';
 

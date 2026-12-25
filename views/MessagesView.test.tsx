@@ -2046,7 +2046,9 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         vi.useRealTimers();
     });
 
-    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat');
+    // Opening from a Ping calls openConversation (D-01); "nothing was sent" means nothing beyond that.
+    const beyondOpening = () => callableCalls.filter(call => call.name !== 'openConversation');
+    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat' && call.name !== 'openConversation');
     function expectNoAiProcessing() {
         expect(aiCalls()).toEqual([]);
         expect(callableCalls.some(call => call.name === 'generateSmartReplies')).toBe(false);
@@ -2203,7 +2205,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         // A failed send, then a manual retry.
         await typeAndSend(renderer, 'Fictional reply one');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2289,12 +2291,12 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await act(async () => { await flush(); });
         expect(getMessageInput(renderer).props.value).toBe('On my way!');
         expect(scrollMock.focus).toHaveBeenCalled();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         // q-filled / q-typing: with text in the box the replies step aside, so nothing can overwrite it.
         expect(quickReplyGroup(renderer)).toBeUndefined();
         typeDraft(renderer, 'On my way! Blue car');
         expect(quickReplyGroup(renderer)).toBeUndefined();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2314,8 +2316,8 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await typeAndSend(renderer, 'Fictional manual message');
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
-        expect(callableCalls.map(call => call.payload)).toEqual([
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.payload)).toEqual([
             expect.objectContaining({ chatId: pingChatId, text: 'Fictional manual message' }),
             expect.objectContaining({ chatId: pingChatId, text: 'Which car?' }),
         ]);
@@ -2332,7 +2334,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         expect(quickReplies(renderer)).toEqual(['¿Sigue disponible el lugar?', '¿A qué hora te vas?', '¿Cuál es tu carro?']);
         tapQuickReply(renderer, '¿Cuál es tu carro?');
         expect(getMessageInput(renderer).props.value).toBe('¿Cuál es tu carro?');
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2346,7 +2348,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
         // Server-side moderation still refuses; the draft is kept and the failure shows.
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage']);
         expect(getMessageInput(renderer).props.value).toBe('Which car?');
         expect(renderer.root.findAll(n => n.props.role === 'alert')).toHaveLength(1);
         typeDraft(renderer, '');
@@ -2363,7 +2365,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         // Empty or whitespace text is never sent, from the box or anywhere else.
         typeDraft(renderer, '   ');
         expect(getSendButton(renderer).props.disabled).toBe(true);
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });

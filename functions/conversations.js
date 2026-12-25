@@ -2,18 +2,17 @@
 
 // Conversations per Ping and pair of drivers (WP-50, WP-51; Messages D-01, D-03, F-01, F-03, F-05).
 //
-// chats/{id} holds three kinds of document:
+// chats/{id} holds two kinds of document:
 //  - legacy pair chats, id = sorted "uidA_uidB", created by clients. They keep working for old and new clients.
 //  - per-Ping conversations, kind 'ping', id = p_<hash>. Only the server creates them. One per Ping and pair, for good:
 //    removing one never frees its id, so it cannot come back or be started again for the same Ping.
-//  - archives, kind 'archive', id = l_<hash>. The copy a driver keeps after the other one removed a legacy chat.
 //
 // `participants` is who can still see the document: Rules, both client generations and account deletion read it.
 // `members` is always both drivers. Removing a conversation takes the driver out of `participants` only.
 //
 // Parking events are recorded only from confirmed spots/{pingId} changes, whichever client or sweeper made them.
 
-const { createHash, randomUUID } = require('crypto');
+const { createHash } = require('crypto');
 
 const ARRIVED = 'arrived_pending_outcome';
 const MAX_EVENTS = 60;
@@ -26,7 +25,6 @@ const END_KINDS = new Set(['parked', 'driver-cancelled', 'sharer-cancelled', 'cl
 const hashId = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('base64url');
 const pingConversationId = (pingId, uidA, uidB) => `p_${hashId('ping', pingId, ...[uidA, uidB].sort())}`;
 const isPingConversation = chat => !!chat && chat.kind === 'ping';
-const isArchive = chat => !!chat && chat.kind === 'archive';
 const membersOf = chat => (Array.isArray(chat.members) ? chat.members : Array.isArray(chat.participants) ? chat.participants : []);
 
 function millis(value) {
@@ -138,7 +136,7 @@ async function assertConversationOpen({ tx, db, chat, uid, attempt, HttpsError, 
   const refuse = code => { throw new HttpsError('failed-precondition', 'This conversation can no longer receive messages.', { code }); };
   const members = membersOf(chat);
   // Neutral on purpose: the same answer as a block, so it never says that the other driver removed it.
-  if (isArchive(chat) || members.some(member => !chat.participants.includes(member))) {
+  if (members.some(member => !chat.participants.includes(member))) {
     throw new HttpsError('permission-denied', UNAVAILABLE_MESSAGE, { code: 'conversation-unavailable' });
   }
   if (!isPingConversation(chat)) return;
@@ -282,72 +280,25 @@ function createConversationHandlers(deps) {
     return written;
   }
 
-  /** Takes one driver out of a per-Ping conversation or an archive. The other driver's copy is untouched. */
+  /**
+   * Takes one driver out of a per-Ping conversation. The other driver's copy is untouched, and the document stays
+   * so the same Ping and pair can never be opened again (F-03). Messages go once neither driver has it.
+   */
   async function removeForDriver(chatRef, uid) {
-    await db.runTransaction(async tx => {
+    const emptied = await db.runTransaction(async tx => {
       const [snap, caller] = await Promise.all([tx.get(chatRef), tx.get(db.doc(`users/${uid}`))]);
-      if (!snap.exists || !snap.data().participants.includes(uid)) return;
+      if (!snap.exists || !snap.data().participants.includes(uid)) return false;
       if (userRecordDenies(caller.exists ? caller.data() : null)) throw new HttpsError('permission-denied', 'Product access is not available.');
       tx.set(chatRef, { participants: FieldValue.arrayRemove(uid), removedBy: { [uid]: FieldValue.serverTimestamp() } }, { merge: true });
+      return snap.data().participants.length === 1;
     });
+    if (emptied) await db.recursiveDelete(chatRef.collection('messages'));
   }
 
-  /**
-   * Removing a legacy pair chat. Its id must stay free, because installed clients create chats/{uidA_uidB} themselves,
-   * so the other driver's copy moves to an archive document and the original is deleted. Marking it `deleting` first
-   * keeps sendMessage out; the marker names the archive, so an interrupted removal resumes into the same copy.
-   */
-  async function removeLegacyForDriver(chatRef, uid) {
-    const marked = await db.runTransaction(async tx => {
-      const snap = await tx.get(chatRef);
-      if (!snap.exists) return null;
-      const chat = snap.data();
-      if (chat.deleting) return chat;
-      const caller = await tx.get(db.doc(`users/${uid}`));
-      if (userRecordDenies(caller.exists ? caller.data() : null)) throw new HttpsError('permission-denied', 'Product access is not available.');
-      const removal = { by: uid, archiveId: `l_${hashId('archive', chatRef.id, uid, randomUUID())}` };
-      tx.set(chatRef, { deleting: true, deletingAt: FieldValue.serverTimestamp(), removal }, { merge: true });
-      return { ...chat, deleting: true, removal };
-    });
-    if (!marked) return;
-    const { removal } = marked;
-    const keeper = removal && membersOf(marked).find(member => member !== removal.by);
-    if (keeper) {
-      const archiveRef = chats().doc(removal.archiveId);
-      const copied = await copyMessages(chatRef, archiveRef);
-      if (copied > 0) {
-        await archiveRef.set({
-          id: archiveRef.id, kind: 'archive', legacy: true, members: membersOf(marked), participants: [keeper],
-          relatedSpotTitle: marked.relatedSpotTitle || '', lastMessage: marked.lastMessage || '', lastSenderId: marked.lastSenderId || null,
-          ...(marked.lastMessageTimestamp ? { lastMessageTimestamp: marked.lastMessageTimestamp } : {}),
-          removedBy: { [removal.by]: FieldValue.serverTimestamp() }, archivedAt: FieldValue.serverTimestamp(),
-        });
-        if (uid === keeper) await removeForDriver(archiveRef, uid);
-      }
-    }
-    await db.recursiveDelete(chatRef.collection('messages'));
-    await chatRef.delete();
-  }
-
-  async function copyMessages(fromRef, toRef) {
-    let cursor = null;
-    let copied = 0;
-    for (;;) {
-      const base = fromRef.collection('messages').orderBy('__name__').limit(300);
-      const page = await (cursor ? base.startAfter(cursor) : base).get();
-      if (page.empty) return copied;
-      const batch = db.batch();
-      page.docs.forEach(message => batch.set(toRef.collection('messages').doc(message.id), message.data()));
-      await batch.commit();
-      copied += page.size;
-      cursor = page.docs[page.docs.length - 1];
-    }
-  }
-
-  return { openConversation, startRequest, recordSpotChange, removeForDriver, removeLegacyForDriver };
+  return { openConversation, startRequest, recordSpotChange, removeForDriver };
 }
 
 module.exports = {
-  createConversationHandlers, assertConversationOpen, pingConversationId, isPingConversation, isArchive, membersOf,
+  createConversationHandlers, assertConversationOpen, pingConversationId, isPingConversation, membersOf,
   deriveSpotChanges, projectEvents, eventsPatch, livePingRefusal,
 };
