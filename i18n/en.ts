@@ -1387,7 +1387,7 @@ const en: Record<string, string> = {
     'finder.err_stale': "This Ping just changed. Check the details and try again.",
     'finder.err_released': "The claim didn't finish, so you don't hold this spot.",
     'finder.err_network': "Couldn't reach ParQueen. Trying again won't claim twice.",
-    'finder.err_revoke': "Couldn't confirm your last attempt was cancelled. Check your claim before trying again.",
+    'finder.err_revoke': "Couldn't confirm your last attempt was stopped. Check your claim before trying again.",
     'finder.err_heading': "Couldn't start your trip. You still hold this spot.",
     'finder.err_heading_ended': "This claim is no longer active.",
     'finder.err_owner_leave': "Couldn't update your Ping. Try again.",
