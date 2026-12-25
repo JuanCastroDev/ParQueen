@@ -1916,6 +1916,10 @@ const en: Record<string, string> = {
     'settings.push_this_phone': 'Push on this phone',
     'settings.push_this_phone_detail': 'Off stops ParQueen’s push notifications on this phone only. Reminders you set still sound.',
     'settings.delete_reauth_code_label': '6-digit verification code',
+    'settings.phone_number': 'Phone number',
+    'settings.phone_private': 'You sign in with it. ParQueen doesn’t show it to other drivers.',
+    'settings.phone_show': 'Show',
+    'settings.phone_hide': 'Hide',
 };
 
 export default en;

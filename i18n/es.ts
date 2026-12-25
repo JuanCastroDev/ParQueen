@@ -1916,6 +1916,10 @@ const es: Record<string, string> = {
     'settings.push_this_phone': 'Avisos en este teléfono',
     'settings.push_this_phone_detail': 'Si lo desactivas, ParQueen no envía avisos a este teléfono. Los recordatorios que configuraste siguen sonando.',
     'settings.delete_reauth_code_label': 'Código de verificación de 6 dígitos',
+    'settings.phone_number': 'Número de teléfono',
+    'settings.phone_private': 'Inicias sesión con él. ParQueen no lo muestra a otros conductores.',
+    'settings.phone_show': 'Mostrar',
+    'settings.phone_hide': 'Ocultar',
 };
 
 export default es;
