@@ -83,9 +83,10 @@ describe('Mapbox GL JS CSS — local package import', () => {
     expect(streetParkingView).toContain("import 'mapbox-gl/dist/mapbox-gl.css'");
   });
 
-  it('email verification is OTP-gated in SettingsView, not a plain save', () => {
-    // The only way to write a new email is through the verifyEmailOTP callable.
-    expect(settingsView).toContain("httpsCallable(functions, 'verifyEmailOTP')");
+  it('SettingsView shows a saved email read-only: no new address is collected, written or verified', () => {
+    expect(settingsView).not.toContain('generateEmailOTP');
+    expect(settingsView).not.toContain('verifyEmailOTP');
+    expect(settingsView).not.toContain('type="email"');
     expect(settingsView).not.toContain("email: profileData");
   });
 });

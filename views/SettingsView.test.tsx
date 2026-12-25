@@ -332,28 +332,31 @@ describe('SettingsView — preferences', () => {
 });
 
 describe('SettingsView — account', () => {
+    const badge = (r: TestRenderer.ReactTestRenderer, tone: string) =>
+        r.root.find(n => typeof n.props.className === 'string' && n.props.className.includes(`pq-badge--${tone}`));
+
     it('a verified email shows the address and a text + icon badge', () => {
-        const { rowNamed } = render();
-        const row = rowNamed('Email address');
-        expect(textOf(row)).toContain('driver@example.com');
-        const badge = row.find(n => typeof n.props.className === 'string' && n.props.className.includes('pq-badge--ok'));
-        expect(textOf(badge)).toBe('Verified');
+        const { r } = render();
+        expect(textOf(r.toJSON())).toContain('driver@example.com');
+        expect(textOf(badge(r, 'ok'))).toBe('Verified');
     });
 
     it('an unverified email says so in words', () => {
-        const { rowNamed } = render({ user: { email: 'driver@example.com', emailVerified: false } });
-        const badge = rowNamed('Email address').find(n => typeof n.props.className === 'string' && n.props.className.includes('pq-badge--warn'));
-        expect(textOf(badge)).toBe('Unverified');
+        const { r } = render({ user: { email: 'driver@example.com', emailVerified: false } });
+        expect(textOf(badge(r, 'warn'))).toBe('Unverified');
     });
 
-    it('no email offers "Add email" and opens the existing labelled input', () => {
-        const { r, rowNamed } = render({ user: {} });
-        const row = rowNamed('Email address');
-        expect(textOf(row)).toContain('Add email');
-        act(() => row.props.onClick());
-        const input = r.root.findByType('input');
-        expect(input.props['aria-label']).toBe('Email address');
-        expect(input.props.placeholder).toBe('you@example.com');
+    it('a saved email is read-only and says what it is not used for', () => {
+        const { r, rowNamed } = render();
+        expect(rowNamed('Email address')).toBeUndefined();
+        expect(r.root.findAllByType('input').filter(n => n.props.type === 'email')).toHaveLength(0);
+        expect(textOf(r.root.find(n => n.props.className === 'block mt-1'))).toContain('isn’t used to log in');
+    });
+
+    it('no saved email means no Email row and no prompt to add one', () => {
+        const { r } = render({ user: {} });
+        expect(r.root.findAll(n => typeof n.props.className === 'string' && n.props.className.includes('pq-settings-email'))).toHaveLength(0);
+        expect(textOf(r.root)).not.toMatch(/email/i);
     });
 
     it('a long email truncates on one line with the full address available', () => {
