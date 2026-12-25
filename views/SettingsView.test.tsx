@@ -21,6 +21,8 @@ const store = vi.hoisted(() => {
     return map;
 });
 
+const appInfo = vi.hoisted(() => vi.fn(async (): Promise<{ version: string; build: string } | null> => null));
+vi.mock('../utils/nativeBridge', () => ({ getAppInfo: appInfo }));
 vi.mock('../hooks/useFocusOnMount', () => ({ useFocusOnMount: vi.fn() }));
 vi.mock('../firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({ doc: vi.fn(), updateDoc: vi.fn() }));
@@ -409,5 +411,17 @@ describe('SettingsView — localisation and theming', () => {
         const { r } = render();
         const classes = r.root.findAll(n => typeof n.props.className === 'string').map(n => n.props.className).join(' ');
         for (const c of ['pq-group', 'pq-settings-row', 'pq-row-icon', 'pq-switch', 'pq-plain-list', 'pq-icon-btn']) expect(classes).toContain(c);
+    });
+});
+
+describe('SettingsView — version row (D-18)', () => {
+    it('shows the installed version and build only when the phone reports them', async () => {
+        const web = render();
+        await act(async () => {});
+        expect(textOf(web.r.root)).not.toContain('ParQueen version');
+        appInfo.mockResolvedValueOnce({ version: '1.0', build: '22' });
+        const native = render();
+        await act(async () => {});
+        expect(textOf(native.r.root)).toContain('ParQueen version 1.0 (22)');
     });
 });

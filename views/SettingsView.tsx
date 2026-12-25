@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Share } from '@capacitor/share';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { ChevronLeft, ChevronRight, Edit, Mail, Bell, Moon, LogOut, Trash2, Check, AlertCircle, Navigation, Play, Globe, Shield, FileText, MessageCircle, UserRoundX, Share2 } from 'lucide-react';
@@ -14,6 +14,7 @@ import { LEGAL_PATHS } from '../utils/legalRoutes';
 import type { ThemePreference } from '../utils/themePreference';
 import { isAndroidSharePlatform } from '../utils/sharePlatform';
 import { AnalyticsConsentSwitch } from './AnalyticsConsentSwitch';
+import { getAppInfo, type AppInfo } from '../utils/nativeBridge';
 
 interface SettingsViewProps {
     user: any;
@@ -67,6 +68,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
     const [shareStatus, setShareStatus] = useState<'shared' | 'copied' | 'manual' | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
     useFocusOnMount(headingRef);
+    // The installed version, read from the phone. On the web there is no real number to show.
+    const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+    useEffect(() => {
+        let current = true;
+        void getAppInfo().then(info => { if (current) setAppInfo(info); });
+        return () => { current = false; };
+    }, []);
 
     const handleShare = async () => {
         setShareStatus(null);
@@ -323,6 +331,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                         <span className="text-[11.5px] text-[var(--color-text-secondary)] mt-0.5">{t('settings.delete_account_subtitle')}</span>
                     </button>
                 </section>
+
+                {appInfo && (
+                    <p className="mt-5 text-center text-[12px] text-[var(--color-text-secondary)]">
+                        {t('settings.app_version', { version: appInfo.version, build: appInfo.build })}
+                    </p>
+                )}
 
             </div>
         </div>

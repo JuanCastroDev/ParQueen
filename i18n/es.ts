@@ -891,6 +891,7 @@ const es: Record<string, string> = {
     'settings.share_copied': 'Enlace copiado.',
     'settings.share_manual': 'No se pudo compartir automáticamente. Abre o copia este enlace:',
     'settings.section_account_actions': 'Acciones de cuenta',
+    'settings.app_version': "ParQueen versión {version} ({build})",
     'settings.logout': 'Cerrar sesión',
     'settings.logout_subtitle': 'Cierra la sesión de tu cuenta',
     'settings.delete_account': 'Eliminar cuenta',
