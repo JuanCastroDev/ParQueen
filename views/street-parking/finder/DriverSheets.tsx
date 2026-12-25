@@ -280,7 +280,7 @@ export function OnTheWay({
     );
 
     return (
-        <div className="pqf pqf-sheet">
+        <div className="pqf pqf-sheet pqf-driving">
             <div className="pqf-status-row">
                 <Status kind="ok">{ft('on_your_way')}</Status>
                 {endsMs > 0 && (

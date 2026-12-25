@@ -89,6 +89,8 @@ export const drawRoute = async (
             for (const coord of coordinates) bounds.extend(coord);
             map.fitBounds(bounds, {
                 padding: { top: 80, bottom: 280, left: 50, right: 50 },
+                // A route of a few metres (the driver is at the spot) must not zoom into a blank street.
+                maxZoom: 17,
                 duration: 1000
             });
         }

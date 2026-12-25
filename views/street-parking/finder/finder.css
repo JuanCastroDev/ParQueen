@@ -28,6 +28,8 @@ html.dark .pqf {
 /* Sheets that hold finder content use the approved solid surface. */
 .pq-bottom-sheet:has(.pqf-sheet) { background: #ffffff; border-color: rgba(12, 34, 56, .09); backdrop-filter: none; -webkit-backdrop-filter: none; }
 html.dark .pq-bottom-sheet:has(.pqf-sheet) { background: #0e1727; border-color: rgba(255, 255, 255, .08); }
+/* While driving, the map and route stay readable behind the sheet. A tap outside still closes it. */
+.pq-bottom-sheet-root:has(.pqf-driving) .pq-bottom-sheet-backdrop { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
 
 .pqf button { font: inherit; }
 .pqf :is(button, [role="radio"], [role="checkbox"]):focus-visible { outline: 2px solid var(--f-focus); outline-offset: 2px; box-shadow: 0 0 0 5px var(--f-accent-soft); }
