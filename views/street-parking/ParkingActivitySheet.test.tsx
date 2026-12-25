@@ -234,7 +234,7 @@ describe('ParkingActivitySheet — geo-bound fetch', () => {
             expect(pendingCalls.length).toBeGreaterThan(0);
             pendingCalls.forEach(c => {
                 expect(c.constraints.some((x: any) =>
-                    x.field === 'status' && x.op === 'in' && JSON.stringify(x.value) === JSON.stringify(['available', 'interested']),
+                    x.field === 'status' && x.op === '==' && x.value === 'available',
                 )).toBe(true);
                 expect(c.constraints.some((x: any) => x.field === 'expiresAt' && x.op === '>')).toBe(true);
                 expect(c.constraints.some((x: any) => x.field === 'geohash' && x.op === '>=')).toBe(true);

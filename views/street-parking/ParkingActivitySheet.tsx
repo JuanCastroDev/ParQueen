@@ -43,7 +43,7 @@ export const ParkingActivitySheet: React.FC<ParkingActivitySheetProps> = ({
 
                 const snaps = await Promise.all(ranges.map(range => getDocs(query(
                     collection(db, 'spots'),
-                    where('status', 'in', ['available', 'interested']),
+                    where('status', '==', 'available'),
                     where('expiresAt', '>', fixedTimestamp),
                     where('geohash', '>=', range.start),
                     where('geohash', '<=', range.end),

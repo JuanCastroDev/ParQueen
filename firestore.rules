@@ -481,6 +481,18 @@ service cloud.firestore {
         && spot.status == 'available';
     }
 
+    // Must list the same fields as functions/privateRootFields.js.
+    function rootHoldsNoPrivateFields(data) {
+      return !data.keys().hasAny([
+          'email', 'phone', 'phoneNumber', 'password', '_placeholderPw',
+          'dob', 'gender', 'homeArea', 'driverType', 'ageRange',
+          'fcmToken', 'notificationsEnabled', 'notificationRadius', 'sharePreciseLocation', 'lang',
+          'blockedUsers', 'lastGeohash', 'lastGeohashUpdatedAt', 'lastParkedLocation',
+          'moderationStatus', 'reportCount'])
+        && data.get('suspendedBy', null) == null
+        && data.get('suspensionReason', null) == null;
+    }
+
     match /users/{userId} {
       // isAdmin() removed from this OR-chain: it was redundant, not
       // protective — signedIn() alone already grants read access to every
@@ -496,9 +508,13 @@ service cloud.firestore {
       // reads use Admin SDK.
       // BC-01: other drivers read publicProfiles/{uid}. The peer branch here
       // exists only for installed clients and closes at STEP 2.
+      // PQ447-03: a peer never reads a root document that still holds private
+      // fields from an earlier version. scripts/retire-private-root-fields.js
+      // moves them; until then old clients show that driver without a name.
       allow get: if actorMayUseProduct() && (
         request.auth.uid == userId
-        || (legacyPeerUserReadAllowed() && !blockedByTarget(userId))
+        || (legacyPeerUserReadAllowed() && !blockedByTarget(userId)
+          && (resource == null || rootHoldsNoPrivateFields(resource.data)))
       );
       allow list: if false;
       // Direct client CREATE disabled — claimUsername (functions/index.js) is
@@ -766,6 +782,22 @@ service cloud.firestore {
         && resource.data.get('claimGenerationId', null) == null;
     }
 
+    // PQ447-02, two-step release like the switches above. STEP 1 is `true`:
+    // installed clients query status in ['available','interested'], and a query
+    // that could return a claimed Ping is rejected as a whole without this. A
+    // claimed Ping carries the claimer's identity, so STEP 2 returns false and
+    // only its own participants can list or get it.
+    function legacyClaimedPingListAllowed() {
+      return true;
+    }
+
+    // A block in either direction with the finder or with the claimer.
+    function spotPeopleBlocked(data) {
+      let claimer = data.get('interestedUserId', null);
+      return directChatIsBlocked([request.auth.uid, data.finderId])
+        || (claimer is string && claimer != '' && directChatIsBlocked([request.auth.uid, claimer]));
+    }
+
     match /spots/{spotId} {
       // Public-ish: available/interested spots are readable by any signed-in user (live Ping feed).
       // Occupied/history spots are private: only the finder or active claimer may read them directly.
@@ -774,20 +806,23 @@ service cloud.firestore {
       // only by PingsPage.tsx's "all pings" view — now the requireCurrentAdmin
       // -gated adminReadView('pingsList') callable, so a stale admin token no
       // longer retains this capability directly.
-      // BC-04: a direct read of an open Ping is refused for a blocked pair.
-      // Rules cannot filter a query, so the live feed is filtered by the
-      // client from private/restrictions. The finder, the claimer and the
-      // hold claimer always keep their own Ping, blocked or not.
+      // BC-04: a direct read of an open Ping is refused for a pair blocked with
+      // the finder or the claimer. This is NOT true of queries: Rules cannot
+      // filter them, so an 'available' Ping of a blocked driver can still be
+      // listed with all its fields. The client hiding it is presentation, not
+      // authorization. The finder, the claimer and the hold claimer always keep
+      // their own Ping, blocked or not.
       allow get: if actorMayUseProduct() && (
         resource.data.finderId == request.auth.uid
         || resource.data.get('interestedUserId', null) == request.auth.uid
         || resource.data.get('claimedBy', null) == request.auth.uid
-        || (resource.data.status in ['available', 'interested']
-          && !directChatIsBlocked([request.auth.uid, resource.data.finderId]))
+        || ((resource.data.status == 'available'
+              || (legacyClaimedPingListAllowed() && resource.data.status == 'interested'))
+          && !spotPeopleBlocked(resource.data))
       );
       allow list: if actorMayUseProduct() && (
         resource.data.status == 'available'
-        || resource.data.status == 'interested'
+        || (legacyClaimedPingListAllowed() && resource.data.status == 'interested')
         || resource.data.finderId == request.auth.uid
         || resource.data.get('interestedUserId', null) == request.auth.uid
         || resource.data.get('claimedBy', null) == request.auth.uid
@@ -1371,6 +1406,22 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // PQ447-01, two-step release. STEP 1 is `true`: installed clients create the
+    // pair chat themselves. Rules cannot tell which Ping such a chat is about, so
+    // eligibility is enforced by sendMessage (functions/conversations.js) on
+    // every message of a pair chat that had none before this release. STEP 2
+    // returns false once those clients are retired.
+    function legacyClientChatCreateAllowed() {
+      return true;
+    }
+
+    // PQ447-07: nobody starts a chat with a deleted, deleting or suspended account.
+    function chatRecipientActive(uid) {
+      let profile = /databases/$(database)/documents/users/$(uid);
+      return exists(profile) && !userRecordDenies(get(profile).data)
+        && !exists(/databases/$(database)/documents/accountLifecycle/$(uid));
+    }
+
     match /chats/{chatId} {
       allow read: if chatParticipant(resource.data);
       // lastMessage/lastMessageTimestamp/lastSenderId: authoritative-server-
@@ -1399,7 +1450,7 @@ service cloud.firestore {
       // private/social.blockedUsers contains the other. That is the
       // trusted boundary for new direct conversations; message sends are
       // refused separately in sendMessage.
-      allow create: if actorMayUseProduct()
+      allow create: if legacyClientChatCreateAllowed() && actorMayUseProduct()
         && request.resource.data.keys().hasAll(['id', 'participants'])
         && request.resource.data.keys().hasOnly(
              ['id', 'participants', 'relatedSpotTitle'])
@@ -1418,7 +1469,13 @@ service cloud.firestore {
         && chatId == (request.resource.data.participants[0] < request.resource.data.participants[1]
              ? request.resource.data.participants[0] + '_' + request.resource.data.participants[1]
              : request.resource.data.participants[1] + '_' + request.resource.data.participants[0])
-        && !directChatIsBlocked(request.resource.data.participants);
+        && (!('relatedSpotTitle' in request.resource.data)
+          || (request.resource.data.relatedSpotTitle is string
+            && request.resource.data.relatedSpotTitle.size() <= 200))
+        && !directChatIsBlocked(request.resource.data.participants)
+        && chatRecipientActive(request.resource.data.participants[0] == request.auth.uid
+             ? request.resource.data.participants[1]
+             : request.resource.data.participants[0]);
       allow update: if false;
       // Direct client deletion disabled — deleteChat (functions/index.js) is
       // now the sole authoritative delete path: it re-verifies participant

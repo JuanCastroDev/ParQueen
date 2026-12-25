@@ -1208,6 +1208,7 @@ describe('chats and messages — participant isolation', () => {
     });
 
     it('CM-16: a brand-new chat can be created with the shell schema only (id, participants, relatedSpotTitle — no participantNames, no lastMessage/lastMessageTimestamp/lastSenderId)', async () => {
+        await seedParticipantProfiles(OWNER_UID, OTHER_UID, THIRD_UID);
         const newChatId = `${OWNER_UID}_${THIRD_UID}`;
         await assertSucceeds(
             setDoc(doc(ownerDb(), 'chats', newChatId), {
@@ -1219,6 +1220,7 @@ describe('chats and messages — participant isolation', () => {
     });
 
     it('CM-16c: after creating a new shell, only participants can read it — signed-in strangers remain denied (no read widening)', async () => {
+        await seedParticipantProfiles(OWNER_UID, OTHER_UID, THIRD_UID);
         const newChatId = [OWNER_UID, THIRD_UID].sort().join('_');
         await assertSucceeds(
             setDoc(doc(ownerDb(), 'chats', newChatId), {
@@ -1361,6 +1363,9 @@ describe('chats and messages — participant isolation', () => {
 // CHATS — mutual block (either direction refuses a new direct conversation)
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('chats — mutual user block on conversation create', () => {
+    // A chat recipient must be a real account (PQ447-07).
+    beforeEach(async () => { await seedParticipantProfiles(OWNER_UID, OTHER_UID, THIRD_UID); });
+
     function shell(id: string, participants: [string, string]) {
         return { id, participants, relatedSpotTitle: 'Street Spot' };
     }
@@ -1502,6 +1507,8 @@ describe('chats — mutual user block on conversation create', () => {
 // into them (functions/sendMessage.integration.test.js X1-SM-*).
 // ═══════════════════════════════════════════════════════════════════════════════
 describe('X-1 — chats create requires canonical sorted-pair ID', () => {
+    beforeEach(async () => { await seedParticipantProfiles(OWNER_UID, OTHER_UID, THIRD_UID); });
+
     const pairId = (a: string, b: string) => [a, b].sort().join('_');
     const shell = (id: string, participants: string[]) => ({ id, participants, relatedSpotTitle: 'Street Spot' });
 

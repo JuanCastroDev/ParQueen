@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertFails,
   assertSucceeds,
@@ -9,6 +9,10 @@ import {
 import {
   collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
+
+import { createRequire } from 'node:module';
+
+const { PEER_BLOCKING_FIELDS } = createRequire(import.meta.url)('./functions/privateRootFields.js') as { PEER_BLOCKING_FIELDS: string[] };
 
 const PROJECT_ID = 'demo-parkqueen-rules-test';
 const ME = 'contract-me';
@@ -190,5 +194,103 @@ describe('backend contract rules: step 2 (after old clients are retired)', () =>
   it('refuses a direct client report', async () => {
     await seed('chats/c', { id: 'c', participants: [ME, NEUTRAL] });
     await assertFails(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
+  });
+});
+
+// The exact write an installed client (main 0aebfef, utils/chatShell.ts) makes; the current client's legacy
+// fallback is the same shape.
+const chatShell = (other: string, title = 'Spot pinged by someone') => {
+  const id = [ME, other].sort().join('_');
+  return { id, participants: [ME, other], relatedSpotTitle: title };
+};
+const createShell = (other: string, title?: string) => {
+  const shell = chatShell(other, title);
+  return setDoc(doc(as(ME), `chats/${shell.id}`), shell);
+};
+const openFeed = () => query(collection(as(ME), 'spots'), where('status', 'in', ['available', 'interested']));
+const participantClaimed = (field: 'finderId' | 'interestedUserId') => query(
+  collection(as(ME), 'spots'), where(field, '==', ME), where('status', '==', 'interested'));
+
+describe('PR447 corrections: step 1', () => {
+  beforeAll(() => start(RULES));
+  beforeEach(seedPeople);
+  afterAll(() => env.cleanup());
+
+  it('PQ447-01: keeps the pair chat create installed clients use, with a bounded title', async () => {
+    await assertSucceeds(createShell(NEUTRAL));
+    await env.clearFirestore();
+    await seedPeople();
+    await assertFails(createShell(NEUTRAL, 'x'.repeat(201)));
+  });
+
+  it('PQ447-07: refuses a pair chat with a missing, deleting, suspended or access-blocked recipient', async () => {
+    await assertFails(createShell('contract-nobody'));
+    await seed(`accountLifecycle/${NEUTRAL}`, { decision: 'delete' });
+    await assertFails(createShell(NEUTRAL));
+    await env.clearFirestore();
+    await seedPeople();
+    await seed(`users/${NEUTRAL}`, { username: NEUTRAL, status: 'Suspended' });
+    await assertFails(createShell(NEUTRAL));
+    await seed(`users/${NEUTRAL}`, { username: NEUTRAL, productAccessBlocked: true });
+    await assertFails(createShell(NEUTRAL));
+  });
+
+  it('PQ447-02: what a blocked driver can and cannot still read about the other driver\'s Pings', async () => {
+    const identity = { finderName: 'Blocker', finderVehicleColor: 'Red', address: '1 Main St', lat: 40.7, lng: -74 };
+    await seed('spots/theirOpen', spot(BLOCKER, identity));
+    await seed('spots/theyClaim', spot(NEUTRAL, { status: 'interested', interestedUserId: BLOCKER, interestedUserName: 'Blocker' }));
+    // Direct reads: refused, for the finder and for the claimer.
+    await assertFails(getDoc(doc(as(ME), 'spots/theirOpen')));
+    await assertFails(getDoc(doc(as(ME), 'spots/theyClaim')));
+    await assertSucceeds(getDoc(doc(as(NEUTRAL), 'spots/theyClaim')));
+    // KNOWN LIMIT: the feed query installed clients run still returns both documents, with every field.
+    const listed = await assertSucceeds(getDocs(openFeed()));
+    const byId = Object.fromEntries(listed.docs.map(d => [d.id, d.data()]));
+    expect(byId.theirOpen).toMatchObject({ finderId: BLOCKER, ...identity });
+    expect(byId.theyClaim).toMatchObject({ interestedUserId: BLOCKER, interestedUserName: 'Blocker' });
+  });
+
+  it('PQ447-02: serves the current client\'s discovery queries', async () => {
+    await seed('spots/open', spot(NEUTRAL));
+    await seed('spots/mineClaimed', spot(ME, { status: 'interested', interestedUserId: NEUTRAL }));
+    await seed('spots/iClaim', spot(NEUTRAL, { status: 'interested', interestedUserId: ME }));
+    await assertSucceeds(getDocs(query(collection(as(ME), 'spots'), where('status', '==', 'available'))));
+    await assertSucceeds(getDocs(participantClaimed('finderId')));
+    await assertSucceeds(getDocs(participantClaimed('interestedUserId')));
+  });
+
+  it('PQ447-03: refuses a peer read while the root document still holds any private field', async () => {
+    for (const field of [...PEER_BLOCKING_FIELDS, 'suspendedBy', 'suspensionReason']) {
+      await seed(`users/${NEUTRAL}`, { username: NEUTRAL, [field]: 'private value' });
+      await assertFails(getDoc(doc(as(ME), `users/${NEUTRAL}`)));
+      await assertSucceeds(getDoc(doc(as(NEUTRAL), `users/${NEUTRAL}`)));
+    }
+    // A suspension that was lifted leaves null fields behind; those are not private.
+    await seed(`users/${NEUTRAL}`, { username: NEUTRAL, suspendedBy: null, suspensionReason: null, crowns: 3, emailVerified: true });
+    await assertSucceeds(getDoc(doc(as(ME), `users/${NEUTRAL}`)));
+    await assertSucceeds(getDoc(doc(as(ME), 'users/contract-nobody')));
+  });
+});
+
+describe('PR447 corrections: step 2 (after old clients are retired)', () => {
+  beforeAll(() => start(withSwitchOff('legacyClientChatCreateAllowed')
+    .replace(/(function legacyClaimedPingListAllowed\(\) \{\s*return )true;/, '$1false;')));
+  beforeEach(seedPeople);
+  afterAll(() => env.cleanup());
+
+  it('PQ447-01: no client can create a pair chat', async () => {
+    await assertFails(createShell(NEUTRAL));
+  });
+
+  it('PQ447-02: only participants can list or get a claimed Ping', async () => {
+    await seed('spots/theyClaim', spot(NEUTRAL, { status: 'interested', interestedUserId: BLOCKER }));
+    await seed('spots/iClaim', spot(NEUTRAL, { status: 'interested', interestedUserId: ME }));
+    await assertFails(getDocs(openFeed()));
+    await assertFails(getDoc(doc(as(ME), 'spots/theyClaim')));
+    await assertSucceeds(getDoc(doc(as(ME), 'spots/iClaim')));
+    await assertSucceeds(getDocs(query(collection(as(ME), 'spots'), where('status', '==', 'available'))));
+    const mine = await assertSucceeds(getDocs(participantClaimed('interestedUserId')));
+    expect(mine.docs.map(d => d.id)).toEqual(['iClaim']);
+    await assertSucceeds(getDocs(participantClaimed('finderId')));
   });
 });

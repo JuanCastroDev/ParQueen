@@ -173,7 +173,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             subscribeRange: (range, onSnapshotCb, onErrorCb) => {
                 const q = query(
                     collection(db, 'spots'),
-                    where('status', 'in', ['available', 'interested']),
+                    where('status', '==', 'available'),
                     where('expiresAt', '>', subscriptionTimestamp),
                     where('geohash', '>=', range.start),
                     where('geohash', '<=', range.end),

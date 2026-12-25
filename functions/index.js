@@ -2248,7 +2248,6 @@ async function sendMessageHandler(request) {
     if (chatData.restrictedAt) {
       throw new HttpsError('permission-denied', "You can't message this user.", { code: 'conversation-unavailable' });
     }
-    await assertConversationOpen({ tx, db, chat: chatData, uid, attempt, HttpsError, nowMs: Date.now() });
     if (!participantIdIsUsable(uid)) {
       throw new HttpsError('permission-denied', 'Not a participant in this chat.');
     }
@@ -2265,11 +2264,14 @@ async function sendMessageHandler(request) {
         throw new HttpsError('permission-denied', "You can't message this user.");
       }
     }
+    // Recipient account state for every chat, and per-Ping eligibility (PQ447-01, -07).
+    const gate = await assertConversationOpen({ tx, db, chatRef, chat: chatData, uid, attempt, HttpsError, nowMs: Date.now() });
     tx.set(messageRef, { senderId: uid, text: trimmedText, timestamp: FieldValue.serverTimestamp() });
     tx.set(chatRef, {
       lastMessage: trimmedText,
       lastMessageTimestamp: FieldValue.serverTimestamp(),
       lastSenderId: uid,
+      ...gate,
     }, { merge: true });
     return { id: messageRef.id };
   });
@@ -7066,6 +7068,7 @@ exports.syncBlockAuthority = onDocumentWritten(
   { document: 'users/{userId}/private/social', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   (event) => applyBlockChange(
     db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
+    Date.parse(event.time) || undefined,
   ),
 );
 
