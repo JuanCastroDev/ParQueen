@@ -1885,6 +1885,17 @@ const en: Record<string, string> = {
     'vehicle.remove_body': 'Spots you share and handoffs from now on won’t show a vehicle for you.',
     'vehicle.remove_keep': 'Keep vehicle',
     'vehicle.done_back': 'Done',
+    'edit_profile.username_rejected': 'That username can’t be used. Please choose another.',
+    'edit_profile.name_rejected': 'That name can’t be used. Please choose another.',
+    'edit_profile.rate_limited': 'Too many changes for now. Try again in an hour.',
+    'edit_profile.name_empty': 'Enter a display name. It can’t be left empty.',
+    'edit_profile.partial_username_saved': 'Your username was saved, but your display name wasn’t.',
+    'edit_profile.load_failed': 'Your profile didn’t load.',
+    'edit_profile.load_retry': 'Try again',
+    'edit_profile.username_locked': 'You can change your username again on {date}.',
+    'edit_profile.username_once': 'You can change your username once every 30 days.',
+    'edit_profile.username_generated': 'This username was made for you. You can change it, then once every 30 days.',
+    'name_entry.error_signed_out': 'Please sign in and try again.',
 };
 
 export default en;

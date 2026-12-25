@@ -906,7 +906,7 @@ export default function App() {
       }
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 
@@ -929,7 +929,7 @@ export default function App() {
       setCurrentView(AppView.MAP);
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 

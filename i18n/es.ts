@@ -1885,6 +1885,17 @@ const es: Record<string, string> = {
     'vehicle.remove_body': 'Los lugares que compartas y las entregas a partir de ahora no mostrarán un vehículo tuyo.',
     'vehicle.remove_keep': 'Conservar vehículo',
     'vehicle.done_back': 'Listo',
+    'edit_profile.username_rejected': 'Ese nombre de usuario no se puede usar. Elige otro.',
+    'edit_profile.name_rejected': 'Ese nombre no se puede usar. Elige otro.',
+    'edit_profile.rate_limited': 'Demasiados cambios por ahora. Inténtalo de nuevo en una hora.',
+    'edit_profile.name_empty': 'Escribe un nombre visible. No puede quedar vacío.',
+    'edit_profile.partial_username_saved': 'Se guardó tu nombre de usuario, pero tu nombre visible no.',
+    'edit_profile.load_failed': 'Tu perfil no cargó.',
+    'edit_profile.load_retry': 'Reintentar',
+    'edit_profile.username_locked': 'Podrás cambiar tu nombre de usuario otra vez el {date}.',
+    'edit_profile.username_once': 'Puedes cambiar tu nombre de usuario una vez cada 30 días.',
+    'edit_profile.username_generated': 'Este nombre de usuario se creó por ti. Puedes cambiarlo y luego una vez cada 30 días.',
+    'name_entry.error_signed_out': 'Inicia sesión e inténtalo de nuevo.',
 };
 
 export default es;

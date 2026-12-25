@@ -8,7 +8,8 @@ import { ChevronLeft, ChevronRight, Check, X } from 'lucide-react';
 
 import { moderateUsername, moderateDisplayName } from '../utils/moderation';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
-import { t, useLang } from '../i18n';
+import { t, useLang, getLang } from '../i18n';
+import { profileSaveError, usernameLockedUntil } from '../utils/profileErrors';
 import { InlineLoader, LoadingScreen } from '../components/LoadingScreen';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 
@@ -19,7 +20,7 @@ function validateUsername(val: string): string | null {
   if (val.length > 20) return t('edit_profile.username_max_length');
   if (!USERNAME_REGEX.test(val)) return t('edit_profile.username_invalid_chars');
   if (/__/.test(val)) return t('edit_profile.username_no_double_underscores');
-  return moderateUsername(val);
+  return moderateUsername(val) ? t('edit_profile.username_rejected') : null;
 }
 
 // text-[16px], not text-sm: iOS Safari zooms the page when a focused input is
@@ -34,6 +35,9 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   const [uid, setUid] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [changedAtMs, setChangedAtMs] = useState<number | null>(null);
 
   // Public profile
   const [displayName, setDisplayName] = useState('');
@@ -71,15 +75,19 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
             setOriginalUsername(uname);
             setDisplayName(dname);
             setInitial({ displayName: dname });
+            setChangedAtMs(d.usernameChangedAt?.toMillis?.() ?? null);
+          } else {
+            setLoadFailed(true);
           }
         } catch (e) {
-          console.warn('Failed to load profile', e);
+          console.warn('Failed to load profile', (e as { code?: string })?.code ?? 'unknown');
+          setLoadFailed(true);
         }
       }
       setLoading(false);
     });
     return () => unsub();
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     if (!usernameEditOpen) return;
@@ -103,7 +111,10 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
   const formDirty = initial !== null && displayName !== initial.displayName;
   const usernameDirty = usernameEditOpen && username.trim().toLowerCase() !== originalUsername.toLowerCase();
   const dirty = formDirty || usernameDirty;
-  const canSave = !saving && dirty && (!usernameDirty || usernameAvailability === 'available');
+  // The server refuses an empty name, so say so before sending it.
+  const nameEmptied = formDirty && !displayName.trim();
+  const lockedUntil = usernameLockedUntil(originalUsername, changedAtMs);
+  const canSave = !saving && dirty && !nameEmptied && (!usernameDirty || usernameAvailability === 'available');
 
   const handleBack = () => {
     if (dirty) { setShowDiscardModal(true); return; }
@@ -112,23 +123,35 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   const handleSave = async () => {
     if (!uid || !canSave) return;
-    const nameError = moderateDisplayName(displayName.trim());
-    if (nameError) { setSaveError(nameError); return; }
+    if (formDirty && moderateDisplayName(displayName.trim())) { setSaveError(t('edit_profile.name_rejected')); return; }
     setSaving(true); setSaveError('');
+    let usernameSaved = false;
+    let field: 'username' | 'name' = 'username';
     try {
       const functions = getFunctions(getApp(), 'us-central1');
       if (usernameDirty) {
         await httpsCallable(functions, 'claimUsername')({ username: username.trim() });
+        usernameSaved = true;
       }
       // fullName is authoritative-server-owned — direct client writes to
       // users/{uid}.fullName are denied by firestore.rules.
       if (formDirty) {
+        field = 'name';
         await httpsCallable(functions, 'updateDisplayName')({ fullName: displayName.trim() });
       }
       setSaveSuccess(true);
       setTimeout(() => onBack(), 1200);
     } catch (e: any) {
-      setSaveError(e?.details || e?.message || t('edit_profile.save_failed'));
+      const { key, params } = profileSaveError(e, field);
+      if (usernameSaved) {
+        // Half saved: keep the new username and say which part is still owed.
+        setOriginalUsername(username.trim());
+        setChangedAtMs(Date.now());
+        setUsernameEditOpen(false);
+        setSaveError(`${t('edit_profile.partial_username_saved')} ${t(key, params)}`);
+      } else {
+        setSaveError(t(key, params));
+      }
     } finally {
       setSaving(false);
     }
@@ -136,6 +159,20 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   if (loading) {
     return <LoadingScreen label={t('common.loading')} />;
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col items-center justify-center gap-4 p-8 text-center">
+        <p role="alert" className="text-sm">{t('edit_profile.load_failed')}</p>
+        <button type="button" onClick={() => { setLoadFailed(false); setLoading(true); setAttempt(n => n + 1); }} className="w-full max-w-xs min-h-[48px] rounded-xl bg-[var(--color-brand)] text-white font-semibold text-sm">
+          {t('edit_profile.load_retry')}
+        </button>
+        <button type="button" onClick={onBack} className="w-full max-w-xs min-h-[48px] rounded-xl border border-[var(--color-border)] font-medium text-sm">
+          {t('edit_profile.back_aria')}
+        </button>
+      </div>
+    );
   }
 
   if (!uid) {
@@ -184,7 +221,15 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           </div>
 
           {/* Username — collapsed nav row or expanded edit UI */}
-          {!usernameEditOpen ? (
+          {!usernameEditOpen && lockedUntil ? (
+            <div className="px-4 py-4">
+              <span className={microLabel}>{t('edit_profile.username_label')}</span>
+              <p className="text-sm mt-0.5 text-[var(--color-text)]">{username}</p>
+              <p className="text-xs mt-1 text-[var(--color-text-secondary)]">
+                {t('edit_profile.username_locked', { date: new Date(lockedUntil).toLocaleDateString(getLang() === 'es' ? 'es-US' : 'en-US', { month: 'long', day: 'numeric' }) })}
+              </p>
+            </div>
+          ) : !usernameEditOpen ? (
             <button
               className="w-full flex items-center justify-between px-4 py-4 text-left hover:bg-white/5 transition-all"
               onClick={() => setUsernameEditOpen(true)}
@@ -239,8 +284,15 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           )}
         </div>
 
+        {!lockedUntil && (
+          <p className="-mt-4 px-1 text-xs text-[var(--color-text-secondary)]">
+            {originalUsername.startsWith('user_') ? t('edit_profile.username_generated') : t('edit_profile.username_once')}
+          </p>
+        )}
+
         {/* Feedback */}
-        {saveError && <p className="text-[var(--color-danger)] text-xs text-center">{saveError}</p>}
+        {nameEmptied && <p role="alert" className="text-[var(--color-danger)] text-xs text-center">{t('edit_profile.name_empty')}</p>}
+        {saveError && <p role="alert" className="text-[var(--color-danger)] text-xs text-center">{saveError}</p>}
         {saveSuccess && <p className="text-[var(--color-success)] text-xs text-center font-semibold">{t('edit_profile.save_success')}</p>}
 
         {/* Save */}
