@@ -3,7 +3,8 @@
 // Conversations per Ping and pair of drivers (WP-50, WP-51; Messages D-01, D-03, F-01, F-03, F-05).
 //
 // chats/{id} holds two kinds of document:
-//  - legacy pair chats, id = sorted "uidA_uidB", created by clients. They keep working for old and new clients.
+//  - legacy pair chats, id = sorted "uidA_uidB", created by clients. Those that already had messages keep working
+//    for old and new clients (FD-02). Any other one only takes a message while a live Ping connects the two drivers.
 //  - per-Ping conversations, kind 'ping', id = p_<hash>. Only the server creates them. One per Ping and pair, for good:
 //    removing one never frees its id, so it cannot come back or be started again for the same Ping.
 //
@@ -13,6 +14,7 @@
 // Parking events are recorded only from confirmed spots/{pingId} changes, whichever client or sweeper made them.
 
 const { createHash } = require('crypto');
+const { userRecordDenies: recordDenies } = require('./productAccess');
 
 const ARRIVED = 'arrived_pending_outcome';
 const MAX_EVENTS = 60;
@@ -131,15 +133,76 @@ function livePingRefusal(spot, driverId, sharerId, nowMs) {
 
 const UNAVAILABLE_MESSAGE = "You can't message this user.";
 
-/** sendMessage's extra checks. Legacy chats only need both drivers to still have the conversation. */
-async function assertConversationOpen({ tx, db, chat, uid, attempt, HttpsError, nowMs }) {
+// A deleted, deleting or suspended account takes no new contact. History stays readable.
+async function accountIsReachable(tx, db, uid) {
+  const [fence, user] = await Promise.all([tx.get(db.doc(`accountLifecycle/${uid}`)), tx.get(db.doc(`users/${uid}`))]);
+  return !fence.exists && user.exists && !recordDenies(user.data());
+}
+
+const LEGACY_SPOT_LIMIT = 20;
+
+/**
+ * A pair chat with history from before this release keeps working (FD-02). This server stamps pingGate on the first
+ * message it admits, so "has messages and no pingGate" means it was already a conversation.
+ */
+async function isHistoricalPairChat(tx, chatRef, chat) {
+  if (chat.pingGate) return false;
+  if (chat.lastMessageTimestamp) return true;
+  return !(await tx.get(chatRef.collection('messages').limit(1))).empty;
+}
+
+/**
+ * The live Ping that lets `uid` write to `other` in a pair chat, or null. Same eligibility as openConversation: a
+ * driver may ask about an open Ping or one they hold; a sharer may write to the driver holding their Ping, or answer
+ * about the open Ping this chat was last admitted for. A per-Ping conversation that is over, restricted or removed for
+ * that Ping and pair closes this route too.
+ */
+async function livePairPing(tx, db, chat, uid, other, nowMs) {
+  const spots = db.collection('spots');
+  const answering = chat.pingGate && typeof chat.pingGate.pingId === 'string' ? chat.pingGate.pingId : null;
+  const [asDriver, asSharer, open, answered] = await Promise.all([
+    tx.get(spots.where('finderId', '==', other).where('interestedUserId', '==', uid).limit(LEGACY_SPOT_LIMIT)),
+    tx.get(spots.where('finderId', '==', uid).where('interestedUserId', '==', other).limit(LEGACY_SPOT_LIMIT)),
+    tx.get(spots.where('finderId', '==', other).where('status', '==', 'available').limit(LEGACY_SPOT_LIMIT)),
+    answering ? tx.get(db.doc(`spots/${answering}`)) : null,
+  ]);
+  const candidates = [
+    ...[...asDriver.docs, ...open.docs].map(spot => ({ spot, sharerId: other, driverId: uid })),
+    ...[...asSharer.docs, ...(answered && answered.exists ? [answered] : [])].map(spot => ({ spot, sharerId: uid, driverId: other })),
+  ];
+  for (const { spot, sharerId, driverId } of candidates) {
+    if (livePingRefusal(spot.data(), driverId, sharerId, nowMs) !== null) continue;
+    const own = await tx.get(db.doc(`chats/${pingConversationId(spot.id, uid, other)}`));
+    const conversation = own.exists ? own.data() : null;
+    if (conversation && (conversation.restrictedAt || conversation.state === 'ended' || (conversation.participants || []).length < 2)) continue;
+    return spot.id;
+  }
+  return null;
+}
+
+/**
+ * sendMessage's extra checks. Returns what to merge into the chat along with the message (a pair chat's pingGate),
+ * or null.
+ */
+async function assertConversationOpen({ tx, db, chatRef, chat, uid, attempt, HttpsError, nowMs }) {
   const refuse = code => { throw new HttpsError('failed-precondition', 'This conversation can no longer receive messages.', { code }); };
   const members = membersOf(chat);
   // Neutral on purpose: the same answer as a block, so it never says that the other driver removed it.
   if (members.some(member => !chat.participants.includes(member))) {
     throw new HttpsError('permission-denied', UNAVAILABLE_MESSAGE, { code: 'conversation-unavailable' });
   }
-  if (!isPingConversation(chat)) return;
+  const others = members.filter(member => member !== uid);
+  for (const other of others) {
+    if (!(await accountIsReachable(tx, db, other))) {
+      throw new HttpsError('permission-denied', UNAVAILABLE_MESSAGE, { code: 'conversation-unavailable' });
+    }
+  }
+  if (!isPingConversation(chat)) {
+    if (await isHistoricalPairChat(tx, chatRef, chat)) return null;
+    const pingId = others.length === 1 ? await livePairPing(tx, db, chat, uid, others[0], nowMs) : null;
+    if (!pingId) refuse('conversation-ended');
+    return { pingGate: { pingId } };
+  }
   if (chat.restrictedAt) throw new HttpsError('permission-denied', UNAVAILABLE_MESSAGE, { code: 'conversation-unavailable' });
   if (chat.state === 'ended') refuse('conversation-ended');
   // A message written for an earlier request never lands in a later one.
@@ -147,6 +210,7 @@ async function assertConversationOpen({ tx, db, chat, uid, attempt, HttpsError, 
   const spotSnap = await tx.get(db.doc(`spots/${chat.pingId}`));
   const refusal = livePingRefusal(spotSnap.exists ? spotSnap.data() : null, chat.driverId, chat.sharerId, nowMs);
   if (refusal) refuse(`conversation-${refusal}`);
+  return null;
 }
 
 const SPOT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -184,9 +248,7 @@ function createConversationHandlers(deps) {
 
     return db.runTransaction(async tx => {
       await assertCallerInTransaction(tx, uid);
-      const [chatSnap, spotSnap, otherSnap] = await Promise.all([
-        tx.get(chatRef), tx.get(db.doc(`spots/${pingId}`)), tx.get(db.doc(`users/${otherUserId}`)),
-      ]);
+      const [chatSnap, spotSnap] = await Promise.all([tx.get(chatRef), tx.get(db.doc(`spots/${pingId}`))]);
       if (chatSnap.exists) {
         if (!chatSnap.data().participants.includes(uid)) throw fail('conversation-removed');
         return { conversationId: chatRef.id, created: false };
@@ -200,7 +262,7 @@ function createConversationHandlers(deps) {
       if (refusal) throw fail(`conversation-${refusal}`);
       // A sharer answers drivers; the only one they may write to first is the driver holding their Ping.
       if (sharerId === uid && claimantOf(spot) !== driverId) throw fail('conversation-unavailable');
-      if (!otherSnap.exists || userRecordDenies(otherSnap.data()) || await usersAreBlocked(tx, uid, otherUserId)) throw fail('conversation-unavailable');
+      if (!(await accountIsReachable(tx, db, otherUserId)) || await usersAreBlocked(tx, uid, otherUserId)) throw fail('conversation-unavailable');
 
       const members = [uid, otherUserId].sort();
       const address = typeof spot.address === 'string' ? spot.address.slice(0, 500) : '';
@@ -246,7 +308,9 @@ function createConversationHandlers(deps) {
       const nowMs = Date.now();
       const availableNow = spot && spot.status === 'available' && (millis(spot.reportedAt) ?? Infinity) <= nowMs
         && livePingRefusal(spot, uid, chat.sharerId, nowMs) === null;
-      if (!availableNow || await usersAreBlocked(tx, uid, chat.sharerId)) throw fail('request-ineligible');
+      if (!availableNow || !(await accountIsReachable(tx, db, chat.sharerId)) || await usersAreBlocked(tx, uid, chat.sharerId)) {
+        throw fail('request-ineligible');
+      }
       const patch = eventsPatch(chat, [{ id: `request-${opId}`, kind: 'new-request', atMs: Math.max(nowMs, (millis(chat.endedAt) ?? 0) + 1) }], Timestamp);
       if (!patch || patch.state !== 'open') throw fail('request-ineligible');
       tx.update(chatRef, { ...patch, repeat: { opId, attempt: patch.attempt, startedAt: Timestamp.fromMillis(nowMs) } });

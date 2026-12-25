@@ -6,7 +6,9 @@
 // users/{uid}/private/social.blockedUsers stays the only block record. A block
 // in either direction restricts both drivers. Unblock removes that record and
 // nothing else: restrictedAt on the pair's conversations is never cleared, and
-// no claim, conversation or notification is restored.
+// no claim, conversation or notification is restored. That holds even when the
+// block is lifted again before its event is handled: the event that added it
+// still closes the conversations that existed then.
 //
 // users/{uid}/private/restrictions.hiddenUserIds is derived from both drivers'
 // records so a client can also hide a driver who blocked it. Clients cannot
@@ -91,8 +93,9 @@ async function syncPair(db, uidA, uidB) {
 }
 
 // A block ends the pair's existing conversations for good. The stamp is set
-// once and an unblock does not remove it.
-async function restrictConversations(db, uidA, uidB) {
+// once and an unblock does not remove it. `createdUpToMs` limits a late event
+// for a block that is already lifted to the conversations that existed then.
+async function restrictConversations(db, uidA, uidB, createdUpToMs = Infinity) {
   let stamped = 0;
   let cursor = null;
   for (;;) {
@@ -104,6 +107,7 @@ async function restrictConversations(db, uidA, uidB) {
       stamped += await db.runTransaction(async (tx) => {
         const fresh = await tx.get(chat.ref);
         if (!fresh.exists || fresh.data().deleting || fresh.data().restrictedAt) return 0;
+        if (fresh.createTime.toMillis() > createdUpToMs) return 0;
         tx.update(chat.ref, { restrictedAt: FieldValue.serverTimestamp() });
         return 1;
       });
@@ -113,22 +117,29 @@ async function restrictConversations(db, uidA, uidB) {
   }
 }
 
-async function applyBlockChange(db, uid, before, after) {
+// `changedAtMs` is when the block record was written (the event's time).
+async function applyBlockChange(db, uid, before, after, changedAtMs = Infinity) {
   if (!validUid(uid)) return { pairs: 0 };
   const uids = changedUids(before.filter(validUid), after.filter(validUid));
   for (let i = 0; i < uids.length; i += PAIR_CONCURRENCY) {
     await Promise.all(uids.slice(i, i + PAIR_CONCURRENCY).map(async (other) => {
       const { blocked } = await syncPair(db, uid, other);
       if (blocked) await restrictConversations(db, uid, other);
+      else if (after.includes(other)) await restrictConversations(db, uid, other, changedAtMs);
     }));
   }
   return { pairs: uids.length };
 }
 
 // Account deletion: takes the deleted account out of other drivers' block and
-// hidden lists. A pair is only ever listed on both sides, so the account's own
-// two records name everyone who can hold it. Block records go too, or a later
-// sync would list the account again. Run before the account's own tree is removed.
+// hidden lists, before the account's own tree is removed. The account's two
+// records do NOT name everyone: a one-way block made before syncBlockAuthority
+// left no restrictions document, so inbound blocks are queried (collection-group
+// index on private.blockedUsers, firestore.indexes.json). Root users/{uid}
+// lists from earlier versions are cleared too.
+//
+// Safe to interrupt and retry: the account's own block list is cleared last, and
+// every query returns only what still names the account.
 async function forgetBlockedAccount(db, uid) {
   if (!validUid(uid)) return;
   const [social, restrictions] = await Promise.all([
@@ -139,16 +150,65 @@ async function forgetBlockedAccount(db, uid) {
     .filter((other) => other !== uid);
   const remove = (ref, field) => ref.update({ [field]: FieldValue.arrayRemove(uid) })
     .catch((error) => { if (error.code !== 5) throw error; }); // 5: that driver has no such record.
+  const forgetIn = (other) => [
+    remove(privateRef(db, other, 'social'), 'blockedUsers'),
+    remove(privateRef(db, other, 'restrictions'), 'hiddenUserIds'),
+  ];
   for (let i = 0; i < others.length; i += PAIR_CONCURRENCY) {
-    await Promise.all(others.slice(i, i + PAIR_CONCURRENCY).flatMap((other) => [
-      remove(privateRef(db, other, 'social'), 'blockedUsers'),
-      remove(privateRef(db, other, 'restrictions'), 'hiddenUserIds'),
-    ]));
+    await Promise.all(others.slice(i, i + PAIR_CONCURRENCY).flatMap(forgetIn));
+  }
+
+  const drain = async (query, forget) => {
+    for (;;) {
+      const page = await query.where('blockedUsers', 'array-contains', uid).limit(PAIR_CONCURRENCY).get();
+      if (page.empty) return;
+      await Promise.all(page.docs.flatMap(forget));
+    }
+  };
+  await drain(db.collectionGroup('private'), (doc) => [
+    remove(doc.ref, 'blockedUsers'),
+    remove(privateRef(db, doc.ref.parent.parent.id, 'restrictions'), 'hiddenUserIds'),
+  ]);
+  await drain(db.collection('users'), (doc) => [remove(doc.ref, 'blockedUsers')]);
+
+  // Last: a trigger running for one of the removals above would otherwise see
+  // this account still blocking and list it again.
+  await privateRef(db, uid, 'social').update({ blockedUsers: [] })
+    .catch((error) => { if (error.code !== 5) throw error; });
+}
+
+// Blocks made before syncBlockAuthority was deployed have no restrictions
+// document and left their conversations open. Run once after the trigger is
+// deployed (scripts/backfill-block-restrictions.js). Safe to repeat; `after`
+// resumes from the last completed page.
+async function backfillBlockRestrictions(db, { apply = false, after = null, pageSize = CHAT_PAGE, onPage } = {}) {
+  const counts = { accounts: 0, blocks: 0, conversations: 0 };
+  let cursor = after;
+  for (;;) {
+    const base = db.collection('users').orderBy('__name__').select().limit(pageSize);
+    const page = await (cursor ? base.startAfter(cursor) : base).get();
+    for (const user of page.docs) {
+      const blocked = blockedUsersOf(await privateRef(db, user.id, 'social').get());
+      counts.accounts += 1;
+      counts.blocks += blocked.length;
+      if (!apply) continue;
+      for (let i = 0; i < blocked.length; i += PAIR_CONCURRENCY) {
+        await Promise.all(blocked.slice(i, i + PAIR_CONCURRENCY).map(async (other) => {
+          if ((await syncPair(db, user.id, other)).blocked) {
+            counts.conversations += await restrictConversations(db, user.id, other);
+          }
+        }));
+      }
+    }
+    if (page.size < pageSize) return counts;
+    cursor = page.docs[page.docs.length - 1].id;
+    if (onPage) onPage(cursor);
   }
 }
 
 module.exports = {
   applyBlockChange,
+  backfillBlockRestrictions,
   forgetBlockedAccount,
   blockedUsersOf,
   pairIsBlocked,
