@@ -353,4 +353,19 @@ describe('SpotDetailsCard arrival GPS recovery', () => {
     expect(denied.onArrival).not.toHaveBeenCalled();
     act(() => denied.renderer.unmount());
   });
+
+  it('does not call a fix stale because it landed after the last clock tick', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+    Object.assign(window, { setInterval, clearInterval });
+    const fix = (timestampMs: number) => ({ fix: { lat: myClaim.lat, lng: myClaim.lng, timestampMs }, fault: null });
+    // No frozen clock: this is how the map mounts the card.
+    const { renderer, updateReading } = mount(fix(now), { arrivalNowMs: undefined });
+    vi.setSystemTime(now + 500);
+    updateReading(fix(now + 500));
+    expect(text(renderer)).not.toContain(t('claim_flow.arrival_stale_body'));
+    expect(text(renderer)).toContain(t('claim_flow.ive_arrived'));
+    act(() => renderer.unmount());
+    vi.useRealTimers();
+  });
 });

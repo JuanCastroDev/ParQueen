@@ -34,7 +34,8 @@ function useArrivalClock(frozenNowMs: number | undefined): number {
         const id = window.setInterval(() => setNow(Date.now()), 1000);
         return () => window.clearInterval(id);
     }, [frozenNowMs]);
-    return frozenNowMs ?? now;
+    // A fix that lands between ticks is newer than the last tick; reading it against that tick called it stale.
+    return frozenNowMs ?? Math.max(now, Date.now());
 }
 
 /**
