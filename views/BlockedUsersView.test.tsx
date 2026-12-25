@@ -19,7 +19,7 @@ const store = vi.hoisted(() => {
 vi.mock('../hooks/useFocusOnMount', () => ({ useFocusOnMount: vi.fn() }));
 vi.mock('../firebase', () => ({ db: { name: 'db' } }));
 vi.mock('firebase/firestore', () => ({
-    doc: vi.fn((_db: unknown, _col: string, uid: string) => ({ id: uid })),
+    doc: vi.fn((_db: unknown, col: string, uid: string) => ({ id: uid, col })),
     getDoc: vi.fn(),
 }));
 vi.mock('../utils/unblockUser', () => ({ unblockUser: vi.fn() }));
@@ -52,7 +52,7 @@ beforeEach(() => {
     vi.mocked(unblockUser).mockReset();
     vi.mocked(getDoc).mockImplementation((async (ref: { id?: string }) => {
         if (ref.id === 'secret-uid') {
-            return { exists: () => true, data: () => ({ username: 'parkpal', avatarUrl: 'https://cdn.example/a.png', email: 'hidden@example.com' }) };
+            return { exists: () => true, data: () => ({ displayName: 'parkpal', avatarUrl: 'https://cdn.example/a.png', email: 'hidden@example.com' }) };
         }
         return { exists: () => false, data: () => ({}) };
     }) as typeof getDoc);
@@ -71,6 +71,12 @@ describe('BlockedUsersView', () => {
         const img = r.root.findByType('img');
         expect(img.props.src).toBe('https://cdn.example/a.png');
         expect(img.props.alt).toBe('');
+    });
+
+    it('reads only the public profile of a blocked driver, never users/{uid}', async () => {
+        render(['secret-uid', 'missing-uid']);
+        await flush();
+        expect(vi.mocked(getDoc).mock.calls.map(([ref]) => (ref as any).col)).toEqual(['publicProfiles', 'publicProfiles']);
     });
 
     it('BU-06: a missing profile still offers Unblock under a generic name', async () => {

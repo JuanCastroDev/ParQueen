@@ -1,7 +1,7 @@
 import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../firebaseConfig';
+import { db } from '../firebase';
 
-/** LOCAL VERSION of the module the backend stream publishes with the same contract. */
+/** Shape of publicProfiles/{uid}, written by functions/publicProfile.js. */
 export interface PublicProfile { displayName: string | null; avatarUrl: string | null; title: string }
 
 /** Another driver's public profile. Null means it could not be read: show them as anonymous. */

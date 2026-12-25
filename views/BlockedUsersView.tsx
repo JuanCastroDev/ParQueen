@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, UserRound, UserRoundX } from 'lucide-react';
-import { doc, getDoc } from 'firebase/firestore';
 import { t, useLang } from '../i18n';
 import { db } from '../firebase';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { getInitials } from '../utils/profileAvatar';
 import { unblockUser } from '../utils/unblockUser';
+import { fetchPublicProfile } from '../utils/publicProfile';
 
 interface BlockedUsersViewProps {
     user: { id?: string; blockedUsers?: string[] } | null;
@@ -48,17 +48,10 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
             return next;
         });
         Promise.all(uids.map(async uid => {
-            try {
-                const snap = await getDoc(doc(db, 'users', uid));
-                if (!snap.exists()) return [uid, { status: 'unavailable' } as const] as const;
-                const data = snap.data();
-                const username = typeof data.username === 'string' ? data.username : '';
-                const avatarUrl = typeof data.avatarUrl === 'string' && data.avatarUrl ? data.avatarUrl : null;
-                if (!username.trim()) return [uid, { status: 'unavailable' } as const] as const;
-                return [uid, { status: 'ready', username: username.trim(), avatarUrl } as const] as const;
-            } catch {
-                return [uid, { status: 'unavailable' } as const] as const;
-            }
+            const profile = await fetchPublicProfile(uid);
+            const username = profile?.displayName?.trim();
+            if (!username) return [uid, { status: 'unavailable' } as const] as const;
+            return [uid, { status: 'ready', username, avatarUrl: profile!.avatarUrl } as const] as const;
         })).then(entries => {
             if (cancelled) return;
             setIdentities(prev => {

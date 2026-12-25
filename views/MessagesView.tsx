@@ -7,6 +7,7 @@ import { collection, query, where, onSnapshot, addDoc, doc, setDoc, orderBy, ser
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
 import { db } from '../firebase';
+import { fetchPublicProfile } from '../utils/publicProfile';
 import { moderateMessage } from '../utils/moderation';
 import { reportCriticalActionFailure } from '../utils/errorReporting';
 import { chatIdForPair, chatShellCreatePayload, chatShellMatchesPair, ensureChatShell } from '../utils/chatShell';
@@ -440,16 +441,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     let cancelled = false;
 
     Promise.all(missingUserIds.map(async uid => {
-      try {
-        const userDocSnap = await getDoc(doc(db, "users", uid));
-        if (userDocSnap.exists()) {
-          const data = userDocSnap.data();
-          return [uid, { name: data.fullName || '', avatarUrl: data.avatarUrl || null }] as const;
-        }
-      } catch (e) {
-        console.warn("Failed to fetch user profile for cache:", uid, e);
-      }
-      return null;
+      // Another driver: only the public profile is theirs to read. Null leaves them anonymous.
+      const profile = await fetchPublicProfile(uid);
+      return profile
+        ? [uid, { name: profile.displayName || '', avatarUrl: profile.avatarUrl }] as const
+        : null;
     })).then(results => {
       if (cancelled) return;
       const entries = results.filter((r): r is readonly [string, { name: string; avatarUrl: string | null }] => r !== null);

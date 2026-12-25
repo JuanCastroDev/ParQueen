@@ -153,6 +153,7 @@ export function projectPrivatePreferencesSnapshot(
       : { notificationPreferenceStatus: undefined }),
     ...(!metadata.hasPendingWrites ? { notificationRadius: preferences.notificationRadius } : {}),
     sharePreciseLocation: preferences.sharePreciseLocation,
+    pushCategories: preferences.pushCategories,
   };
 }
 
@@ -167,6 +168,7 @@ export function projectPublicProfileSnapshot(
     notificationRadius: _legacyPublicRadius,
     notificationsEnabled: _legacyPublicNotifications,
     sharePreciseLocation: _legacyPublicLocation,
+    pushCategories: _legacyPublicCategories,
     notificationPreferenceStatus: _internalNotificationPreferenceStatus,
     ...publicProfile
   } = profile;
@@ -180,6 +182,7 @@ export function projectPublicProfileSnapshot(
     ...(previous.sharePreciseLocation !== undefined
       ? { sharePreciseLocation: previous.sharePreciseLocation }
       : {}),
+    ...(previous.pushCategories !== undefined ? { pushCategories: previous.pushCategories } : {}),
     ...(previous.notificationPreferenceStatus !== undefined
       ? { notificationPreferenceStatus: previous.notificationPreferenceStatus }
       : {}),

@@ -17,12 +17,20 @@ interface NotificationsSettingsViewProps {
     onRecheckNotifications?: () => void;
 }
 
-const Toggle = ({ checked, onChange, disabled }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) => (
+// Reminders the driver asked for have their own switches. The server sends them unless one is off, even with
+// nearby alerts off (functions/pushTargets.js). There is no "messages" switch: nothing sends that push yet.
+const PUSH_CATEGORY_ROWS = [
+    ['handoffs', 'settings.push_handoffs', 'settings.push_handoffs_detail'],
+    ['cleaning', 'settings.push_cleaning', 'settings.push_cleaning_detail'],
+] as const;
+type PushCategory = typeof PUSH_CATEGORY_ROWS[number][0];
+
+const Toggle = ({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) => (
     <button
         onClick={() => !disabled && onChange(!checked)}
         disabled={disabled}
         role="switch"
-        aria-label={t('settings.notifications')}
+        aria-label={label}
         aria-checked={checked}
         className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-40 ${checked ? 'bg-[var(--color-brand)]' : 'bg-[var(--color-border)]'}`}
     >
@@ -63,6 +71,25 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
             // revert local state
             if (field === 'notificationsEnabled') setEnabled(v => !v);
             if (field === 'notificationRadius') setRadius(user?.notificationRadius ?? DEFAULT_RADIUS);
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    // What the driver last picked here, shown until the account snapshot says the same.
+    const [picked, setPicked] = useState<Partial<Record<PushCategory, boolean>>>({});
+    const categoryOn = (category: PushCategory) => picked[category] ?? user?.pushCategories?.[category] ?? true;
+
+    const handleCategory = async (category: PushCategory, value: boolean) => {
+        if (!user?.id) return;
+        setPicked(previous => ({ ...previous, [category]: value }));
+        setSaving(true);
+        setError('');
+        try {
+            await updateDoc(doc(db, 'users', user.id, 'private', 'preferences'), { [`pushCategories.${category}`]: value });
+        } catch {
+            setError(t('settings.pref_save_error'));
+            setPicked(previous => ({ ...previous, [category]: !value }));
         } finally {
             setSaving(false);
         }
@@ -117,7 +144,7 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
                                         <p className="text-xs text-[var(--color-text-secondary)] mt-0.5 leading-snug">{t('settings.notif_description')}</p>
                                     </div>
                                 </div>
-                                <Toggle checked={deliveryEnabled} onChange={handleToggle} disabled={saving || notificationBusy} />
+                                <Toggle label={t('settings.notifications')} checked={deliveryEnabled} onChange={handleToggle} disabled={saving || notificationBusy} />
                             </div>
 
                             {/* Radius chips — only when enabled */}
@@ -139,6 +166,18 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
                                 </div>
                             )}
                         </div>
+                    </div>
+
+                    <div className="bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl overflow-hidden divide-y divide-[var(--color-border)]">
+                        {PUSH_CATEGORY_ROWS.map(([category, titleKey, detailKey]) => (
+                            <div key={category} className="p-4 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                    <h3 className="font-bold text-[var(--color-text)] text-sm">{t(titleKey)}</h3>
+                                    <p className="text-xs text-[var(--color-text-secondary)] mt-0.5 leading-snug">{t(detailKey)}</p>
+                                </div>
+                                <Toggle label={t(titleKey)} checked={categoryOn(category)} onChange={v => { void handleCategory(category, v); }} disabled={saving} />
+                            </div>
+                        ))}
                     </div>
 
                     {error && <p className="text-[var(--color-danger)] text-xs px-1">{error}</p>}

@@ -69,7 +69,7 @@ describe('language sync controller', () => {
     expect(h.writes).toEqual([]);
   });
 
-  it.each([undefined, 'fr', 7])('L3: a missing or invalid account language (%s) takes the phone language', async lang => {
+  it.each([undefined, null, 'fr', '', 'EN', 'español', 7])('L3: a missing or invalid account language (%s) takes the phone language', async lang => {
     const h = setup({ device: 'es' });
     const c = h.start(); h.signIn(c);
     c.receivePreferences('a', server(lang));

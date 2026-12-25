@@ -65,6 +65,19 @@ describe('NotificationsSettingsView runtime truthfulness', () => {
     expect(mocks.updateDoc).toHaveBeenCalledWith({ path: 'preferences' }, { notificationsEnabled: false });
   });
 
+  it('saves the handoff and cleaning switches as their own account categories', async () => {
+    const renderer = render({ capability: 'supported', permission: 'granted', registration: 'registered' });
+    const toggle = (label: string) => renderer.root.findByProps({ 'aria-label': label });
+    expect(toggle('Handoff updates').props['aria-checked']).toBe(true);
+    await act(async () => { toggle('Handoff updates').props.onClick(); });
+    expect(mocks.updateDoc).toHaveBeenLastCalledWith({ path: 'preferences' }, { 'pushCategories.handoffs': false });
+    expect(toggle('Handoff updates').props['aria-checked']).toBe(false);
+    mocks.updateDoc.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { toggle('Street cleaning reminders').props.onClick(); });
+    expect(mocks.updateDoc).toHaveBeenLastCalledWith({ path: 'preferences' }, { 'pushCategories.cleaning': false });
+    expect(toggle('Street cleaning reminders').props['aria-checked']).toBe(true);
+  });
+
   it('reflects a successful re-enable when the authoritative preference updates', () => {
     const props = {
       onBack: vi.fn(),

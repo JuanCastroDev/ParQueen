@@ -5,7 +5,6 @@ import { PUSH_DEVICE_ID_KEY } from './deviceStatePolicy';
 
 /**
  * This phone's entry in the account's push list: users/{uid}/devices/{deviceId}.
- * LOCAL VERSION of the module the backend stream publishes with the same three functions.
  */
 export type PushPlatform = 'android' | 'ios' | 'web';
 
