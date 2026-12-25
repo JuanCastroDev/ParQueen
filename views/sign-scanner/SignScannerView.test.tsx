@@ -347,6 +347,8 @@ describe('Sign Scanner results', () => {
   });
 
   it('never states parking is definitely lawful for a conditional result', async () => {
+    // An ordinary weekday: on a major holiday the screen adds a "legal holiday" note.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-03-10T15:00:00-04:00') });
     const r = await mount();
     await scanWith(r, { status: 'CONDITIONAL', explanation: 'Depends on the day.' });
     const text = textOf(r);
@@ -354,6 +356,7 @@ describe('Sign Scanner results', () => {
     // The only mention of legality is the explicit negation.
     expect(text.match(/legal/gi)).toEqual(['legal']);
     expect(text).toContain('not verified legal permission');
+    vi.useRealTimers();
   });
 
   it('shows a posted time only when the service returned a usable one', async () => {
