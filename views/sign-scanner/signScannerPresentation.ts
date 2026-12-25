@@ -140,3 +140,17 @@ export function formatDate(at: number, lang: Lang): string {
 export const isSameNewYorkDay = (a: number, b: number) => toNYCDateKey(new Date(a)) === toNYCDateKey(new Date(b));
 export const isNextNewYorkDay = (at: number, now: number) =>
   toNYCDateKey(new Date(at)) === addNYCDateKeyDays(toNYCDateKey(new Date(now)), 1);
+
+/** Recent-scan timestamp: a time today, "Yesterday", else a short date. */
+export function formatScanTime(ts: number, now: number, lang: Lang): string {
+  if (isSameNewYorkDay(ts, now)) return formatClock(ts, lang);
+  if (isNextNewYorkDay(now, ts)) {
+    const word = new Intl.RelativeTimeFormat(localeFor(lang), { numeric: 'auto' }).format(-1, 'day');
+    return word[0].toLocaleUpperCase() + word.slice(1);
+  }
+  return formatDate(ts, lang);
+}
+
+/** A reminder is offered only for a posted start that is still ahead and not in doubt. */
+export const reminderOffered = (status: SignStatus): boolean =>
+  status.case === 'next' || status.case === 'cleaning-next';

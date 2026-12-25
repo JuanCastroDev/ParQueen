@@ -1,6 +1,6 @@
 import { isNativeApp } from './nativeBridge';
 import {
-  cancelOnPhone, inReminderQueue, notificationsAllowed, pendingReminderIds, scheduleOnPhone,
+  cancelAllDeviceReminders, cancelOnPhone, inReminderQueue, notificationsAllowed, pendingReminderIds, scheduleOnPhone,
   type ReminderDelivery,
 } from './localReminders';
 import { addNYCDateKeyDays, toNYCDateKey, uniqueNYCInstant } from './streetIntelligence';
@@ -136,3 +136,10 @@ export const checkScannerReminders = (): Promise<ScannerReminderStatus[]> => inR
     return upcoming.map(r => ({ ...r, health: 'missing' as const })); // could not confirm: say "may not appear"
   }
 });
+
+/** Logout and account deletion: cancels what the phone holds and drops the records. */
+export async function forgetAllReminders(): Promise<void> {
+  await cancelAllDeviceReminders();
+  try { localStorage.removeItem(KEY); } catch { return; }
+  listeners.forEach(fn => fn());
+}

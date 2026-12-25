@@ -42,14 +42,11 @@ function signReadingFailure(error: unknown): SignReadingFailure {
   }
 }
 
-/**
- * Sends the photo to analyzeSign. requestId stays the same when the same photo is tried again, so
- * the server does not count a repeat against the hourly limit. Older servers ignore it.
- */
-export const analyzeParkingSign = async (imageBase64: string, requestId: string): Promise<SignReading> => {
+/** Sends the photo to analyzeSign. The v1 request is the image and nothing else. */
+export const analyzeParkingSign = async (imageBase64: string): Promise<SignReading> => {
   try {
-    const fn = httpsCallable<{ imageBase64: string; requestId: string }, SignAnalysisResult>(getFns(), "analyzeSign");
-    const { data } = await fn({ imageBase64, requestId });
+    const fn = httpsCallable<{ imageBase64: string }, SignAnalysisResult>(getFns(), "analyzeSign");
+    const { data } = await fn({ imageBase64 });
     const status = data?.status;
     if ((status !== "YES" && status !== "NO" && status !== "CONDITIONAL") || typeof data.explanation !== "string") {
       return { ok: false, reason: "invalid" };

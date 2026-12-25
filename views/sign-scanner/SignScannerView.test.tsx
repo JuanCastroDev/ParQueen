@@ -4,8 +4,13 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const analyzeParkingSign = vi.fn();
-const startTimer = vi.fn();
-const timerState: { timer: null | { expiresAt: number } } = { timer: null };
+const mocks = vi.hoisted(() => ({
+  native: { value: false },
+  findSuspension: vi.fn(),
+  schedule: vi.fn(),
+  cancel: vi.fn(),
+  prepare: vi.fn(),
+}));
 
 const windowListeners = vi.hoisted(() => {
   const store = new Map<string, string>();
@@ -25,22 +30,29 @@ const windowListeners = vi.hoisted(() => {
   return listeners;
 });
 
-vi.mock('../../services/geminiService', async () => {
-  const actual = await vi.importActual<typeof import('../../services/geminiService')>('../../services/geminiService');
+vi.mock('../../services/geminiService', () => ({ analyzeParkingSign: (...args: any[]) => analyzeParkingSign(...args) }));
+vi.mock('../../services/cleaningSuspensions', () => ({ findCleaningSuspension: mocks.findSuspension }));
+vi.mock('../../utils/signScanner', async () => ({
+  ...(await vi.importActual<typeof import('../../utils/signScanner')>('../../utils/signScanner')),
+  prepareSignPhoto: mocks.prepare,
+}));
+vi.mock('../../utils/nativeBridge', () => ({ isNativeApp: () => mocks.native.value, openAppSettings: vi.fn() }));
+vi.mock('../../utils/localReminders', () => {
+  const held = new Set<number>();
   return {
-    SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION: actual.SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION,
-    SIGN_ANALYSIS_UNREADABLE_EXPLANATION: actual.SIGN_ANALYSIS_UNREADABLE_EXPLANATION,
-    isSignAnalysisUnavailable: actual.isSignAnalysisUnavailable,
-    analyzeParkingSign: (...args: any[]) => analyzeParkingSign(...args),
+    inReminderQueue: (job: () => Promise<unknown>) => job(),
+    scheduleOnPhone: async (id: number, at: number) => { const r = await mocks.schedule(id, at); if (r === 'scheduled') held.add(id); return r; },
+    cancelOnPhone: async (id: number) => { mocks.cancel(id); held.delete(id); return true; },
+    pendingReminderIds: async () => new Set(held),
+    notificationsAllowed: async () => true,
+    cancelAllDeviceReminders: async () => held.clear(),
   };
 });
-vi.mock('../street-parking/useParkingTimer', () => ({
-  useParkingTimer: () => ({ startTimer: (...a: any[]) => { startTimer(...a); timerState.timer = { expiresAt: 1 }; }, timer: timerState.timer }),
-}));
 
 import { SignScannerView, type SignScannerAndroidBackHandle } from './SignScannerView';
 import { clearRecentScans, loadRecentScans, recordScan } from '../../utils/recentScans';
-import { SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION, SIGN_ANALYSIS_UNREADABLE_EXPLANATION } from '../../services/geminiService';
+import { forgetAllReminders, listScannerReminders } from '../../utils/scannerReminders';
+import type * as geminiService from '../../services/geminiService';
 import { setLang, t } from '../../i18n';
 import en from '../../i18n/en';
 import es from '../../i18n/es';
@@ -85,8 +97,14 @@ async function takePhoto(r: R) {
     await flush();
   });
 }
+/** New York wall-clock ISO without an offset, the way the model writes posted times. */
+const nyLocal = (at: number) => new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+}).format(at).replace(' ', 'T');
+const answer = (result: any) => ('ok' in result ? result : { ok: true, result });
+const failed = (reason: string) => ({ ok: false, reason });
 async function scanWith(r: R, result: unknown) {
-  analyzeParkingSign.mockResolvedValueOnce(result);
+  analyzeParkingSign.mockResolvedValueOnce(answer(result));
   await click(r, t('scanner.cta'));
   await takePhoto(r);
   await act(async () => { buttonWith(r, t('scanner.read_cta')).props.onClick(); await flush(); });
@@ -95,11 +113,14 @@ async function scanWith(r: R, result: unknown) {
 beforeEach(() => {
   setLang('en');
   analyzeParkingSign.mockReset();
-  startTimer.mockReset();
-  timerState.timer = null;
+  mocks.native.value = false;
+  mocks.findSuspension.mockReset().mockResolvedValue(null);
+  mocks.schedule.mockReset().mockResolvedValue('scheduled');
+  mocks.cancel.mockReset();
+  mocks.prepare.mockReset().mockResolvedValue({ ok: true, imageData: 'aGVsbG8=' });
   clearRecentScans();
 });
-afterEach(() => { vi.useRealTimers(); });
+afterEach(async () => { vi.useRealTimers(); await forgetAllReminders(); });
 
 /* ── home ────────────────────────────────────────────────────────────────── */
 describe('Sign Scanner home', () => {
@@ -244,7 +265,7 @@ describe('Sign Scanner preview and reading', () => {
     const read = buttonWith(r, 'Read this sign');
     await act(async () => { read.props.onClick(); read.props.onClick(); });
     expect(analyzeParkingSign).toHaveBeenCalledTimes(1);
-    await act(async () => { resolveCall({ status: 'YES', explanation: 'ok' }); await flush(); });
+    await act(async () => { resolveCall(answer({ status: 'YES', explanation: 'ok' })); await flush(); });
   });
 
   it('announces the reading state politely for screen readers', async () => {
@@ -267,7 +288,7 @@ describe('Sign Scanner preview and reading', () => {
     await act(async () => { buttonWith(r, 'Read this sign').props.onClick(); });
     await click(r, 'Cancel');
     expect(textOf(r)).toContain('Know before you park.');
-    await act(async () => { resolveCall({ status: 'YES', explanation: 'Late answer.' }); await flush(); });
+    await act(async () => { resolveCall(answer({ status: 'YES', explanation: 'Late answer.' })); await flush(); });
     expect(textOf(r)).toContain('Know before you park.');
     expect(textOf(r)).not.toContain('Late answer.');
     expect(loadRecentScans()).toHaveLength(0);
@@ -335,14 +356,25 @@ describe('Sign Scanner results', () => {
     expect(text).toContain('not verified legal permission');
   });
 
-  it('shows a timing strip only when the service returned a future time', async () => {
-    const soon = new Date(Date.now() + 90 * 60_000).toISOString();
+  it('shows a posted time only when the service returned a usable one', async () => {
     const r = await mount();
-    await scanWith(r, { status: 'CONDITIONAL', explanation: 'Cleaning soon.', restrictionStartsAt: soon });
-    expect(textOf(r)).toContain('Restriction starts');
+    await scanWith(r, { status: 'CONDITIONAL', explanation: 'Cleaning soon.', restrictionStartsAt: nyLocal(Date.now() + 90 * 60_000) });
+    expect(textOf(r)).toContain('Posted to start');
     const r2 = await mount();
-    await scanWith(r2, { status: 'CONDITIONAL', explanation: 'Old time.', restrictionStartsAt: '2001-01-01T10:00:00Z' });
-    expect(textOf(r2)).not.toContain('Restriction starts');
+    await scanWith(r2, { status: 'CONDITIONAL', explanation: 'Old time.', restrictionStartsAt: '2001-01-01T10:00:00' });
+    expect(textOf(r2)).not.toContain('Posted to start');
+  });
+
+  it('never calls a cleaning suspension absent: unlisted says not checked, listed says suspended', async () => {
+    const reading = { status: 'CONDITIONAL', explanation: 'Street cleaning.', restrictionStartsAt: nyLocal(Date.now() + 90 * 60_000) };
+    const r = await mount();
+    await scanWith(r, reading);
+    expect(textOf(r)).toContain('Suspension not checked');
+    mocks.findSuspension.mockResolvedValue({ label: 'Holiday' });
+    const r2 = await mount();
+    await scanWith(r2, reading);
+    expect(textOf(r2)).toContain('Street cleaning listed as suspended');
+    expect(textOf(r2)).not.toContain('Suspension not checked');
   });
 
   it('records the scan and highlights it on the home screen afterwards', async () => {
@@ -367,64 +399,90 @@ describe('Sign Scanner results', () => {
   });
 });
 
-/* ── reminders (timing unchanged; withheld for NO) ───────────────────────── */
+/* ── reminders: independent phone notifications (approved C1–C3) ─────────── */
 describe('Sign Scanner reminders', () => {
-  it('keeps the existing timing: minutes until restrictionStartsAt', async () => {
-    const startsAt = new Date(Date.now() + 47 * 60_000 + 30_000).toISOString();
+  const later = () => ({ status: 'YES', explanation: 'Two-hour parking.', restrictionStartsAt: nyLocal(Date.now() + 3 * 3600_000) });
+  const press = async (r: R, label: string) => { await act(async () => { buttonWith(r, label).props.onClick(); await flush(); }); };
+
+  it('schedules the chosen lead and says so only after the phone confirms', async () => {
+    mocks.native.value = true;
     const r = await mount();
-    await scanWith(r, { status: 'YES', explanation: 'ok', restrictionStartsAt: startsAt, actionableAdvice: 'Move by then.' });
-    const remind = buttons(r).find(b => b.props.className === 'pq-scan-remind')!;
-    // Forty-eight minutes can fall after local midnight. The label then says tomorrow; the timer stays 48.
-    expect(collectText(remind)).toMatch(/^Remind me (?:tomorrow )?at /);
-    await act(async () => { remind.props.onClick(); });
-    expect(startTimer).toHaveBeenCalledTimes(1);
-    expect(startTimer).toHaveBeenCalledWith(48, 'parking sign');
+    await scanWith(r, later());
+    await press(r, 'Set a reminder');
+    expect(mocks.schedule).not.toHaveBeenCalled();
+    await press(r, '30 minutes before');
+    const [saved] = listScannerReminders();
+    expect(saved.startsAt - saved.at).toBe(30 * 60_000);
+    expect(textOf(r)).toContain('Reminder scheduled for');
+    await press(r, 'Cancel reminder');
+    expect(listScannerReminders()).toHaveLength(0);
   });
 
-  it('keeps the existing 60-minute fallback when no start time came back', async () => {
+  it('records nothing when notifications are off', async () => {
+    mocks.native.value = true;
+    mocks.schedule.mockResolvedValue('notifications-off');
     const r = await mount();
-    await scanWith(r, { status: 'CONDITIONAL', explanation: 'ok', actionableAdvice: 'Check again later.' });
-    await click(r, 'Remind me in 1 hour');
-    expect(startTimer).toHaveBeenCalledWith(60, 'parking sign');
+    await scanWith(r, later());
+    await press(r, 'Set a reminder');
+    await press(r, '15 minutes before');
+    expect(textOf(r)).toContain('Notifications are off, so no reminder was set.');
+    expect(listScannerReminders()).toHaveLength(0);
   });
 
-  it('does not offer a reminder when parking appears prohibited', async () => {
+  it('asks before duplicating a reminder for the same restriction', async () => {
+    mocks.native.value = true;
+    const reading = later();
     const r = await mount();
-    await scanWith(r, {
-      status: 'NO', explanation: 'No parking.', actionableAdvice: 'Move now.',
-      restrictionStartsAt: new Date(Date.now() + 30 * 60_000).toISOString(),
-    });
-    expect(textOf(r)).toContain('Move now.');
-    expect(buttons(r).some(b => b.props.className === 'pq-scan-remind')).toBe(false);
+    await scanWith(r, reading);
+    await press(r, 'Set a reminder');
+    await press(r, '30 minutes before');
+    const r2 = await mount();
+    await scanWith(r2, reading);
+    await press(r2, 'Set a reminder');
+    await press(r2, '15 minutes before');
+    expect(mocks.schedule).toHaveBeenCalledTimes(1);
+    await press(r2, 'Replace the');
+    expect(listScannerReminders()).toHaveLength(1);
+    expect(mocks.cancel).toHaveBeenCalledTimes(1);
   });
 
-  it('does not offer a reminder without actionable advice (unchanged)', async () => {
+  it.each(['NO', 'CONDITIONAL'])('offers none for an unsettled or prohibited %s reading', async (status) => {
+    mocks.native.value = true;
     const r = await mount();
-    await scanWith(r, { status: 'YES', explanation: 'ok' });
-    expect(buttons(r).some(b => b.props.className === 'pq-scan-remind')).toBe(false);
+    await scanWith(r, { ...later(), status });
+    expect(hasButton(r, 'Set a reminder')).toBe(false);
+  });
+
+  it('on the web says reminders need the phone app', async () => {
+    const r = await mount();
+    await scanWith(r, later());
+    expect(hasButton(r, 'Set a reminder')).toBe(false);
+    expect(textOf(r)).toContain('Reminders are available in the ParQueen phone app.');
   });
 });
 
 /* ── errors ──────────────────────────────────────────────────────────────── */
 describe('Sign Scanner errors', () => {
+  const primary = (r: R) => collectText(buttons(r).find(b => b.props.className === 'pq-scan-cta')!);
+
   it('unreadable: leads with Retake, offers the same photo again, no AI disclaimer, nothing recorded', async () => {
     const r = await mount();
-    await scanWith(r, { status: 'ERROR', explanation: SIGN_ANALYSIS_UNREADABLE_EXPLANATION });
+    await scanWith(r, failed('invalid'));
     const text = textOf(r);
     expect(text).toContain("We couldn't read that sign.");
     expect(text.split("We couldn't read that sign.").length - 1).toBe(1);
     expect(text).not.toContain('An AI reading of your photo');
-    expect(collectText(buttons(r).find(b => b.props.className === 'pq-scan-cta')!)).toContain('Retake photo');
+    expect(primary(r)).toContain('Retake photo');
     expect(hasButton(r, 'Try this photo again')).toBe(true);
     expect(loadRecentScans()).toHaveLength(0);
   });
 
   it('unavailable: leads with Try again on the same photo', async () => {
     const r = await mount();
-    await scanWith(r, { status: 'ERROR', explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION });
+    await scanWith(r, failed('unavailable'));
     expect(textOf(r)).toContain('Sign reading is unavailable right now.');
-    expect(collectText(buttons(r).find(b => b.props.className === 'pq-scan-cta')!)).toContain('Try again');
-    analyzeParkingSign.mockResolvedValueOnce({ status: 'YES', explanation: 'Now it worked.' });
+    expect(primary(r)).toContain('Try again');
+    analyzeParkingSign.mockResolvedValueOnce(answer({ status: 'YES', explanation: 'Now it worked.' }));
     await act(async () => { buttonWith(r, 'Try again').props.onClick(); await flush(); });
     expect(analyzeParkingSign).toHaveBeenCalledTimes(2);
     expect(textOf(r)).toContain('Now it worked.');
@@ -439,19 +497,27 @@ describe('Sign Scanner errors', () => {
     expect(textOf(r)).toContain('Sign reading is unavailable right now.');
   });
 
-  it('the dev preview mock mirrors the real error texts exactly', async () => {
-    // Compare the exported values themselves (no source-text escaping), so any difference fails.
-    const mock = await import('../../docs/previews/sign-scanner/mockGeminiService');
-    expect(mock.SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION).toBe(SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION);
-    expect(mock.SIGN_ANALYSIS_UNREADABLE_EXPLANATION).toBe(SIGN_ANALYSIS_UNREADABLE_EXPLANATION);
-    expect(mock.isSignAnalysisUnavailable({ status: 'ERROR', explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION })).toBe(true);
-    expect(mock.isSignAnalysisUnavailable({ status: 'ERROR', explanation: SIGN_ANALYSIS_UNREADABLE_EXPLANATION })).toBe(false);
+  it('a photo that cannot be prepared is never sent', async () => {
+    mocks.prepare.mockResolvedValue(failed('unsupported-image'));
+    const r = await mount();
+    await click(r, 'Scan a Sign');
+    await takePhoto(r);
+    expect(textOf(r)).toContain("That image can't be used");
+    expect(analyzeParkingSign).not.toHaveBeenCalled();
+    expect(hasButton(r, 'Try this photo again')).toBe(false);
   });
 
-  it('never shows the service’s English error text in the UI', async () => {
+  it('a signed-out session offers no pointless retry', async () => {
     const r = await mount();
-    await scanWith(r, { status: 'ERROR', explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION });
-    expect(textOf(r)).not.toContain('Assistant temporarily unavailable');
+    await scanWith(r, failed('account'));
+    expect(textOf(r)).toContain('Sign in again');
+    expect(hasButton(r, 'Try again')).toBe(false);
+  });
+
+  it('the dev preview mock keeps the real reader signature', async () => {
+    const mock = await import('../../docs/previews/sign-scanner/mockGeminiService');
+    const read: typeof geminiService.analyzeParkingSign = mock.analyzeParkingSign;
+    expect(typeof read).toBe('function');
   });
 });
 
@@ -509,11 +575,10 @@ describe('Sign Scanner in Spanish', () => {
 
     await scanWith(r, { status: 'CONDITIONAL', explanation: 'Depende del día.', actionableAdvice: 'Revisa más tarde.' });
     expect(textOf(r)).toContain('Depende de las condiciones');
-    expect(textOf(r)).toContain('Recordármelo en 1 hora');
     expectNoEnglish(textOf(r));
 
     const r2 = await mount();
-    await scanWith(r2, { status: 'ERROR', explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION });
+    await scanWith(r2, failed('unavailable'));
     expect(textOf(r2)).toContain('La lectura de señales no está disponible en este momento.');
     expectNoEnglish(textOf(r2));
   });

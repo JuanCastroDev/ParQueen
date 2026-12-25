@@ -1,28 +1,48 @@
-import { describe, expect, it } from 'vitest';
-import { fileToSignImage, signImageFromBase64, signImageFromDataUrl } from './signScanner';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canPhotographSigns, MAX_IMAGE_BASE64_CHARS, prepareSignPhoto } from './signScanner';
 
-describe('camera file capture', () => {
-  it('converts a selected camera file into preview and analyze data', async () => {
-    const bytes = Uint8Array.from([1, 2, 3, 4]);
-    const file = new Blob([bytes], { type: 'image/jpeg' });
-    const image = await fileToSignImage(file);
-    expect(image).not.toBeNull();
-    expect(image?.previewUrl.startsWith('data:image/jpeg;base64,')).toBe(true);
-    expect(image?.imageData).toBe(btoa(String.fromCharCode(...bytes)));
-    expect(image?.previewUrl.endsWith(image?.imageData ?? '')).toBe(true);
+function stubDom(width: number, height: number, encode: (w: number, q: number) => string, decode = async () => {}) {
+  const drawn: Array<[number, number]> = [];
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: vi.fn() });
+  vi.stubGlobal('Image', class { src = ''; naturalWidth = width; naturalHeight = height; decode = decode; });
+  vi.stubGlobal('document', {
+    createElement: () => {
+      const canvas = {
+        width: 0, height: 0,
+        getContext: () => ({ drawImage: () => drawn.push([canvas.width, canvas.height]) }),
+        toDataURL: (_type: string, q: number) => encode(canvas.width, q),
+      };
+      return canvas;
+    },
   });
+  return drawn;
+}
+const photo = new Blob([Uint8Array.from([1, 2, 3])], { type: 'image/jpeg' });
+afterEach(() => vi.unstubAllGlobals());
 
-  it('rejects an empty camera file', async () => {
-    expect(await fileToSignImage(new Blob([], { type: 'image/jpeg' }))).toBeNull();
-    expect(await fileToSignImage(null)).toBeNull();
+describe('camera photo preparation', () => {
+  it('redraws the photo as a JPEG no longer than 2048px on a side', async () => {
+    const drawn = stubDom(4000, 3000, () => 'data:image/jpeg;base64,abc');
+    expect(await prepareSignPhoto(photo)).toEqual({ ok: true, imageData: 'abc' });
+    expect(drawn).toEqual([[2048, 1536]]);
   });
-
-  it('keeps a data URL and raw base64 readable for preview', () => {
-    expect(signImageFromDataUrl('data:image/png;base64,abc')).toEqual({
-      previewUrl: 'data:image/png;base64,abc',
-      imageData: 'abc',
-    });
-    expect(signImageFromBase64('abc', 'image/jpeg')?.imageData).toBe('abc');
-    expect(signImageFromDataUrl('not-an-image')).toBeNull();
+  it('tries a smaller size when the first is over the service limit, then gives up', async () => {
+    const big = 'a'.repeat(MAX_IMAGE_BASE64_CHARS + 1);
+    stubDom(4000, 3000, w => `data:image/jpeg;base64,${w > 1600 ? big : 'small'}`);
+    expect(await prepareSignPhoto(photo)).toEqual({ ok: true, imageData: 'small' });
+    stubDom(4000, 3000, () => `data:image/jpeg;base64,${big}`);
+    expect(await prepareSignPhoto(photo)).toEqual({ ok: false, reason: 'too-large' });
+  });
+  it('reports an image the phone cannot decode or draw', async () => {
+    stubDom(10, 10, () => '', async () => { throw new Error('bad'); });
+    expect(await prepareSignPhoto(photo)).toEqual({ ok: false, reason: 'unsupported-image' });
+    stubDom(10, 10, () => 'data:,');
+    expect(await prepareSignPhoto(photo)).toEqual({ ok: false, reason: 'prep-failed' });
+  });
+  it('is offered only where a camera is in hand', () => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    expect(canPhotographSigns()).toBe(false);
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) });
+    expect(canPhotographSigns()).toBe(true);
   });
 });
