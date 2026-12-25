@@ -1305,7 +1305,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             returnFocusRef={menuTriggerRef}
             onDismiss={() => setIsMenuOpen(false)}
             overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center"
-            panelClassName="bg-[var(--color-surface)] rounded-t-3xl p-3 w-full max-w-md border border-[var(--color-border)] shadow-2xl"
+            panelClassName="bg-[var(--color-surface)] rounded-t-3xl p-3 w-full max-w-md max-h-[90%] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
           >
             <button type="button" onClick={() => { setIsMenuOpen(false); setShowReportModal(true); }} className="pq-menu-item">
               {t('messages.report_user')}
@@ -1451,7 +1451,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             returnFocusRef={menuTriggerRef}
             onDismiss={deletingChat ? undefined : closeDeleteConfirm}
             overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center pb-10"
-            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm border border-[var(--color-border)] shadow-2xl"
+            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm max-h-[calc(100%-4rem)] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
           >
               <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t(activeConversation?.kind === 'ping' ? 'messages.remove_title' : 'messages.delete_confirm_title')}</p>
               <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t(activeConversation?.kind === 'ping' ? 'messages.remove_body' : 'messages.delete_confirm_body')}</p>
@@ -1473,14 +1473,14 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             returnFocusRef={menuTriggerRef}
             onDismiss={() => setShowBlockConfirm(false)}
             overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center pb-10"
-            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm border border-[var(--color-border)] shadow-2xl"
+            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm max-h-[calc(100%-4rem)] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
           >
               <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('messages.block_title', { name: displayName })}</p>
               <ul className="list-disc pl-5 mb-6 space-y-1.5 text-sm text-[var(--color-text-secondary)]">
                 <li>{t('messages.block_point_messages')}</li>
                 <li>{t('messages.block_point_pings')}</li>
                 <li>{t('messages.block_point_claim')}</li>
-                <li>{t('messages.block_point_quiet', { name: displayName })}</li>
+                <li>{t('messages.block_point_quiet', { name: displayName.replace(/\.$/, '') })}</li>
               </ul>
               <div className="flex gap-3">
                 <button ref={blockCancelRef} onClick={() => setShowBlockConfirm(false)} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">

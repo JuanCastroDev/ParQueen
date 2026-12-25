@@ -1,3 +1,4 @@
+import { t as translate } from '../../i18n';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
@@ -144,8 +145,9 @@ export function useParkingTimer() {
             expiredTimers.add(key);
             const withinTolerance = Date.now() - t.expiresAt <= LATE_NOTIFY_TOLERANCE_MS;
             if (withinTolerance && !notifiedTimers.has(key) && 'Notification' in window && Notification.permission === 'granted') {
-                new Notification('ParQueen — Time to check your car', {
-                    body: `Your parking reminder is up${t.address ? ` at ${t.address}` : ''}.`,
+                // The same words as the phone's reminder, in the driver's language and without the address.
+                new Notification(translate('reminder.os_title'), {
+                    body: translate('reminder.os_body_timer'),
                     icon: '/Parqueen_Logo.png',
                 });
             }

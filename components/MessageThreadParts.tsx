@@ -32,8 +32,8 @@ export const PingContextCard: React.FC<{ status: PingStatus | null; address: str
   return (
     <div className="pq-ping-card">
       <span className={`pq-ping-card-icon is-${status?.tone ?? 'ended'}`} aria-hidden="true"><Icon size={18} /></span>
-      <span className="flex-1 min-w-0">
-        <span className="block truncate text-[14px] font-extrabold text-[var(--color-text)]">{address}</span>
+      <span className="pq-ping-card-text">
+        <span className="line-clamp-2 break-words text-[14px] font-extrabold text-[var(--color-text)]">{address}</span>
         {status && <span className="block text-[12.5px] text-[var(--color-text-secondary)]">{status.detail}</span>}
       </span>
       {onAction && (

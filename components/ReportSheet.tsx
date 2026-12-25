@@ -140,7 +140,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
       <div className="space-y-2" role="radiogroup" aria-label={t('messages.report_subtitle')}>
         {REASONS.map(([value, label]) => (
           <button key={value} type="button" role="radio" aria-checked={reason === value} onClick={() => setReason(value)}
-            className={`w-full py-2.5 rounded-xl text-sm font-semibold border text-[var(--color-text)] text-left px-4 ${reason === value ? 'border-[#38bdf8] bg-[#38bdf8]/10' : 'border-[var(--color-border)] bg-white/5'}`}>
+            className={`w-full min-h-11 py-2.5 rounded-xl text-sm font-semibold border text-[var(--color-text)] text-left px-4 ${reason === value ? 'border-[#38bdf8] bg-[#38bdf8]/10' : 'border-[var(--color-border)] bg-white/5'}`}>
             {t(label)}
           </button>
         ))}
@@ -148,7 +148,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
 
       {!outside && (
         <button type="button" onClick={() => (picking ? finishPicking() : setPicking(true))} aria-expanded={picking}
-          className="w-full mt-3 py-2.5 rounded-xl text-sm font-bold border border-[var(--color-border)] text-[var(--color-text)]">
+          className="w-full min-h-11 mt-3 py-2.5 rounded-xl text-sm font-bold border border-[var(--color-border)] text-[var(--color-text)]">
           {picking ? t('messages.report_done')
             : selectedIds.length ? t('messages.report_selected', { count: String(selectedIds.length) }) : t('messages.report_select')}
         </button>
@@ -157,10 +157,10 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
         <div className="mt-2">
           <p className="text-xs text-[var(--color-text-secondary)] mb-2">{t('messages.report_pick_hint')}</p>
           {hasMoreOlder && (
-            <button type="button" onClick={onLoadOlder} className="pq-day-sep h-9 px-4 mb-2">{t('messages.load_earlier')}</button>
+            <button type="button" onClick={onLoadOlder} className="pq-day-sep min-h-11 px-4 mb-2">{t('messages.load_earlier')}</button>
           )}
           {selectable.map(m => (
-            <label key={m.id} className="flex items-start gap-2 py-2 text-sm text-[var(--color-text)]">
+            <label key={m.id} className="flex items-start gap-2 min-h-11 py-2 text-sm text-[var(--color-text)]">
               <input type="checkbox" checked={selectedIds.includes(m.id)} onChange={() => toggle(m.id)} />
               <span className="min-w-0 break-words">
                 <strong>{m.senderId === userId ? t('messages.report_you') : targetName}</strong> {m.text}
@@ -170,7 +170,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
         </div>
       )}
 
-      <label className="flex items-start gap-2 mt-3 text-sm text-[var(--color-text)]">
+      <label className="flex items-start gap-2 mt-3 min-h-11 text-sm text-[var(--color-text)]">
         <input type="checkbox" checked={outside} onChange={() => { setOutside(!outside); setPicking(false); }} />
         <span>{t('messages.report_outside')}</span>
       </label>
@@ -211,7 +211,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
         className="w-full mt-3 py-3 rounded-2xl font-bold text-sm bg-[#38bdf8] text-[#04121f] disabled:opacity-50">
         {t('messages.report_send')}
       </button>
-      <button ref={cancelRef} type="button" onClick={onClose} className="w-full mt-1 text-[var(--color-text-secondary)] text-sm text-center py-2">
+      <button ref={cancelRef} type="button" onClick={onClose} className="w-full min-h-11 mt-1 text-[var(--color-text-secondary)] text-sm text-center py-2">
         {t('messages.cancel')}
       </button>
     </AccessibleModal>

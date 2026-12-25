@@ -3,7 +3,7 @@ import mapboxgl from 'mapbox-gl';
 import { ChevronRight } from 'lucide-react';
 import type { CanonicalCurbCandidate, CanonicalCurbSelector } from '../../utils/canonicalCurbClient';
 import { getMapboxToken } from '../../utils/browserCredentials';
-import { useLang } from '../../i18n';
+import { t, useLang } from '../../i18n';
 import { pt } from './ping/pingFormat';
 import { Spinner } from './ping/PingParts';
 import './ping/ping.css';
@@ -85,6 +85,7 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
       center: [selector.center.lng, selector.center.lat],
       zoom: 18,
       attributionControl: false,
+      locale: { 'Map.Title': t('nav.map') },
       interactive: true,
       keyboard: false, // the two street buttons are the keyboard and screen-reader path
     });

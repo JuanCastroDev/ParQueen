@@ -113,3 +113,8 @@
 :root:not(.dark) .pq-ping-card-icon.is-up,
 :root:not(.dark) .pq-send-state.is-unknown svg { color: #92600a; }
 :root:not(.dark) .pq-send-state.is-failed { color: #c0392b; }
+
+/* The address is what says which place this is: it wraps, and "View place" drops below it at large text. */
+.pq-ping-card { flex-wrap: wrap; }
+.pq-ping-card-text { flex: 1 1 7em; min-width: 0; }
+.pq-ping-card-action { margin-left: auto; }

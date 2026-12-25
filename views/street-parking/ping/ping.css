@@ -158,7 +158,7 @@ html:not(.dark) .pq-ping .pq-bottom-sheet {
   font-size: 14px; line-height: 18px; font-weight: 500; color: var(--p2-muted);
 }
 .pq-ping .p2-where svg { color: var(--p2-accent); flex: 0 0 auto; }
-.pq-ping .p2-where span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pq-ping .p2-where span { min-width: 0; overflow-wrap: anywhere; }
 
 .pq-ping .p2-choice { display: grid; gap: 10px; }
 .pq-ping .p2-choice.is-columns { grid-template-columns: 1fr 1fr; }
@@ -717,3 +717,16 @@ html.dark .pq-ping .p4-date input { color-scheme: dark; }
 html[lang="es"] .pq-ping .p3-inline-confirm .p3-ic-actions { grid-template-columns: 1fr; gap: 8px; }
 .pq-ping .p3-ic-actions > button { white-space: nowrap; }
 .pq-ping .p4-person-name { overflow-wrap: anywhere; }
+/* 360px and large text: the arrival time drops under the driver instead of squeezing the name letter by letter. */
+.pq-ping .p4-person { flex-wrap: wrap; }
+.pq-ping .p4-person-text { flex: 1 1 7.5em; }
+.pq-ping .p4-person .p4-eta { margin-left: auto; }
+.pq-ping .p2-car-text { flex: 1 1 8em; }
+.pq-ping .p2-nav { margin-left: auto; }
+/* Large text: time chips and paired buttons take more rows instead of running off the sheet.
+   Tracks are in em, so at the default text size the layout is unchanged. */
+.pq-ping .p2-presets { display: flex; flex-wrap: wrap; }
+.pq-ping .p2-presets > .p2-chip { flex: 1 0 auto; }
+.pq-ping .p2-share-actions, .pq-ping .p3-ic-actions { grid-template-columns: repeat(auto-fill, minmax(8em, 1fr)); }
+.pq-ping .p3-share .p2-share-actions > button, .pq-ping .p3-ic-actions > button { white-space: normal; }
+.pq-ping h2, .pq-ping h3 { overflow-wrap: anywhere; hyphens: auto; hyphenate-limit-chars: 12; }

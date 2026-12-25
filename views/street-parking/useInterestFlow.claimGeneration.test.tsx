@@ -336,7 +336,7 @@ describe('claimSpot client acquisition', () => {
     claimSpotCallable.mockRejectedValue(denied);
     const { getFlow } = mountLive();
     await act(async () => { await getFlow().handleExpressInterest(5); });
-    expect(getFlow().interestError).toBe('Product access is not available.');
+    expect(getFlow().interestError).toBe(t('finder.err_claim'));
     expect(updateDoc).not.toHaveBeenCalled();
     expect(setDoc).not.toHaveBeenCalled();
     expect(addDoc).not.toHaveBeenCalled();
@@ -346,7 +346,7 @@ describe('claimSpot client acquisition', () => {
     claimSpotCallable.mockRejectedValue(new Error('Invalid claim response.'));
     const { getFlow } = mountLive();
     await act(async () => { await getFlow().handleExpressInterest(5); });
-    expect(getFlow().interestError).toBe('Invalid claim response.');
+    expect(getFlow().interestError).toBe(t('finder.err_claim'));
     expect(updateDoc).not.toHaveBeenCalled();
   });
 
@@ -423,7 +423,7 @@ describe('claimSpot client acquisition', () => {
     claimSpotCallable.mockRejectedValueOnce(new Error('network down'));
     const { getFlow, replaceItem } = mountLive();
     await act(async () => { await getFlow().handleExpressInterest(5); });
-    expect(getFlow().interestError).toBe('network down');
+    expect(getFlow().interestError).toBe(t('finder.err_claim'));
     replaceItem(null);
     expect(getFlow().interestError).toBeNull();
   });
@@ -459,7 +459,7 @@ describe('claimSpot client acquisition', () => {
     await act(async () => { await getFlow().handleExpressInterest(5); });
     const first = prepareClaimIntentCallable.mock.calls[0][0].attemptId;
     expect(claimSpotCallable).not.toHaveBeenCalled();
-    expect(getFlow().interestError).toBe('network down');
+    expect(getFlow().interestError).toBe(t('finder.err_claim'));
     expect(getFlow().claiming).toBe(false);
 
     claimSpotCallable.mockResolvedValueOnce(claimed(G1, 'immediate'));
@@ -501,7 +501,7 @@ describe('claimSpot client acquisition', () => {
     });
     replaceItem(null);
     await act(async () => { await Promise.resolve(); });
-    expect(getFlow().interestError).toBe('network down');
+    expect(getFlow().interestError).toBe(t('finder.err_revoke'));
     expect(getFlow().interestError).not.toMatch(/released|cancelled/i);
     resolvePrepare({
       state: 'prepared',

@@ -459,17 +459,18 @@ export function useInterestFlow({
     // the authority. A rules denial while another interested Ping exists is
     // the multi-claim rejection; other denials keep the generic fallback.
     const claimErrorMessage = async (error: any, fallback: string): Promise<string> => {
-        if (error?.message === ALREADY_CLAIMED_MESSAGE) return ALREADY_CLAIMED_MESSAGE;
+        if (error?.message === ALREADY_CLAIMED_MESSAGE) return t('claim_flow.already_claimed');
         if (error?.code === 'permission-denied') {
             try {
-                if (await checkAlreadyInterested()) return ALREADY_CLAIMED_MESSAGE;
+                if (await checkAlreadyInterested()) return t('claim_flow.already_claimed');
             } catch {
                 // Fall through to the generic message.
             }
         }
         // With no connection the callable SDK reports a bare "internal"; never show that word.
         if (NETWORK_CODES.has(error?.code) || error?.message === 'internal') return ft('err_network');
-        return error?.message || fallback;
+        // Server and SDK messages are English and written for logs, so the driver gets the app's words.
+        return fallback;
     };
 
     const claimOrArriveInFlight = () =>
@@ -524,7 +525,7 @@ export function useInterestFlow({
         }
         if (result.outcome === 'already_claimed') {
             claimAttemptRef.current = null;
-            setInterestError(ALREADY_CLAIMED_MESSAGE);
+            setInterestError(t('claim_flow.already_claimed'));
             return;
         }
         if (result.outcome === 'unavailable') {
@@ -609,9 +610,9 @@ export function useInterestFlow({
                 return;
             }
             if (pendingRevokeRef.current?.attemptId === attempt.attemptId) pendingRevokeRef.current = null;
-        }).catch((error: { message?: string }) => {
+        }).catch(() => {
             pendingRevokeRef.current = payload;
-            setInterestError(error?.message || ft('err_revoke'));
+            setInterestError(ft('err_revoke'));
         });
     };
 

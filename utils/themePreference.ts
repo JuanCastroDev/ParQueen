@@ -35,12 +35,20 @@ export function barsOverDarkWindow(platform: string, userAgent: string): boolean
   return platform === 'android' && !!major && Number(major) < 140;
 }
 
+/** Light icons in dark appearance, on a screen that is dark in either appearance, and over the dark native window. */
+export function lightBarIcons(dark: boolean, darkScreen: boolean, platform: string, userAgent: string): boolean {
+  return dark || darkScreen || barsOverDarkWindow(platform, userAgent);
+}
+
 const phoneScheme = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-color-scheme: dark)')
   : null);
 
-/** Applies the preference to the document and follows the phone while it is set to match it. */
-export function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {
+/**
+ * Applies the preference to the document and follows the phone while it is set to match it.
+ * `darkScreen` is true while the screen on top keeps its night palette whatever the appearance.
+ */
+export function useThemePreference(darkScreen = false): [ThemePreference, (next: ThemePreference) => void] {
   const [preference, setPreference] = useState<ThemePreference>(() => readThemePreference());
   useEffect(() => {
     const scheme = phoneScheme();
@@ -51,7 +59,7 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
       else root.classList.remove('dark');
       // The system bars follow the app's appearance, not the phone's, or their icons disappear into the map.
       if (Capacitor.isNativePlatform()) {
-        const lightIcons = dark || barsOverDarkWindow(Capacitor.getPlatform(), navigator.userAgent);
+        const lightIcons = lightBarIcons(dark, darkScreen, Capacitor.getPlatform(), navigator.userAgent);
         void SystemBars.setStyle({ style: lightIcons ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
       }
     };
@@ -59,6 +67,6 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
     if (preference !== 'system' || !scheme) return undefined;
     scheme.addEventListener?.('change', apply);
     return () => scheme.removeEventListener?.('change', apply);
-  }, [preference]);
+  }, [preference, darkScreen]);
   return [preference, next => { storeThemePreference(next); setPreference(next); }];
 }

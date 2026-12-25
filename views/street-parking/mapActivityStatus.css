@@ -80,3 +80,8 @@
 @media (prefers-reduced-motion: reduce) {
   .map-status-chip.map-empty-card { animation: none; }
 }
+
+/* Large text: "List" drops below the counts instead of being printed over them. */
+.map-status-chip.is-available { flex-wrap: wrap; }
+.map-activity-counts { flex-basis: 12em; }
+.map-activity-list { margin-left: auto; }

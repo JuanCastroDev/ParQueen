@@ -4,6 +4,7 @@ import { t, useLang } from '../../../i18n';
 import { timestampToMillis } from '../../../utils/pingLifecycle';
 import { InlineError, Spinner } from './PingParts';
 import { StopSharingConfirm } from './StopSharingConfirm';
+import { vehicleText } from '../finder/format';
 import { pingView } from './linkedPing';
 import { capitalize, dayWord, fmtTime, fromNow, pt, timeLeft } from './pingFormat';
 import './ping.css';
@@ -68,8 +69,10 @@ export const OwnPingSheet: React.FC<OwnPingSheetProps> = ({
   const scheduledClaim = claimed && ping.claimState === 'committed';
   const name = (!restricted && (ping.interestedUserName || '').trim()) || pt('driver');
   const relative = view.startsAt ? fromNow(view.startsAt, nowMs) : null;
-  const vehicle = [ping.interestedUserVehicleColor, ping.interestedUserVehicleBrand, ping.interestedUserVehicleType]
-    .filter(Boolean).join(' · ');
+  // Same wording as the Finder sheets, so stored English colour and type show in the app language.
+  const vehicle = vehicleText({
+    color: ping.interestedUserVehicleColor, brand: ping.interestedUserVehicleBrand, type: ping.interestedUserVehicleType,
+  });
   const eta = ping.etaMinutes;
   const etaText = eta === null || eta === undefined ? t('en_route.waiting_location')
     : eta === 0 ? t('en_route.arriving_now') : `${eta} ${t('claim_flow.min_away')}`;
