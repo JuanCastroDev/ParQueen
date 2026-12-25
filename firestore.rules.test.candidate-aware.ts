@@ -5215,7 +5215,8 @@ describe('A3 — commit to heading', () => {
         expect(spot.claimStartedAt.isEqual(CLAIM_STARTED_AT)).toBe(true);
         expect(spot.claimAutoReleaseAt).toBeNull();
         expect(spot.etaMinutes).toBe(5);
-        expect(spot.interestExpiresAt.toMillis()).toBe(nowMs + 10 * 60_000);
+        // Finder P1: heading early never shortens the promised hold.
+        expect(spot.interestExpiresAt.toMillis()).toBe(FUTURE.toMillis());
         let lock: any;
         await testEnv.withSecurityRulesDisabled(async ctx => {
             lock = (await getDoc(doc(ctx.firestore(), 'users', OTHER_UID, 'activeIncomingClaims', 'current'))).data();
