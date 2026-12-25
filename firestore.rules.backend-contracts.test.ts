@@ -78,6 +78,22 @@ describe('backend contract rules: step 1 (deployed before new clients)', () => {
     await assertFails(deleteDoc(doc(as(ME), `users/${ME}/private/restrictions`)));
   });
 
+  it('serves a public profile to another driver, never to a blocked one, and lets nobody write it', async () => {
+    for (const uid of [ME, BLOCKER, NEUTRAL]) await seed(`publicProfiles/${uid}`, { displayName: uid });
+    await assertSucceeds(getDoc(doc(as(ME), `publicProfiles/${NEUTRAL}`)));
+    await assertFails(getDoc(doc(as(ME), `publicProfiles/${BLOCKER}`)));
+    await assertSucceeds(getDoc(doc(as(BLOCKER), `publicProfiles/${ME}`)));
+    await assertFails(getDocs(collection(as(ME), 'publicProfiles')));
+    await assertFails(setDoc(doc(as(ME), `publicProfiles/${ME}`), { displayName: 'x' }));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), `publicProfiles/${NEUTRAL}`)));
+  });
+
+  it('keeps the peer profile read installed clients use, except against a blocker', async () => {
+    await assertSucceeds(getDoc(doc(as(ME), `users/${NEUTRAL}`)));
+    await assertFails(getDoc(doc(as(ME), `users/${BLOCKER}`)));
+    await assertSucceeds(getDoc(doc(as(BLOCKER), `users/${ME}`)));
+  });
+
   it('keeps sealed evidence and server reports unreadable and unwritable', async () => {
     await seed('reportEvidence/r', { reporterId: ME, messages: [] });
     await seed('reports/r', { reporterId: ME });
@@ -107,9 +123,15 @@ const withSwitchOff = (name: string) => {
 };
 
 describe('backend contract rules: step 2 (after old clients are retired)', () => {
-  beforeAll(() => start(withSwitchOff('legacyClientReportCreateAllowed')));
+  beforeAll(() => start(withSwitchOff('legacyClientReportCreateAllowed')
+    .replace(/(function legacyPeerUserReadAllowed\(\) \{\s*return )true;/, '$1false;')));
   beforeEach(seedPeople);
   afterAll(() => env.cleanup());
+
+  it('closes the peer users read and keeps the owner read', async () => {
+    await assertFails(getDoc(doc(as(ME), `users/${NEUTRAL}`)));
+    await assertSucceeds(getDoc(doc(as(ME), `users/${ME}`)));
+  });
 
   it('refuses a direct client report', async () => {
     await assertFails(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));

@@ -53,6 +53,7 @@ const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
 const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
+const { syncPublicProfile } = require('./publicProfile');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -1126,6 +1127,12 @@ exports.syncBlockAuthority = onDocumentWritten(
   (event) => applyBlockChange(
     db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
   ),
+);
+
+// BC-01: the server-owned copy of what one driver may read about another.
+exports.syncPublicProfile = onDocumentWritten(
+  { document: 'users/{userId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => syncPublicProfile(db, event.params.userId),
 );
 
 // BC-05: files a report with its evidence sealed by the server.
@@ -3759,6 +3766,9 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
 
         // Location cache — top-level collection, not covered by userDoc recursiveDelete
         await step('userLocations', () => db.doc(`userLocations/${uid}`).delete());
+
+        // What other drivers could read. Removed here too, not only by its trigger.
+        await step('publicProfile', () => db.doc(`publicProfiles/${uid}`).delete());
 
         // User document tree — recursiveDelete covers private/* and processedTrustEvents/*
         await step('userDoc', () => db.recursiveDelete(db.doc(`users/${uid}`)));
