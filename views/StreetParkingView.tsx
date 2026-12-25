@@ -26,7 +26,7 @@ import { markVehicleHintShown, readPingsShared, shouldOfferVehicleHint } from '.
 import { VehicleIcon } from '../utils/vehicleIcon';
 import { getTitleForCrowns } from '../utils/crowns';
 import { createUserLocationGeohashPersister } from '../utils/userLocationGeohash';
-import { getCurrentPosition, isGeolocationAvailable, LocationPositionError, watchPosition, type LocationWatchHandle } from '../utils/geolocation';
+import { checkLocationPermission, getCurrentPosition, isGeolocationAvailable, LocationPositionError, watchPosition, type LocationWatchHandle } from '../utils/geolocation';
 import {
     arrivalFixFromPosition,
     finishArrivalLocationWait,
@@ -1851,7 +1851,12 @@ export const MapView: React.FC<MapViewProps> = ({
     const handleLocateMe = () => {
         if (userLocation && mapRef.current) {
             mapRef.current.flyTo({ center: userLocation, zoom: 16 });
+            return;
         }
+        // With location refused, the button leads to the screen that can turn it back on.
+        void checkLocationPermission().then(snap => {
+            if (snap.status !== 'granted') setView(AppView.LOCATION_SETTINGS);
+        }).catch(() => {});
     };
 
     // Leaving later associates the parked place with the Ping and starts Street
