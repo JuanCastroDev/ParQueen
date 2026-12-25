@@ -740,6 +740,12 @@ export default function App() {
           setPendingMyCarOpen(true);
           setCurrentView(AppView.MAP);
         },
+        openMessages: () => {
+          setPendingSpotId(null);
+          setPendingMyCarOpen(false);
+          setActiveChatContext(null);
+          setCurrentView(AppView.MESSAGES);
+        },
         openNotifications: () => {
           setPendingSpotId(null);
           setPendingMyCarOpen(false);

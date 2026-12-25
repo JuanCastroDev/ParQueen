@@ -27,6 +27,10 @@ function normalizeNotificationIntent(data = {}) {
       return { version: 1, type: 'my_car' };
     }
 
+    if (data.type === 'messages') {
+      return { version: 1, type: 'messages' };
+    }
+
     if (data.type === 'notifications') {
       return { version: 1, type: 'notifications' };
     }
@@ -42,6 +46,10 @@ function normalizeNotificationIntent(data = {}) {
 
     if (data.navigationType === 'my_car') {
       return { version: 1, type: 'my_car' };
+    }
+
+    if (data.navigationType === 'messages') {
+      return { version: 1, type: 'messages' };
     }
 
     if (data.navigationType === 'notifications') {

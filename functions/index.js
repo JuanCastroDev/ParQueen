@@ -59,6 +59,8 @@ const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
 const { pushHandoffNotice, pushHandoffProgress } = require('./handoffPush');
+const { sendToUser } = require('./pushDelivery');
+const { createMessagePush } = require('./messagePush');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -7041,4 +7043,13 @@ exports.recordConversationEvents = onDocumentWritten(
   (event) => conversations().recordSpotChange(
     event.params.spotId, event.data?.before?.data() ?? null, event.data?.after?.data() ?? null, Date.parse(event.time) || Date.now(),
   ),
+);
+
+// WP-54: "new message" push. A trigger, never part of sendMessage, so a push
+// problem can never fail or delay a send.
+exports.notifyNewMessage = onDocumentCreated(
+  { document: 'chats/{chatId}/messages/{messageId}', ...PUSH_TRIGGER },
+  (event) => createMessagePush({
+    db, Timestamp, stableId, userRecordDenies, sendToUser: (uid, message) => sendToUser(uid, message, pushDeps()),
+  })(event),
 );

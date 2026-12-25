@@ -8,6 +8,7 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const { createConversationHandlers, assertConversationOpen } = require('./conversations');
 const { throwIfDeleting, userRecordDenies } = require('./productAccess');
+const { createMessagePush } = require('./messagePush');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -81,5 +82,42 @@ describe('per-Ping conversations', () => {
     const { conversationId } = await open(p);
     await db.doc(`chats/${conversationId}`).update({ restrictedAt: Timestamp.now() });
     await expect(send(p.driver, conversationId)).rejects.toEqual(reason('conversation-unavailable'));
+  });
+});
+
+describe('new-message push', () => {
+  async function setup(extra = {}) {
+    const p = await ping();
+    const { conversationId } = await open(p);
+    if (Object.keys(extra).length) await db.doc(`chats/${conversationId}`).update(extra);
+    const sent = [];
+    const notify = createMessagePush({
+      db, Timestamp, userRecordDenies, stableId: (...parts) => parts.join('_'),
+      sendToUser: async (uid, message) => { sent.push([uid, message]); return { sent: 1 }; },
+    });
+    const event = {
+      id: 'evt-1', params: { chatId: conversationId, messageId: 'm1' },
+      data: { data: () => ({ senderId: p.driver, text: 'private words', timestamp: Timestamp.now() }) },
+    };
+    return { p, sent, notify, event };
+  }
+
+  it('pushes the other driver once per message, with no text, name or id', async () => {
+    const { p, sent, notify, event } = await setup();
+    expect(await notify(event)).toBe('sent');
+    expect(await notify(event)).toBe('duplicate');
+    expect(sent).toHaveLength(1);
+    expect(sent[0][0]).toBe(p.sharer);
+    expect(sent[0][1]).toMatchObject({ category: 'messages', fromUid: p.driver, data: { navigationVersion: '1', navigationType: 'messages' } });
+    expect(JSON.stringify(sent[0][1].data)).not.toMatch(/private words|cv_/);
+  });
+
+  it('sends nothing for a restricted conversation or a blocked pair', async () => {
+    const restricted = await setup({ restrictedAt: Timestamp.now() });
+    expect(await restricted.notify(restricted.event)).toBe('closed');
+    const blocked = await setup();
+    await db.doc(`users/${blocked.p.sharer}/private/social`).set({ blockedUsers: [blocked.p.driver] });
+    expect(await blocked.notify(blocked.event)).toBe('blocked');
+    expect([...restricted.sent, ...blocked.sent]).toEqual([]);
   });
 });

@@ -1,13 +1,11 @@
 'use strict';
 
 // "New parking message" push (WP-54, Messages D-05). The payload never holds a name, an address, message text or a user
-// id: only that there is a message, and which conversation to open. Legacy pair ids are built from user ids, so for those
-// the push opens the inbox instead.
+// id: only that there is a message. Tapping it opens the Messages inbox.
 
 const { membersOf } = require('./conversations');
 
 const MAX_AGE_MS = 10 * 60_000; // a delivery that is retried much later is no longer news.
-const CONVERSATION_ID_RE = /^p_[A-Za-z0-9_-]{43}$/;
 
 function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDenies, now = () => Date.now() }) {
   return async function notifyNewMessage(event) {
@@ -48,7 +46,7 @@ function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDeni
       result = await sendToUser(recipientId, {
         category: 'messages', titleKey: 'message_new_title', bodyKey: 'message_new_body', fromUid: message.senderId,
         collapseKey: `msg_${stableId(chatId).slice(0, 24)}`,
-        data: { navigationVersion: '1', navigationType: 'messages', ...(CONVERSATION_ID_RE.test(chatId) ? { conversationId: chatId } : {}) },
+        data: { navigationVersion: '1', navigationType: 'messages' },
       });
     } catch {
       result = null;

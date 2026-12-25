@@ -7,7 +7,9 @@ import {
 } from './notificationIntent';
 
 describe('notification intent validation', () => {
-  it('accepts only the three versioned launch destinations', () => {
+  it('accepts only the four versioned launch destinations', () => {
+    expect(normalizeNotificationIntent({ version: 1, type: 'messages' }))
+      .toEqual({ version: 1, type: 'messages' });
     expect(normalizeNotificationIntent({ version: 1, type: 'ping', spotId: 'abc_123-Z' }))
       .toEqual({ version: 1, type: 'ping', spotId: 'abc_123-Z' });
     expect(normalizeNotificationIntent({ version: 1, type: 'my_car' }))
@@ -18,7 +20,7 @@ describe('notification intent validation', () => {
 
   it.each([
     { version: 1, type: 'chat', chatId: 'alice_bob' },
-    { version: 1, type: 'messages' },
+    { version: 1, type: 'messages', conversationId: 'alice_bob' },
     { version: 1, type: 'arrival' },
     { version: 2, type: 'notifications' },
     { version: 1, type: 'ping' },
