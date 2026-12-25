@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { cancelParkingTimer, scheduleParkingTimer } from '../../utils/localReminders';
+import { cancelParkingTimer, parkingTimerArmed, scheduleParkingTimer } from '../../utils/localReminders';
 
 const STORAGE_KEY = 'pq_parking_timer';
 
@@ -227,7 +227,24 @@ export function useParkingTimer() {
         return () => { removed = true; if (handle) void handle.remove(); };
     }, [timer, reconcile]);
 
+    // True once a phone says it will not alert for this timer. Re-checked when the user comes back,
+    // for example from turning notifications on in the phone's settings.
+    const [alertOff, setAlertOff] = useState(false);
+    useEffect(() => {
+        setAlertOff(false);
+        if (!timer || !Capacitor.isNativePlatform()) return;
+        let stale = false;
+        const check = () => {
+            if (timer.expiresAt <= Date.now()) return;
+            void parkingTimerArmed(timer.expiresAt).then(armed => { if (!stale) setAlertOff(!armed); });
+        };
+        check();
+        const onVisibility = () => { if (document.visibilityState === 'visible') check(); };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => { stale = true; document.removeEventListener('visibilitychange', onVisibility); };
+    }, [timer]);
+
     const minutesRemaining = minutesLeft(timer);
 
-    return { timer, minutesRemaining, startTimer, clearTimer, cancelCurrentReminder };
+    return { timer, minutesRemaining, alertOff, startTimer, clearTimer, cancelCurrentReminder };
 }

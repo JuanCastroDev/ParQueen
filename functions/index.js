@@ -63,6 +63,7 @@ const { screenClientChat } = require('./chatShellScreen');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
+const { pushCopy } = require('./pushCopy');
 const { pushHandoffNotice, pushHandoffProgress } = require('./handoffPush');
 const { sendToUser } = require('./pushDelivery');
 const { createMessagePush } = require('./messagePush');
@@ -822,11 +823,12 @@ exports.processScheduledClaims = onSchedule(
         tx.update(d.ref, { claimReminderAt: null, claimReminderSentAt: now });
         return publicDeliveryId;
       });
-      for (const { token } of deliveryId ? targets : []) {
+      for (const { token, lang } of deliveryId ? targets : []) {
         try {
+          // A lock screen names nobody (BC-10): the in-app notice above keeps the name.
           const push = {
             token,
-            notification: { title: prefs.lang === 'es' ? "🅿️ Lugar abriéndose pronto" : "🅿️ Spot opening soon", body: message },
+            notification: { title: pushCopy('claim_reminder_title', lang), body: pushCopy('claim_reminder_body', lang) },
             data: {
               navigationVersion: '1',
               navigationType: 'ping',
@@ -4055,7 +4057,7 @@ async function cleaningTargets(uid) {
   return categoryAllowed(prefs, 'cleaning', true) ? pushTargets(prefs, devices) : [];
 }
 
-const { cleaningReminderBody, isCleaningSuspended } = require('./cleaningReminderMessage');
+const { cleaningReminderBody, cleaningReminderTitle, isCleaningSuspended } = require('./cleaningReminderMessage');
 
 async function runCleaningReminders(nowMs = Date.now()) {
   const counts = { due: 0, sent: 0, failed: 0, skippedNoToken: 0, invalid: 0 };
@@ -4099,20 +4101,17 @@ async function runCleaningReminders(nowMs = Date.now()) {
         const latest = current.data() || {};
         if (latest.active !== true || latest.reminderEnabled !== true || latest.reminderSent !== false
           || !isFirestoreTimestamp(latest.reminderAt) || latest.reminderAt.toMillis() > nowMs) return;
-        const body = suspended ? null : cleaningReminderBody({
+        const reminder = {
           street: sanitizeReminderStreetName(data.streetName),
           nextCleaningMs,
           nowMs,
           fallbackMinutes: coerceReminderMinutes(data.reminderMinutesBefore),
-        });
+        };
+        const body = suspended ? null : cleaningReminderBody(reminder);
         if (targets.length === 0) {
           counts.skippedNoToken++;
         } else if (body) {
           const push = {
-            notification: {
-              title: 'Move Your Car',
-              body,
-            },
             data: {
               navigationVersion: '1',
               navigationType: 'my_car',
@@ -4122,9 +4121,10 @@ async function runCleaningReminders(nowMs = Date.now()) {
             apns: { payload: { aps: { sound: 'default', badge: 1 } } },
           };
           let delivered = false;
-          for (const { token } of targets) {
+          for (const { token, lang } of targets) {
             try {
-              const addressed = { token, ...push };
+              const notification = { title: cleaningReminderTitle(lang), body: cleaningReminderBody({ ...reminder, lang }) };
+              const addressed = { token, notification, ...push };
               await (_pingNotificationHooks.send?.(addressed) ?? getMessaging().send(addressed));
               delivered = true;
             } catch (e) {

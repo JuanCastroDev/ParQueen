@@ -2939,7 +2939,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 }
                             },
                             timer: parkingTimer.timer
-                                ? { expiresAt: parkingTimer.timer.expiresAt, minutesRemaining: parkingTimer.minutesRemaining ?? 0 }
+                                ? { expiresAt: parkingTimer.timer.expiresAt, minutesRemaining: parkingTimer.minutesRemaining ?? 0, alertOff: parkingTimer.alertOff }
                                 : null,
                             onStartTimer: minutes => parkingTimer.startTimer(minutes, savedSpot.address || '', () => setShowSessionSheet(true)),
                             onClearTimer: parkingTimer.clearTimer,

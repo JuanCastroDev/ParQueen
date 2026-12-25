@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { cleaningReminderBody, isCleaningSuspended } = require('./cleaningReminderMessage');
+const { cleaningReminderBody, cleaningReminderTitle, isCleaningSuspended } = require('./cleaningReminderMessage');
 
 const NOW = Date.parse('2026-12-07T07:30:00-05:00');
 const body = (minutes, over = {}) => cleaningReminderBody({
@@ -26,6 +26,17 @@ describe('cleaning reminder text', () => {
 
   it('keeps the stored lead time for an older session with no cleaning time', () => {
     expect(body(0, { nextCleaningMs: null })).toBe('Street cleaning on Broadway starts in 60 minutes');
+  });
+});
+
+describe('Spanish cleaning reminder', () => {
+  it('translates the whole sentence and the title', () => {
+    expect(body(47, { lang: 'es' })).toBe('Limpieza de calle en Broadway empieza en 47 minutos');
+    expect(body(1, { lang: 'es', street: null })).toBe('Limpieza de calle empieza en 1 minuto');
+    expect(body(-5, { lang: 'es' })).toBe('Limpieza de calle en Broadway ya debía haber empezado. Revisa los letreros');
+    expect(body(-30, { lang: 'es' })).toBeNull();
+    expect(cleaningReminderTitle('es')).toBe('Mueve tu carro');
+    expect(cleaningReminderTitle(undefined)).toBe('Move Your Car');
   });
 });
 

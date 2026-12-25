@@ -322,6 +322,14 @@ describe('F7 — display text bounding', () => {
         expect(sent[0].notification.body).toBe('Street cleaning starts in 60 minutes');
     });
 
+    it('a Spanish account gets the title and body in Spanish', async () => {
+        const a = uid('es');
+        await db.doc(`users/${a}/private/preferences`).set({ fcmToken: `prefs-token-${a}`, lang: 'es' });
+        await db.doc(`parkingSessions/${a}`).set(session(a));
+        await run();
+        expect(sent[0].notification).toEqual({ title: 'Mueve tu carro', body: 'Limpieza de calle en Broadway empieza en 60 minutos' });
+    });
+
     it('SCR-22: sanitizer unit cases', () => {
         const s = indexModule._sanitizeReminderStreetName;
         expect(s('  W  42 St ')).toBe('W 42 St');

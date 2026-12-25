@@ -25,6 +25,11 @@ const config: CapacitorConfig = {
     backgroundColor: '#050d1c',
   },
   plugins: {
+    // Light bar icons from the first frame: the launch and boot screens are dark on every phone.
+    // utils/themePreference.ts takes over once the app is running.
+    SystemBars: {
+      style: 'DARK',
+    },
     PushNotifications: {
       presentationOptions: [],
     },

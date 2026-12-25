@@ -9,6 +9,8 @@ import android.webkit.WebView;
 
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.splashscreen.SplashScreenViewProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
@@ -110,7 +112,7 @@ public class MainActivity extends BridgeActivity {
                 .alpha(0f)
                 .setStartDelay(fadeDelay)
                 .setDuration(EXIT_FADE_MS)
-                .withEndAction(provider::remove)
+                .withEndAction(() -> removeKeepingBarStyle(provider))
                 .start();
         };
         if (webView != null) {
@@ -122,6 +124,19 @@ public class MainActivity extends BridgeActivity {
             });
         }
         mainHandler.postDelayed(fadeOut, MAX_EXIT_WAIT_MS);
+    }
+
+    /**
+     * Removing the launch screen re-applies the theme's bar appearance, which follows the phone.
+     * Keep what the app already chose (SystemBars), or its icons disappear into the background.
+     */
+    private void removeKeepingBarStyle(SplashScreenViewProvider provider) {
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        boolean lightStatus = bars.isAppearanceLightStatusBars();
+        boolean lightNavigation = bars.isAppearanceLightNavigationBars();
+        provider.remove();
+        bars.setAppearanceLightStatusBars(lightStatus);
+        bars.setAppearanceLightNavigationBars(lightNavigation);
     }
 
     /**
