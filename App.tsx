@@ -117,6 +117,7 @@ import {
 } from './utils/notificationIntent';
 import { createNotificationIntentQueue, executeNotificationIntent } from './utils/notificationNavigation';
 import { subscribeHiddenUserIds } from './utils/hiddenUsers';
+import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
@@ -155,7 +156,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   // The claim bar follows the driver across Map, Nearby and Messages.
   const myClaim = useMyClaim(db, user?.id);
-  const unreadMessagesCount = useUnreadMessages(user?.id);
+  const unreadMessagesCount = useUnreadMessages(user?.id, user?.blockedUsers);
   const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
     return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
   });
@@ -401,6 +402,8 @@ export default function App() {
       if (!active) return;
       sawInitialAuthState = true;
       clearTimeout(initialStateTimer);
+      // Messages F-06: no account's local copy, drafts or unsent text outlives its sign-out.
+      clearMessageStores(firebaseUser?.uid ?? null);
       if (!active) return;
       setAuthStartupTimedOut(false);
       const generation = bootstrapGenerations.begin();
@@ -1301,6 +1304,12 @@ export default function App() {
                 unreadMessagesCount={unreadMessagesCount}
                 pendingUpdatesCount={pendingUpdatesCount}
                 androidBackRef={messagesAndroidBackRef}
+                onViewPing={(id) => {
+                  setActiveChatContext(null);
+                  setChatReturnSpotId(null);
+                  setPendingSpotId(id);
+                  setCurrentView(AppView.MAP);
+                }}
               />
               <ClaimBar className="is-top" state={myClaim} onOpen={(id) => {
                 myClaim.markOpened();
@@ -1469,7 +1478,8 @@ export default function App() {
           cancelling={onboardingHandoff.tx.cancelling} onDone={onboardingHandoff.done} />
       )}
 
-      {pushToast && (
+      {/* A new message is already visible while Messages is open (D-05). */}
+      {pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
         <ForegroundNotificationToast
           title={pushToast.title}
           body={pushToast.body}

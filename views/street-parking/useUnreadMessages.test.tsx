@@ -117,4 +117,20 @@ describe('useUnreadMessages', () => {
     expect(renderer!.root.findByType('span').children).toEqual(['0']);
     act(() => renderer!.unmount());
   });
+
+  it('never counts restricted or blocked conversations (FUN-7)', () => {
+    function Blocked() {
+      return <span>{useUnreadMessages('me', ['mallory'])}</span>;
+    }
+    let renderer: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(<Blocked />); });
+    const chat = (id: string, extra: Record<string, unknown>) => ({ id, data: () => ({
+      participants: ['me', 'alice'], lastMessageTimestamp: { toMillis: () => 100 }, lastSenderId: 'other', ...extra,
+    }) });
+    act(() => snapshotHandler?.({ docs: [
+      chat('open', {}), chat('restricted', { restrictedAt: 1 }), chat('blocked', { participants: ['me', 'mallory'] }),
+    ] }));
+    expect(renderer!.root.findByType('span').children).toEqual(['1']);
+    act(() => renderer!.unmount());
+  });
 });

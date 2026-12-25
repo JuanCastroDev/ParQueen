@@ -52,6 +52,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   { key: 'pendingUpdatesCount', store: 'local', keepOn: NEVER, why: 'unread count' },
   { key: 'lastViewedNotifications', store: 'local', keepOn: NEVER, why: 'read marker' },
   { key: 'lastReadChat_', prefix: true, store: 'local', keepOn: NEVER, why: 'conversation read markers' },
+  { key: 'pq_messages_v1_', prefix: true, store: 'local', keepOn: NEVER, why: 'drafts, unconfirmed sends and the offline copy of the inbox' },
   { key: 'streetCleaningReminder', store: 'local', keepOn: NEVER, why: 'alert choice of this account' },
   { key: 'pq_parking_timer', store: 'local', keepOn: NEVER, why: 'parking timer' },
   { key: 'pq_saved_spot', store: 'local', keepOn: NEVER, why: 'saved parking location' },
