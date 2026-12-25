@@ -32,6 +32,11 @@ const spot = (finderId: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const legacyReport = () => ({
+  reporterId: ME, reportedUserId: NEUTRAL, type: 'behavior', reason: 'Spam',
+  status: 'pending', conversationId: 'c', createdAt: Timestamp.now(),
+});
+
 async function start(rules: string) {
   env = await initializeTestEnvironment({ projectId: PROJECT_ID, firestore: { rules } });
 }
@@ -73,8 +78,40 @@ describe('backend contract rules: step 1 (deployed before new clients)', () => {
     await assertFails(deleteDoc(doc(as(ME), `users/${ME}/private/restrictions`)));
   });
 
+  it('keeps sealed evidence and server reports unreadable and unwritable', async () => {
+    await seed('reportEvidence/r', { reporterId: ME, messages: [] });
+    await seed('reports/r', { reporterId: ME });
+    for (const path of ['reportEvidence/r', 'reports/r']) {
+      await assertFails(getDoc(doc(as(ME), path)));
+      await assertFails(updateDoc(doc(as(ME), path), { reporterId: NEUTRAL }));
+      await assertFails(deleteDoc(doc(as(ME), path)));
+    }
+    await assertFails(setDoc(doc(as(ME), 'reportEvidence/forged'), { reporterId: ME }));
+  });
+
+  it('still accepts the report an installed client writes directly', async () => {
+    await assertSucceeds(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
+  });
+
   it('does not let a participant clear restrictedAt', async () => {
     await seed('chats/c', { id: 'c', participants: [ME, BLOCKER], restrictedAt: Timestamp.now() });
     await assertFails(updateDoc(doc(as(ME), 'chats/c'), { restrictedAt: null }));
+  });
+});
+
+// STEP 2 is the same file with the legacy switches off.
+const withSwitchOff = (name: string) => {
+  const on = new RegExp(`(function ${name}\\(\\) \\{\\s*return )true;`);
+  if (!on.test(RULES)) throw new Error(`${name} is not a step-1 switch`);
+  return RULES.replace(on, '$1false;');
+};
+
+describe('backend contract rules: step 2 (after old clients are retired)', () => {
+  beforeAll(() => start(withSwitchOff('legacyClientReportCreateAllowed')));
+  beforeEach(seedPeople);
+  afterAll(() => env.cleanup());
+
+  it('refuses a direct client report', async () => {
+    await assertFails(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
   });
 });

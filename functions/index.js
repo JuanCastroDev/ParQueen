@@ -52,6 +52,7 @@ const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSucces
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
+const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -1125,6 +1126,12 @@ exports.syncBlockAuthority = onDocumentWritten(
   (event) => applyBlockChange(
     db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
   ),
+);
+
+// BC-05: files a report with its evidence sealed by the server.
+exports.submitReport = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => submitReportHandler(request, { db }),
 );
 
 // 4) Generate and send email OTP
@@ -3829,12 +3836,13 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
         });
 
         // Reports filed by user — anonymize reporter; retain doc for compliance
-        await step('reports', () =>
-            paginatedUpdate(
+        await step('reports', async () => {
+            await paginatedUpdate(
                 db.collection('reports').where('reporterId', '==', uid),
                 { reporterId: '[deleted]', reporterDeletedAt: Timestamp.now() }
-            )
-        );
+            );
+            await anonymizeReportEvidence(db, uid);
+        });
 
         // Moderation log — anonymize content; retain for safety review
         // LEGAL: retention period requires legal sign-off before converting to deletion
