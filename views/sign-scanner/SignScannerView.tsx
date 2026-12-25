@@ -570,7 +570,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
         </div>
 
         {facts.rule === 'street-cleaning' && !suspended && <p className="pq-scan-cond">{t('scanner.suspension_unchecked')}</p>}
-        {holiday && <p className="pq-scan-cond">{t('scanner.holiday_note')}</p>}
+        {holiday && <p className="pq-scan-cond">{t(facts.startsAt === null ? 'scanner.holiday_today' : 'scanner.holiday_note')}</p>}
 
         {car && (
           <SignAtCar

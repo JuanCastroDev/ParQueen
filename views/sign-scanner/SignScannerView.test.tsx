@@ -378,6 +378,15 @@ describe('Sign Scanner results', () => {
     vi.useRealTimers();
   });
 
+  it('names today, not an unshown date, on a major holiday with no posted time', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T12:00:00-05:00') });
+    const r = await mount();
+    await scanWith(r, { status: 'YES', explanation: 'Two-hour parking.' });
+    expect(textOf(r)).toContain('Today is a major legal holiday. Some rules may not be in effect.');
+    expect(textOf(r)).not.toContain('That date');
+    vi.useRealTimers();
+  });
+
   it('shows a posted time only when the service returned a usable one', async () => {
     const r = await mount();
     await scanWith(r, { status: 'CONDITIONAL', explanation: 'Cleaning soon.', restrictionStartsAt: nyLocal(Date.now() + 90 * 60_000) });

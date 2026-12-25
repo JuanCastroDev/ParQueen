@@ -181,6 +181,10 @@
   font-weight: 650;
   color: var(--pq-scan-accent) !important;
 }
+/* Inside a notice the link takes its own line, not the end of a sentence. */
+.pq-scan-hint .pq-scan-link {
+  display: flex;
+}
 
 /* ── home ───────────────────────────────────────────────────────────────── */
 .pq-scan-hero {

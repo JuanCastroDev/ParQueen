@@ -1765,6 +1765,7 @@ const en: Record<string, string> = {
     'scanner.case.depends': "Whether this applies to you now isn't settled.",
     'scanner.suspension_unchecked': "Suspension not checked: ParQueen can't confirm whether street cleaning is suspended.",
     'scanner.holiday_note': "That date is a major legal holiday. Some rules may not be in effect.",
+    'scanner.holiday_today': "Today is a major legal holiday. Some rules may not be in effect.",
     'scanner.rule_cleaning': "Street cleaning",
     'scanner.rule_posted': "Posted restriction",
     'scanner.reminder_set_up': "Set a reminder",

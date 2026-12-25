@@ -1765,6 +1765,7 @@ const es: Record<string, string> = {
     'scanner.case.depends': "No está claro si esto te corresponde ahora.",
     'scanner.suspension_unchecked': "Suspensión no verificada: ParQueen no puede confirmar si la limpieza de calles está suspendida.",
     'scanner.holiday_note': "Esa fecha es un feriado legal importante. Algunas reglas pueden no estar vigentes.",
+    'scanner.holiday_today': "Hoy es un feriado legal importante. Algunas reglas pueden no estar vigentes.",
     'scanner.rule_cleaning': "Limpieza de calles",
     'scanner.rule_posted': "Restricción señalada",
     'scanner.reminder_set_up': "Crear un recordatorio",
