@@ -8,6 +8,10 @@
 //
 //   node scripts/release/launch-config.mjs           write the launch files
 //   node scripts/release/launch-config.mjs --check   exit 1 if they are stale
+//   node scripts/release/launch-config.mjs --config  write firebase.launch.json
+//
+// firebase.launch.json is written at deploy time and never committed: the deploy
+// surface guard allows no second Firebase configuration in the repository.
 //
 // It only writes local files. It deploys nothing.
 
@@ -55,7 +59,6 @@ export function launchFirebaseJson(text) {
 export function launchFiles(read = (path) => readFileSync(resolve(ROOT, path), 'utf8')) {
   return {
     'firestore.launch.rules': launchRules(read('firestore.rules')),
-    'firebase.launch.json': launchFirebaseJson(read('firebase.json')),
     'docs/release/launch/functions.launch.env': LAUNCH_FUNCTIONS_ENV,
   };
 }
@@ -78,6 +81,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.exit(1);
     }
     console.log('Launch files are current.');
+  } else if (process.argv.includes('--config')) {
+    writeFileSync(resolve(ROOT, 'firebase.launch.json'), launchFirebaseJson(readFileSync(resolve(ROOT, 'firebase.json'), 'utf8')));
+    console.log('firebase.launch.json written. Do not commit it.');
   } else {
     for (const [path, text] of Object.entries(launchFiles())) writeFileSync(resolve(ROOT, path), text);
     console.log('Launch files written.');

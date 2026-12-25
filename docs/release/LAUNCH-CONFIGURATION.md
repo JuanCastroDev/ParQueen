@@ -7,11 +7,12 @@ Nothing here has run. Backend HOLD is in force.
 | | Transition (rollout) | Launch |
 |---|---|---|
 | Rules | `firestore.rules` | `firestore.launch.rules` (generated) |
-| Firebase config | `firebase.json` | `firebase.launch.json` (generated) |
+| Firebase config | `firebase.json` | `firebase.launch.json` (written at deploy time, not committed) |
 | Functions setting | none | `PARQUEEN_LEGACY_CLIENTS=off` (`launch/functions.launch.env`, generated) |
 
-`node scripts/release/launch-config.mjs` writes the three generated files from
-`firestore.rules`. `scripts/release/launch-config.test.mjs` fails when they are
+`node scripts/release/launch-config.mjs` writes the two committed generated files
+from `firestore.rules`; with `--config` it writes `firebase.launch.json`, which
+the deploy surface guard does not allow in the repository. `scripts/release/launch-config.test.mjs` fails when they are
 stale, or when `firestore.rules` gains a `legacy*` switch the generator does not
 list. `firestore.rules.launch.test.ts` runs the generated rules in the emulator.
 Never edit the generated files.
@@ -39,7 +40,8 @@ enforce App Check.
 1. All backend steps in `PR447-BACKEND-ROLLOUT.md` are done, including both
    backfills and `discoverPings`.
 2. The new apps are available to every tester who must keep working.
-3. `firebase deploy --config firebase.launch.json --only firestore:rules`
+3. `node scripts/release/launch-config.mjs --config`, then
+   `firebase deploy --config firebase.launch.json --only firestore:rules`
 4. Add the line in `launch/functions.launch.env` to the project's functions env
    file and deploy `analyzeSign`.
 

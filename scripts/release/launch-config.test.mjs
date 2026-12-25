@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
-  launchRules, launchFiles, staleLaunchFiles, TRANSITION_SWITCHES, RETIRED_SWITCHES,
+  launchRules, launchFiles, launchFirebaseJson, staleLaunchFiles, TRANSITION_SWITCHES, RETIRED_SWITCHES,
 } from './launch-config.mjs';
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -35,10 +35,11 @@ describe('launch configuration', () => {
 
   it('differs from firebase.json only in the rules file, and requires scan consent', () => {
     const files = launchFiles();
-    const launch = JSON.parse(files['firebase.launch.json']);
+    const launch = JSON.parse(launchFirebaseJson(read('firebase.json')));
     const base = JSON.parse(read('firebase.json'));
     expect({ ...launch, firestore: { ...launch.firestore, rules: 'firestore.rules' } }).toEqual(base);
     expect(launch.firestore.rules).toBe('firestore.launch.rules');
     expect(files['docs/release/launch/functions.launch.env']).toBe('PARQUEEN_LEGACY_CLIENTS=off\n');
+    expect(Object.keys(files)).not.toContain('firebase.launch.json');
   });
 });
