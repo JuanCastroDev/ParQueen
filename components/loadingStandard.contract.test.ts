@@ -338,7 +338,8 @@ describe('native launch screen hand-off (Android)', () => {
     expect(activity).toContain('webView.postVisualStateCallback(');
     expect(activity).toContain('webView.postOnAnimation(fadeOut)');
     expect(activity).toContain('mainHandler.postDelayed(fadeOut, MAX_EXIT_WAIT_MS)');
-    expect(activity).toContain('.withEndAction(provider::remove)');
+    expect(activity).toContain('.withEndAction(() -> removeKeepingBarStyle(provider))');
+    expect(activity).toContain('provider.remove();');
     const exitWait = Number(activity.match(/MAX_EXIT_WAIT_MS = (\d+);/)?.[1]);
     const fade = Number(activity.match(/EXIT_FADE_MS = (\d+);/)?.[1]);
     expect(exitWait).toBeGreaterThan(0);

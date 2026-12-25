@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readThemePreference, resolveTheme } from './themePreference';
+import { barsOverDarkWindow, readThemePreference, resolveTheme } from './themePreference';
 
 const stored = (value: string | null) => ({ getItem: () => value });
 
@@ -17,5 +17,17 @@ describe('appearance preference', () => {
     expect(resolveTheme('system', false)).toBe('light');
     expect(resolveTheme('dark', false)).toBe('dark');
     expect(resolveTheme('light', true)).toBe('light');
+  });
+});
+
+describe('barsOverDarkWindow', () => {
+  const ua = (major: number) => `Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/${major}.0.0.0 Mobile Safari/537.36`;
+
+  it('is true only for an Android WebView that is padded inside the bars', () => {
+    expect(barsOverDarkWindow('android', ua(113))).toBe(true);
+    expect(barsOverDarkWindow('android', ua(139))).toBe(true);
+    expect(barsOverDarkWindow('android', ua(140))).toBe(false);
+    expect(barsOverDarkWindow('ios', ua(113))).toBe(false);
+    expect(barsOverDarkWindow('android', 'unknown')).toBe(false);
   });
 });
