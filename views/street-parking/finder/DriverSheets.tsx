@@ -138,6 +138,8 @@ interface ClaimerProps {
     error: string | null;
     onMessageUser: MessageUser;
     onCancel: (reason: string) => void;
+    /** The other driver is blocked: no name, vehicle or Message. */
+    restricted?: boolean;
 }
 
 /** Stored reason values are unchanged; only what the driver reads is translated. */
@@ -242,7 +244,7 @@ function useSecondClock(): number {
 
 export function OnTheWay({
     spot, userLocation, disabled, canceling, error, onMessageUser, onCancel, arriving, isWithinArrivalRange,
-    arrivalLocation, arrivalLocationRetrying, arrivalNowMs, onRetryArrivalLocation, onArrival, onOpenedMaps,
+    arrivalLocation, arrivalLocationRetrying, arrivalNowMs, onRetryArrivalLocation, onArrival, onOpenedMaps, restricted,
 }: OnTheWayProps) {
     useLang();
     const [confirming, setConfirming] = useState(false);
@@ -291,11 +293,11 @@ export function OnTheWay({
             </div>
             <h2 className="pqf-title">{spotAddressOf(spot)}</h2>
             {endsMs > 0 && <p className="pqf-sub">{ft('claim_ends_at', { time: fmtTime(endsMs) })}</p>}
-            <Person
+            {restricted ? <p className="pqf-sub">{t('messages.restricted_claim')}</p> : <Person
                 name={spot.finderName}
                 sub={personSub(spot)}
                 onMessage={() => onMessageUser(spot.finderId, messageContext(spot), spot.id)}
-            />
+            />}
             {error && <ErrorNote>{error}</ErrorNote>}
             <div className="pqf-actions">
                 {arrivalLocation ? (
@@ -335,7 +337,7 @@ interface ReservedProps extends ClaimerProps {
 }
 
 export function ReservedSpot({
-    spot, disabled, canceling, claiming, error, onMessageUser, onCancel, onStartHeading,
+    spot, disabled, canceling, claiming, error, onMessageUser, onCancel, onStartHeading, restricted,
 }: ReservedProps) {
     useLang();
     const [confirming, setConfirming] = useState(false);
@@ -385,11 +387,11 @@ export function ReservedSpot({
                     {reminderMs > 0 && <p className="pqf-when-meta">{ft('reminder_at', { time: fmtTime(reminderMs) })}</p>}
                 </div>
             )}
-            <Person
+            {restricted ? <p className="pqf-sub">{t('messages.restricted_claim')}</p> : <Person
                 name={spot.finderName}
                 sub={personSub(spot)}
                 onMessage={() => onMessageUser(spot.finderId, messageContext(spot), spot.id)}
-            />
+            />}
             {error && <ErrorNote>{error}</ErrorNote>}
             <div className="pqf-actions">
                 <Btn onClick={onStartHeading} busy={claiming} busyLabel={ft('starting')} disabled={disabled}>

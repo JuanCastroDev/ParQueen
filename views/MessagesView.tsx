@@ -1250,7 +1250,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       userId: user.id, name: displayName, nowMs: quickReplyNowMs, t,
       formatTime: ms => new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }),
     }) : null;
-    const canViewPing = !!pingId && !!onViewPing && !closed && !ended && !!currentQuickReplyPing?.ping;
+    // A closed conversation still leads to the driver's own unresolved parking (F-07).
+    const ownParking = currentQuickReplyPing?.ping?.status === 'interested'
+      && (activeConversation?.sharerId === user.id || currentQuickReplyPing.ping.interestedUserId === user.id);
+    const canViewPing = !!pingId && !!onViewPing && !!currentQuickReplyPing?.ping && (closed ? ownParking : !ended);
     const viewLabelKey = activeConversation?.sharerId === user.id ? 'messages.view_ping'
       : pingStatus?.tone === 'claim' ? 'messages.view_claim' : 'messages.view_spot';
 

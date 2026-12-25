@@ -84,7 +84,7 @@ import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
 import { ClaimEnded, NoLuckRecorded } from './street-parking/finder/DriverSheets';
 import type { ParkedSave } from './street-parking/finder/ParkedScreen';
 import { SpotSections } from './street-parking/finder/SpotList';
-import { withoutUnverifiedClaim } from './street-parking/finder/useMyClaim';
+import { withoutHiddenFinder, withoutUnverifiedClaim } from './street-parking/finder/useMyClaim';
 import { ClaimBar } from './street-parking/finder/ClaimBar';
 import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
@@ -320,7 +320,8 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // A sheet opened before the block arrived must not stay claimable.
     useEffect(() => {
-        const hidden = (item: MapItem) => !!item.finderId && hiddenUsers.includes(item.finderId);
+        // The driver's own claim stays reachable so they can finish or cancel it.
+        const hidden = (item: MapItem) => !!item.finderId && hiddenUsers.includes(item.finderId) && (item as any).interestedUserId !== user?.id;
         if (selectedItem && hidden(selectedItem) && !interestFlow.handoffStep) setSelectedItem(null);
         setStackGroup(current => {
             if (!current?.some(hidden)) return current;
@@ -362,7 +363,8 @@ export const MapView: React.FC<MapViewProps> = ({
         ).then(result => {
             if (cancelled) return;
             onPendingSpotConsumed?.();
-            if (result.kind === 'unavailable' || hiddenUsers.includes(result.item.finderId as string)) {
+            if (result.kind === 'unavailable' || (hiddenUsers.includes(result.item.finderId as string)
+                && (result.item as any).interestedUserId !== user?.id)) {
                 onPendingSpotUnavailable?.();
                 return;
             }
@@ -2706,6 +2708,7 @@ export const MapView: React.FC<MapViewProps> = ({
             }}>
                 <SpotDetailsCard
                     selectedItem={selectedItem}
+                    hiddenUsers={hiddenUsers}
                     backLabel={spotDetailsBackStack ? `Back to ${spotDetailsBackStack.length} spots` : undefined}
                     onBack={spotDetailsBackStack ? () => { setSelectedItem(null); setStackGroup(spotDetailsBackStack); setSpotDetailsBackStack(null); } : undefined}
                     freeSpots={spotData.freeSpots}
@@ -3326,7 +3329,8 @@ export const MapView: React.FC<MapViewProps> = ({
                     </div>
 
                     {showPrimaryNavigation && myClaim?.claim && selectedItem?.id !== myClaim.claim.spotId && !interestFlow.handoffStep && (
-                        <ClaimBar className="map-bottom-claim" state={myClaim} onOpen={openMyClaim} />
+                        <ClaimBar className="map-bottom-claim" onOpen={openMyClaim}
+                            state={myClaim.claim && hiddenUsers.length ? { ...myClaim, claim: withoutHiddenFinder(myClaim.claim, hiddenUsers) } : myClaim} />
                     )}
 
                     {/* Durable handoff recovery stays reachable even after occupied Pings leave the public map feed. */}

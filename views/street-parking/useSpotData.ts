@@ -214,12 +214,12 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
     // waiting for the feed to change.
     const freeSpots = useMemo(() => {
         if (!blockedUsers?.length) return allFreeSpots;
-        return allFreeSpots.filter(item => !item.finderId || !blockedUsers.includes(item.finderId));
-    }, [allFreeSpots, blockedUsers]);
+        return allFreeSpots.filter(item => !item.finderId || !blockedUsers.includes(item.finderId) || (item as any).interestedUserId === userId);
+    }, [allFreeSpots, blockedUsers, userId]);
     const activeSpots = useMemo(() => {
         if (!blockedUsers?.length) return allActiveSpots;
-        return allActiveSpots.filter(spot => !spot.finderId || !blockedUsers.includes(spot.finderId));
-    }, [allActiveSpots, blockedUsers]);
+        return allActiveSpots.filter(spot => !spot.finderId || !blockedUsers.includes(spot.finderId) || (spot as any).interestedUserId === userId);
+    }, [allActiveSpots, blockedUsers, userId]);
 
     const radiusFilteredItems = useMemo(() => {
         const withinRadius = (items: MapItem[], centerLat: number, centerLng: number, radiusMiles: number) =>

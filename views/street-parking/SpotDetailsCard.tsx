@@ -8,6 +8,8 @@ import type { ArrivalLocationReading } from './arrivalLocation';
 // QUICK_REPLIES moved inside SpotDetailsCardInner so they re-resolve on language change
 
 interface SpotDetailsCardProps {
+    /** Drivers this account must not see details of or contact (blocked either way). */
+    hiddenUsers?: readonly string[];
     selectedItem: any;
     freeSpots: MapItem[];
     user: any;
@@ -53,7 +55,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
     onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, nowMs = Date.now(),
-    backLabel, onBack,
+    backLabel, onBack, hiddenUsers,
 }) => {
     if (!selectedItem) return null;
 
@@ -68,7 +70,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
                     <span>{backLabel ?? 'Back'}</span>
                 </button>
             )}
-            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, nowMs }} />
+            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, nowMs, hiddenUsers }} />
         </>
     );
 };
@@ -79,7 +81,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival,
     onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
-    arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, nowMs = Date.now(),
+    arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, nowMs = Date.now(), hiddenUsers,
 }) => {
     useLang();
 
@@ -95,6 +97,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
             <OwnPingSheet
                 key={selectedItem.id}
                 ping={selectedItem}
+                restricted={!!hiddenUsers?.includes(selectedItem.interestedUserId)}
                 address={selectedItem.address || selectedItem.title || spotAddress || t('map.your_spot')}
                 nowMs={nowMs}
                 disabled={handoffWriteInFlight}
@@ -121,8 +124,11 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     else state = 'third_party';
 
     // The driver's side lives in ./finder. Keys reset local confirm steps when the Ping changes.
+    // After a block the claim stays, without the other driver's name, vehicle or Message.
+    const restricted = !!hiddenUsers?.includes(selectedItem.finderId);
     const claimerProps = {
-        spot: selectedItem, userLocation, disabled: handoffWriteInFlight, canceling: cancelingClaim,
+        restricted,
+        spot: restricted ? { ...selectedItem, finderName: null, finderTitle: null } : selectedItem, userLocation, disabled: handoffWriteInFlight, canceling: cancelingClaim,
         error: interestError, onMessageUser, onCancel: onCancelByClaimer,
     };
 

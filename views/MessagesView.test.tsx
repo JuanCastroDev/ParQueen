@@ -1683,6 +1683,8 @@ describe('MessagesView — critical-action failure reporting', () => {
         expect(sendStates(renderer)).toEqual(['unknown']);
         expect(messageBubbleTexts(renderer)).toEqual(['hello']);
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(0);
+        // An offline callable says only "internal"; that word is never shown to the driver.
+        expect(renderer.root.findAll(n => typeof n.type === 'string' && [n.props.children].flat().includes('internal'))).toHaveLength(0);
         expect(getMessageInput(renderer).props.value).toBe('');
         act(() => renderer.unmount());
     });

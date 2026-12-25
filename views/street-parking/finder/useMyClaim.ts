@@ -7,6 +7,7 @@ export interface MyClaim {
   spotId: string;
   address: string;
   scheduled: boolean;
+  finderId?: string | null;
   finderName: string | null;
   departureMs: number;
   startedMs: number;
@@ -39,6 +40,7 @@ export function myClaimFrom(docs: ReadonlyArray<{ id: string; data: () => Record
       spotId: entry.id,
       address: typeof spot.address === 'string' ? spot.address.trim() : '',
       scheduled,
+      finderId: typeof spot.finderId === 'string' ? spot.finderId : null,
       finderName: typeof spot.finderName === 'string' ? spot.finderName : null,
       departureMs: timestampToMillis(spot.reportedAt),
       startedMs: timestampToMillis(spot.claimStartedAt),
@@ -48,6 +50,11 @@ export function myClaimFrom(docs: ReadonlyArray<{ id: string; data: () => Record
     };
   }
   return null;
+}
+
+/** A blocked pair's claim keeps its place and deadline, not the other driver's name. */
+export function withoutHiddenFinder(claim: MyClaim, hiddenUsers: readonly string[]): MyClaim {
+  return claim.finderId && hiddenUsers.includes(claim.finderId) ? { ...claim, finderName: null } : claim;
 }
 
 /** A claim known only from this phone's memory gets no pin until the server answers. */
