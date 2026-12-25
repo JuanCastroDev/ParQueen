@@ -93,6 +93,7 @@ export default defineConfig(({ command, mode }) => {
           'firestore.rules.test.candidate-aware.ts',
           'firestore.rules.test.original-suite.ts',
           'firestore.rules.finder-notice.31ag.test.ts',
+          'firestore.rules.backend-contracts.test.ts',
           'firestore.rules.ping-delete.test.ts',
           'storage.rules.test.ts',
           'functions/*.integration.test.*',
