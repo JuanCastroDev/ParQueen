@@ -208,7 +208,9 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const counts = deriveImpactCounts({
     pingsShared: user?.impactStats?.pingsShared,
     successfulHandoffs: user?.trustStats?.handoffsCompleted,
-    spotsFound,
+    // Both are confirmed handoffs only: the server's counter outlives a deleted record, the record
+    // count covers handoffs from before the counter.
+    spotsFound: Math.max(spotsFound, user?.impactStats?.spotsFound ?? 0),
   });
   const num = (n: number) => n.toLocaleString(locale);
   const crownLabel = crowns === 1 ? t('profile.crowns_singular', { count: crowns }) : t('profile.crowns_plural', { count: num(crowns) });

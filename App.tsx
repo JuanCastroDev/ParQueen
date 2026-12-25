@@ -138,6 +138,10 @@ export default function App() {
   const isAdminDomain = window.location.hostname === 'admin.parqueen.app'
     || (window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).has('admin'));
   const [currentView, setCurrentView] = useState(AppView.CREATE_ACCOUNT);
+  // Where Edit profile was opened from, so Back returns there.
+  const lastViewRef = useRef(currentView);
+  if (currentView !== AppView.EDIT_PROFILE) lastViewRef.current = currentView;
+  const editProfileReturn = lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS;
   const [vehicleOnboarding, setVehicleOnboarding] = useState(false);
   const [locationAccess, setLocationAccess] = useState<LocationAccess>(() => readPersistedAccess());
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
@@ -243,6 +247,7 @@ export default function App() {
             vehicleOnboarding: state.vehicleOnboarding,
             locationAccess: state.locationAccess,
             returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
+            editProfileReturn: lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS,
           });
           diag('back:resolved', { view: state.currentView, action: action.type, to: action.type === 'navigate' ? action.view : null });
           return action;
@@ -1395,7 +1400,7 @@ export default function App() {
       case AppView.COMPLETE_PROFILE:
         return <SetupProfileView phone={phone} onSave={handleSaveProfile} onSkip={() => setCurrentView(AppView.PROFILE)} />;
       case AppView.EDIT_PROFILE:
-        return <EditProfileView onBack={() => setCurrentView(AppView.SETTINGS)} />;
+        return <EditProfileView onBack={() => setCurrentView(editProfileReturn)} />;
       case AppView.AI_ASSISTANT:
         // The Sign Scanner owns its header and Back. It replaced the Parking Tools hub, so the
         // map's Scan entry point opens the scanner directly.
@@ -1438,7 +1443,7 @@ export default function App() {
       case AppView.TERMS_OF_USE:
         return <TermsOfUseView onBack={closeLegal} />;
       case AppView.CONTACT_US:
-        return <ContactUsView onBack={() => setCurrentView(AppView.PROFILE)} />;
+        return <ContactUsView onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.EDIT_VEHICLE: {
         const afterVehicle = locationAccess === 'unknown' ? AppView.LOCATION_PROMPT : AppView.MAP;
         return <EditVehicleView

@@ -1913,6 +1913,8 @@ const es: Record<string, string> = {
     'blocked_users.unconfirmed': 'No pudimos confirmar que se desbloqueó a {name}. Revisa tu conexión.',
     'blocked_users.check_again': 'Comprobar otra vez',
     'blocked_users.still_blocked': 'Sigue bloqueado. Inténtalo de nuevo.',
+    'settings.push_this_phone': 'Avisos en este teléfono',
+    'settings.push_this_phone_detail': 'Si lo desactivas, ParQueen no envía avisos a este teléfono. Los recordatorios que configuraste siguen sonando.',
 };
 
 export default es;
