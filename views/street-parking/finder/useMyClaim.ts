@@ -50,6 +50,12 @@ export function myClaimFrom(docs: ReadonlyArray<{ id: string; data: () => Record
   return null;
 }
 
+/** A claim known only from this phone's memory gets no pin until the server answers. */
+export function withoutUnverifiedClaim<T extends { id: string }>(items: T[], state: MyClaimState | undefined): T[] {
+  const unverified = state?.checking ? state.claim?.spotId : undefined;
+  return unverified ? items.filter(item => item.id !== unverified) : items;
+}
+
 export function useMyClaim(db: any, uid: string | null | undefined): MyClaimState {
   const [state, setState] = useState<{ claim: MyClaim | null; checking: boolean }>({ claim: null, checking: false });
   const [returned, setReturned] = useState<MyClaimState['returned']>(null);

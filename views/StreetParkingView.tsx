@@ -84,6 +84,7 @@ import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
 import { ClaimEnded, NoLuckRecorded } from './street-parking/finder/DriverSheets';
 import type { ParkedSave } from './street-parking/finder/ParkedScreen';
 import { SpotSections } from './street-parking/finder/SpotList';
+import { withoutUnverifiedClaim } from './street-parking/finder/useMyClaim';
 import { ClaimBar } from './street-parking/finder/ClaimBar';
 import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
@@ -1661,10 +1662,14 @@ export const MapView: React.FC<MapViewProps> = ({
     }, [savedSpot?.linkedPingId]);
 
     // Own manual Pings stay visible; only the Ping linked to My Car is left out (its session sheet shows it).
+    const markerItems = useMemo(
+        () => withoutUnverifiedClaim(currentItems, myClaim),
+        [currentItems, myClaim?.checking, myClaim?.claim?.spotId],
+    );
     usePingMarkers({
         mapRef,
         mapReady,
-        items: currentItems,
+        items: markerItems,
         linkedPingIdRef,
         linkedPingId: savedSpot?.linkedPingId ?? null,
         nowMs,

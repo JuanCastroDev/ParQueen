@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ClaimBar } from './ClaimBar';
-import { myClaimFrom, type MyClaimState } from './useMyClaim';
+import { myClaimFrom, withoutUnverifiedClaim, type MyClaimState } from './useMyClaim';
 
 const at = (ms: number) => ({ toMillis: () => ms });
 const now = Date.now();
@@ -34,6 +34,13 @@ describe('persistent claim bar', () => {
     expect(markup).toContain('Checking your claim…');
     expect(markup).not.toContain('<button');
     expect(markup).not.toContain('left');
+  });
+
+  it('gives a restored claim no pin until the server answers', () => {
+    const pins = [{ id: 'spot-1' }, { id: 'spot-2' }];
+    expect(withoutUnverifiedClaim(pins, state({ checking: true }))).toEqual([{ id: 'spot-2' }]);
+    expect(withoutUnverifiedClaim(pins, state())).toBe(pins);
+    expect(withoutUnverifiedClaim(pins, undefined)).toBe(pins);
   });
 
   it('says how the driver got back to it', () => {
