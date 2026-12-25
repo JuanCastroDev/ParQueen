@@ -602,9 +602,6 @@ service cloud.firestore {
           && request.resource.data.blockedUsers.size() <= 500;
       }
 
-      // private/carLocation — one approximate personal bookmark.
-      // Owner get/write only. The schema cannot carry a curb, a blockface,
-      // a certification flag, or a public spot.
       // BC-04: derived by the server from both drivers' block records
       // (functions/blockAuthority.js). Never a second block list to edit.
       match /private/restrictions {
@@ -630,6 +627,9 @@ service cloud.firestore {
         allow delete: if request.auth != null && request.auth.uid == userId;
       }
 
+      // private/carLocation — one approximate personal bookmark.
+      // Owner get/write only. The schema cannot carry a curb, a blockface,
+      // a certification flag, or a public spot.
       match /private/carLocation {
         allow get: if signedIn() && request.auth.uid == userId;
         allow list: if false;

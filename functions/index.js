@@ -1,5 +1,5 @@
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { onDocumentCreated, onDocumentDeleted } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentDeleted, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onObjectFinalized } = require("firebase-functions/v2/storage");
 const { onInit } = require('firebase-functions/core');
@@ -51,6 +51,7 @@ const { joinMutualSuccess } = require('./mutualSuccessJoin');
 const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSuccess');
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
+const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -1015,7 +1016,10 @@ exports.notifyNearbyUsers = onDocumentCreated(
       if (neighborsSnap.empty) return;
 
       const geofire = require("geofire-common");
-      const candidates = filterCandidates(neighborsSnap, spotData, geofire, Date.now());
+      const nearby = filterCandidates(neighborsSnap, spotData, geofire, Date.now());
+      // BC-04: no push and no bell row between a blocked pair.
+      const allowed = new Set(await withoutBlockedPairs(db, spotData.finderId, nearby.map(c => c.userId)));
+      const candidates = nearby.filter(c => allowed.has(c.userId));
 
       if (candidates.length === 0) return;
 
@@ -1111,6 +1115,16 @@ exports.notifyNearbyUsers = onDocumentCreated(
       console.error("Error in notifyNearbyUsers:", sanitizeError(error));
     }
   }
+);
+
+// BC-04: keeps both drivers' private/restrictions and the pair's conversations
+// in step with the block record. Recomputes from current data, so it is safe to
+// run twice or out of order.
+exports.syncBlockAuthority = onDocumentWritten(
+  { document: 'users/{userId}/private/social', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => applyBlockChange(
+    db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
+  ),
 );
 
 // 4) Generate and send email OTP
