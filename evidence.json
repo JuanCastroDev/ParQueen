@@ -1,0 +1,59 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "349e7b8ac8063d65651a5ae21df75f763c1f3696",
+    "tree": "0d80cb2369908d464621a36a12d4c9410990441c",
+    "base": "0aebfef70144a8440aaf65a5dbdbd413a02d202c",
+    "criticalPaths": [
+      "functions/blockAuthority.js",
+      "functions/claimSpot.js",
+      "functions/cleaningReminderMessage.js",
+      "functions/conversations.js",
+      "functions/curbIntelligence/canonicalRuleSources.js",
+      "functions/curbIntelligence/upstreamCostGuard.js",
+      "functions/deletionStatus.js",
+      "functions/errorCodes.js",
+      "functions/handoffPush.js",
+      "functions/index.js",
+      "functions/messageModeration.js",
+      "functions/messagePush.js",
+      "functions/moderation.js",
+      "functions/notifyFanout.js",
+      "functions/publicProfile.js",
+      "functions/pushCopy.js",
+      "functions/pushDelivery.js",
+      "functions/pushTargets.js",
+      "functions/submitReport.js",
+      "functions/test-fixtures/messageModerationCorpus.json"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-25T14:00:21.403Z",
+    "attestationId": "33bf1743-18de-4ad2-b405-7274181bbefe",
+    "expiresAt": "2027-01-08T14:00:21.403Z"
+  },
+  "signature": "nfYvzZMPX/6r4uweghnB3ljwKm3VJEJSsxwkuH6m3gi9FOMKHkjLS1Od/PRVM0R/vroXDYUR5zWUYcvGsylECw=="
+}
