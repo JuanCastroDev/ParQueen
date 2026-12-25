@@ -52,11 +52,14 @@ const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSucces
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs, forgetBlockedAccount } = require('./blockAuthority');
-const { submitReportHandler, anonymizeReporter, screenClientReport } = require('./submitReport');
+const { submitReportHandler, anonymizeReporter, screenClientReport, minimizeClosedReport } = require('./submitReport');
+const { anonymizeSentNotices, deleteRateLimits } = require('./deletionMinimize');
+const { purgeExpiredReports, retentionDays } = require('./reportRetention');
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
 const { discoverPingsHandler } = require('./discoverPings');
 const { legacyClientsSupported } = require('./clientStage');
+const { screenClientChat } = require('./chatShellScreen');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
@@ -3329,6 +3332,8 @@ exports.adminUpdateReport = onCall(
     }
 
     await reportRef.update(update);
+    // A reporter who deleted their account: their words are not needed after review.
+    if (status !== 'pending') await minimizeClosedReport(db, reportId);
 
     await db.collection('adminAuditLog').add({
       action,
@@ -3870,6 +3875,9 @@ async function deleteAccountHandler(request) {
 
         // Reports filed by user — anonymize reporter; retain doc for compliance
         await step('reports', () => anonymizeReporter(db, uid));
+
+        await step('sentNotices', () => anonymizeSentNotices(db, uid));
+        await step('rateLimits', () => deleteRateLimits(db, uid));
 
         // Push delivery records: the send-once key stays, the account ids go.
         await step('notificationDeliveries', async () => {
@@ -7059,7 +7067,19 @@ exports.expireStaleWaitlistSignups = onSchedule(
       now: () => _waitlistHooks.now?.() ?? Date.now(),
     });
     if (tokens > 0) console.log(`expireStaleWaitlistSignups: removed ${tokens} expired unsubscribe token(s)`);
+    // DRAFT report retention: off unless REPORT_RETENTION_DAYS is set.
+    const days = retentionDays();
+    if (days) {
+      const purge = await purgeExpiredReports(db, { days, now: Date.now(), Timestamp });
+      console.log(`reportRetention: ${JSON.stringify(purge)}`);
+    }
   }
+);
+
+// A pair chat an installed client creates carries unmoderated free text; clear it.
+exports.screenClientChat = onDocumentCreated(
+  { document: 'chats/{chatId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => screenClientChat(db, event.params.chatId),
 );
 
 // BC-04: keeps both drivers' private/restrictions and the pair's conversations

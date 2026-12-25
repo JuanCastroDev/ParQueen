@@ -14,6 +14,8 @@ checked by `scripts/release-preflight/verify-new-triggers.mjs`.
 | `syncBlockAuthority` | `users/{userId}/private/social` written | yes | `parqueen-system-events` | Firestore, Eventarc |
 | `syncPublicProfile` | `users/{userId}` written | yes | `parqueen-system-events` | Firestore, Eventarc |
 | `screenClientReport` | `reports/{reportId}` created | yes | `parqueen-system-events` | Firestore, Eventarc |
+| `screenClientChat` | `chats/{chatId}` created | yes | `parqueen-system-events` | Firestore, Eventarc |
+| `completeHandoffSuccess` (on `main` since PR #352) | callable, App Check | – | `parqueen-system-events` | Firestore |
 | `notifyNewMessage` | `chats/{chatId}/messages/{messageId}` created | yes | `parqueen-messaging` | Firestore, FCM send, Eventarc |
 | `pushHandoffProgress` | `spots/{spotId}` updated | yes | `parqueen-messaging` | Firestore, FCM send, Eventarc |
 | `pushHandoffNotice` | `spotNotifications/{notificationId}` created | yes | `parqueen-messaging` | Firestore, FCM send, Eventarc |
@@ -29,8 +31,27 @@ Fleet entries are proposed in `PR447-fleet-additions.json`. They are **not** in
 The deploy guard covers only `sendMessage` and `generateSmartReplies`, so deploying
 anything else needs its own reviewed path.
 
-`completeHandoffSuccess` is already on `main`, is called by the app, and is not in the
-reviewed fleet. Check whether its separate handoff release ran.
+## `completeHandoffSuccess`
+
+The app calls it after a claimer reports success. The records show it was **not
+deployed**: the read-only inventory of 2026-11-25 lists 53 functions without it,
+and the reviewed fleet baseline of 2026-12-21 (53 functions) does not have it
+either. No later record of the handoff release running was found. Production was
+not queried for this document.
+
+- It is a retry path. New handoffs are completed by the `awardCrowns` trigger.
+- Without it, a claimer's "Success" showed a submit error even though the report
+  was stored. The app now treats a missing function as "recorded, waiting for the
+  server", and still shows success only from the server's own record.
+- That needs `awardCrowns`, `updateTrustOnFeedback` and
+  `cleanupAbandonedArrivedHandoffs` from this source and the new Rules. The live
+  versions predate them.
+- Deploy all four from this candidate. Do not use
+  `scripts/ci/parqueen-handoff-runner.mjs` for it: that release is pinned to the
+  source of `cc20d11` and would deploy older code.
+
+Confirm in the console before deploying: if it already exists, it is updated like
+the other changed functions.
 
 ## Order
 
@@ -67,8 +88,9 @@ six geohash ranges, 10-minute session, three changes: 0 open Pings 9 -> 210 read
 10 Pings 19 -> 398, 50 Pings 59 -> 1238, plus 21 invocations each. Spending on this
 is a founder decision.
 
-Installed apps after release: a new pair chat stops accepting messages when its Ping
-completes or ends (their generic send error); a direct report needs a chat both drivers
+Installed apps after release: the context line under a chat they start is removed
+(`screenClientChat`: it was unmoderated free text); a new pair chat stops accepting
+messages when its Ping completes or ends (their generic send error); a direct report needs a chat both drivers
 share; a claimer can no longer push their own hold past the drive window or the
 promised time.
 

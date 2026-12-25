@@ -27,14 +27,15 @@ const NEW_FUNCTIONS = {
   syncBlockAuthority: event('written', 'users/{userId}/private/social', true, 'system-events'),
   syncPublicProfile: event('written', 'users/{userId}', true, 'system-events'),
   screenClientReport: event('created', 'reports/{reportId}', true, 'system-events'),
+  screenClientChat: event('created', 'chats/{chatId}', true, 'system-events'),
   notifyNewMessage: event('created', 'chats/{chatId}/messages/{messageId}', true, 'messaging'),
   pushHandoffProgress: event('updated', 'spots/{spotId}', true, 'messaging'),
   pushHandoffNotice: event('created', 'spotNotifications/{notificationId}', true, 'messaging'),
 };
 
-// On main before this release and absent from the reviewed fleet: its own
-// founder release (scripts/ci/parqueen-handoff-release.json) covers it.
-const PRE_EXISTING_UNLISTED = ['completeHandoffSuccess'];
+// On main before this release but not in the reviewed fleet, which lists what is
+// deployed (docs/release/PR447-BACKEND-ROLLOUT.md). Proposed with the rest.
+const ON_MAIN_NOT_DEPLOYED = ['completeHandoffSuccess'];
 
 const functionNames = Object.keys(exported).filter((name) => exported[name]?.__endpoint);
 const lastSegment = (resource) => resource.split('/').pop();
@@ -68,12 +69,20 @@ describe('PR447 new functions: trigger contracts and identities', () => {
 describe('PR447 new functions: fleet entries', () => {
   it('accounts for every exported function exactly once', () => {
     const listed = [...fleet.cloudFunctions, ...proposed.cloudFunctions].map(lastSegment);
-    expect([...listed, ...PRE_EXISTING_UNLISTED].sort()).toEqual([...functionNames].sort());
+    expect(listed.sort()).toEqual([...functionNames].sort());
   });
 
-  it('proposes a function and a Cloud Run service for each new function', () => {
+  it('keeps the handoff retry callable behind App Check with its identity', () => {
+    const endpoint = exported.completeHandoffSuccess.__endpoint;
+    expect(endpoint.serviceAccountEmail).toBe(account('system-events'));
+    expect(endpoint.callableTrigger).toBeDefined();
+    expect(readFileSync(new URL('./index.js', import.meta.url), 'utf8'))
+      .toMatch(/exports\.completeHandoffSuccess = onCall\(\s*\{[^}]*enforceAppCheck: true/);
+  });
+
+  it('proposes a function and a Cloud Run service for each function not yet deployed', () => {
     const base = 'projects/parkqueen-46475363-ccf36/locations/us-central1';
-    const names = Object.keys(NEW_FUNCTIONS).sort();
+    const names = [...Object.keys(NEW_FUNCTIONS), ...ON_MAIN_NOT_DEPLOYED].sort();
     expect(proposed.cloudFunctions).toEqual(names.map((n) => `${base}/functions/${n}`));
     expect(proposed.cloudRunServices).toEqual(names.map((n) => `${base}/services/${n.toLowerCase()}`).sort());
   });

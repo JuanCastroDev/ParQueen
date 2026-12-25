@@ -6,7 +6,7 @@ const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const {
-  anonymizeReportEvidence, anonymizeReporter, evidenceHash, screenClientReport, submitReportHandler,
+  anonymizeReportEvidence, anonymizeReporter, evidenceHash, minimizeClosedReport, screenClientReport, submitReportHandler,
 } = require('./submitReport');
 
 const PROJECT_ID = requireEmulatorProjectId();
@@ -199,6 +199,50 @@ describe('PQ447-08: retention when an account is deleted', () => {
     expect(sealed.messages).toEqual([expect.objectContaining({ senderId: c.them, text: 'rude' })]);
     expect(JSON.stringify([report, sealed])).not.toContain(c.me);
     expect((await db.doc(`legacyReportThrottle/${c.me}`).get()).exists).toBe(false);
+  });
+
+  it('drops message ids, the Ping and its location, and keeps the words only while a review is open', async () => {
+    const c = await filed();
+    const audit = db.doc(`adminAuditLog/sr_audit_${c.reportId}`);
+    await audit.set({ action: 'report.reopened', metadata: { reporterId: c.me, conversationId: c.pairId } });
+    await db.doc(`chats/${c.pairId}/messages/m1`).set({ senderId: c.me, text: 'mine', timestamp: Timestamp.now() });
+    const { reportId } = await send(c.me, base(c, { conversationId: c.pairId, selectedMessageIds: ['m1'], note: 'still open' }));
+
+    await anonymizeReporter(db, c.me);
+    const open = (await db.doc(`reports/${reportId}`).get()).data();
+    const sealed = await evidence(c.reportId);
+    expect(open).toMatchObject({ status: 'pending', note: 'still open', requestHash: '[removed]' });
+    expect((await evidence(reportId)).messages.map((m) => [m.id, m.senderId, m.text]))
+      .toEqual([['m1', c.them, 'rude'], ['m2', '[deleted]', 'mine']]);
+    expect((await c.report()).spotId).toBeUndefined();
+    expect(sealed.evidenceHash).toBeUndefined();
+    expect(sealed.spot).toEqual({ verified: true, finderId: '[deleted]', address: null });
+    expect((await audit.get()).data().metadata)
+      .toEqual({ reporterId: '[deleted]', conversationId: `[deleted]_${c.them}` });
+    // The trigger that screens client-written reports must leave this one alone.
+    expect(await screenClientReport(db, reportId)).toBe('skipped');
+
+    expect(await minimizeClosedReport(db, reportId)).toBe(false);
+    await db.doc(`reports/${reportId}`).update({ status: 'reviewed' });
+    expect(await minimizeClosedReport(db, reportId)).toBe(true);
+    expect((await db.doc(`reports/${reportId}`).get()).data().note).toBeUndefined();
+    expect((await evidence(reportId)).messages.map((m) => m.text)).toEqual(['rude', '[removed]']);
+  });
+
+  it('removes the words at once from a report that was already closed', async () => {
+    const c = await filed();
+    await db.doc(`reports/${c.reportId}`).update({ status: 'dismissed' });
+    await anonymizeReporter(db, c.me);
+    expect((await c.report()).note).toBeUndefined();
+    // The reported driver's message stays; it is the safety record.
+    expect((await evidence(c.reportId)).messages.map((m) => m.text)).toEqual(['rude']);
+  });
+
+  it('leaves a closed report alone while its reporter still has an account', async () => {
+    const c = await filed();
+    await db.doc(`reports/${c.reportId}`).update({ status: 'reviewed' });
+    expect(await minimizeClosedReport(db, c.reportId)).toBe(false);
+    expect((await c.report()).note).toBe('at the curb');
   });
 
   it('keeps a report about a deleted account as filed', async () => {

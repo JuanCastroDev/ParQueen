@@ -9,11 +9,12 @@
 // optional description of up to 500 characters. These are not a retention
 // policy.
 const { createHash } = require('crypto');
-const { Timestamp } = require('firebase-admin/firestore');
+const { Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { assertProductAccess, throwIfDeleting } = require('./productAccess');
 const { checkRateLimit } = require('./rateLimiter');
 const { codedError, ERROR_CODES } = require('./errorCodes');
 
+const DELETED = '[deleted]';
 const SELECT_MAX = 5;
 const TOTAL_MAX = 10;
 const NOTE_MAX = 500;
@@ -244,25 +245,80 @@ async function screenClientReport(db, reportId, nowMs = Date.now()) {
 }
 
 // PQ447-08. Account deletion keeps a filed report (F-04) and removes who filed
-// it: the account id wherever it is a field or part of a chat id, and the
-// address of the reporter's own Ping. What the reporter wrote (reason, note,
-// their quoted messages) stays as part of the report. A report *about* the
-// deleted account is not touched, as the deletion notice says.
+// it: the account id wherever it is a field or part of a chat id, the message
+// ids, and where the parking was. While the report still waits for review, the
+// reporter's own words (note and quoted messages) stay, because the decision
+// depends on them; they go as soon as it is closed. A report *about* the deleted
+// account is not touched, as the deletion notice says.
 async function anonymizeReportEvidence(db, uid) {
   for (;;) {
     const page = await db.collection('reportEvidence').where('reporterId', '==', uid).limit(200).get();
     if (page.empty) return;
     const batch = db.batch();
     for (const doc of page.docs) {
-      const messages = (doc.data().messages || [])
-        .map((m) => (m.senderId === uid ? { ...m, senderId: '[deleted]' } : m));
+      // The ids point into a chat that deletion removes; only the order matters.
+      const messages = (doc.data().messages || []).map((m, i) => ({
+        ...m, id: `m${i + 1}`, ...(m.senderId === uid ? { senderId: DELETED } : {}),
+      }));
       const { spot, conversationId } = doc.data();
       batch.update(doc.ref, {
-        reporterId: '[deleted]',
+        reporterId: DELETED,
         messages,
-        ...(spot?.finderId === uid ? { 'spot.finderId': '[deleted]', 'spot.address': null } : {}),
-        // An older chat id is made of both account ids.
-        ...(conversationId?.includes(uid) ? { conversationId: conversationId.replace(uid, '[deleted]') } : {}),
+        evidenceHash: FieldValue.delete(),
+        ...(spot ? {
+          spot: {
+            verified: spot.verified === true,
+            finderId: spot.finderId === uid ? DELETED : spot.finderId ?? null,
+            address: null,
+          },
+        } : {}),
+        ...conversationPatch(conversationId, uid),
+      });
+    }
+    await batch.commit();
+  }
+}
+
+// An older chat id is made of both account ids; a per-Ping one is a hash of
+// them that nothing needs once the chat is gone.
+function conversationPatch(conversationId, uid) {
+  if (typeof conversationId !== 'string') return {};
+  if (conversationId.includes(uid)) return { conversationId: conversationId.replace(uid, DELETED) };
+  return conversationId.startsWith('p_') ? { conversationId: FieldValue.delete() } : {};
+}
+
+// The reporter's own words, removed once nobody has a decision left to make.
+function removeReporterWords(batch, report, evidence) {
+  batch.update(report.ref, { note: FieldValue.delete() });
+  if (!evidence.exists) return;
+  batch.update(evidence.ref, {
+    messages: (evidence.data().messages || [])
+      .map((m) => (m.senderId === DELETED ? { ...m, text: '[removed]' } : m)),
+  });
+}
+
+/** For a report a moderator has closed: does nothing unless its reporter has deleted their account. */
+async function minimizeClosedReport(db, reportId) {
+  const [report, evidence] = await Promise.all(
+    [db.doc(`reports/${reportId}`).get(), db.doc(`reportEvidence/${reportId}`).get()]);
+  if (!report.exists || !report.data().reporterDeletedAt || report.data().status === 'pending') return false;
+  const batch = db.batch();
+  removeReporterWords(batch, report, evidence);
+  await batch.commit();
+  return true;
+}
+
+// The moderation audit keeps what an administrator did, not who had reported.
+async function anonymizeReportAudit(db, uid) {
+  for (;;) {
+    const page = await db.collection('adminAuditLog').where('metadata.reporterId', '==', uid).limit(200).get();
+    if (page.empty) return;
+    const batch = db.batch();
+    for (const doc of page.docs) {
+      const { conversationId } = doc.data().metadata;
+      batch.update(doc.ref, {
+        'metadata.reporterId': DELETED,
+        ...(conversationId?.includes?.(uid) ? { 'metadata.conversationId': conversationId.replace(uid, DELETED) } : {}),
       });
     }
     await batch.commit();
@@ -275,19 +331,25 @@ async function anonymizeReportEvidence(db, uid) {
 async function anonymizeReporter(db, uid) {
   await anonymizeReportEvidence(db, uid);
   for (;;) {
-    const page = await db.collection('reports').where('reporterId', '==', uid).limit(200).get();
+    // Up to three writes a report, under the 500 a batch holds.
+    const page = await db.collection('reports').where('reporterId', '==', uid).limit(150).get();
     if (page.empty) break;
     const batch = db.batch();
     for (const doc of page.docs) {
-      const { conversationId } = doc.data();
+      const { conversationId, requestHash, status } = doc.data();
       batch.update(doc.ref, {
-        reporterId: '[deleted]',
+        reporterId: DELETED,
         reporterDeletedAt: Timestamp.now(),
-        ...(conversationId?.includes?.(uid) ? { conversationId: conversationId.replace(uid, '[deleted]') } : {}),
+        spotId: FieldValue.delete(),
+        // Still truthy, so the report is never taken for one a client wrote itself.
+        ...(requestHash ? { requestHash: '[removed]' } : {}),
+        ...conversationPatch(conversationId, uid),
       });
+      if (status !== 'pending') removeReporterWords(batch, doc, await db.doc(`reportEvidence/${doc.id}`).get());
     }
     await batch.commit();
   }
+  await anonymizeReportAudit(db, uid);
   await db.doc(`legacyReportThrottle/${uid}`).delete();
 }
 
@@ -296,6 +358,7 @@ module.exports = {
   anonymizeReportEvidence,
   anonymizeReporter,
   evidenceHash,
+  minimizeClosedReport,
   pickEvidence,
   screenClientReport,
   submitReportHandler,
