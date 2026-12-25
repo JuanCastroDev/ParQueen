@@ -12,42 +12,41 @@ export interface SignAnalysisResult {
   actionableAdvice?: string | null;
 }
 
-// Must match the real module byte-for-byte; views/sign-scanner/SignScannerView.test.tsx checks this.
-export const SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION =
-  'Assistant temporarily unavailable\nThe AI service is temporarily unavailable. Please try again shortly.';
-export const SIGN_ANALYSIS_UNREADABLE_EXPLANATION =
-  "Couldn't read this sign\nTry taking another photo with the full sign visible and in focus.";
-
-export const isSignAnalysisUnavailable = (result: SignAnalysisResult): boolean =>
-  result.status === 'ERROR' && result.explanation === SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION;
+export type SignReadingFailure =
+  | 'network' | 'timeout' | 'unavailable' | 'rate' | 'account' | 'too-large' | 'unsupported-image' | 'invalid';
+export type SignReading =
+  | { ok: true; result: SignAnalysisResult & { status: 'YES' | 'NO' | 'CONDITIONAL' } }
+  | { ok: false; reason: SignReadingFailure };
 
 const params = () => new URLSearchParams(window.location.search);
 const round5 = (ms: number) => { const d = new Date(ms); d.setSeconds(0, 0); d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5); return d; };
 const clock = (d: Date) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 
-function responseFor(kind: string): SignAnalysisResult {
+function answerFor(kind: string): SignReading {
   const now = Date.now();
   const limit = round5(now + 120 * 60_000);
   const opens = round5(now + 195 * 60_000);
   const sweep = new Date(now); sweep.setDate(sweep.getDate() + 1); sweep.setHours(11, 30, 0, 0);
+  const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+  const ok = (result: Extract<SignReading, { ok: true }>['result']): SignReading => ({ ok: true, result });
   switch (kind) {
     case 'no':
-      return { status: 'NO', explanation: `No parking until ${clock(opens)} on weekdays, and that rule is in effect now.`, restrictionEndsAt: opens.toISOString(), actionableAdvice: `Find another spot, or come back after ${clock(opens)}.` };
+      return ok({ status: 'NO', explanation: `No parking until ${clock(opens)} on weekdays.`, restrictionEndsAt: local(opens), actionableAdvice: 'Find another spot.' });
     case 'conditional':
-      return { status: 'CONDITIONAL', explanation: 'The lower sign’s hours depend on the day, and part of it is hard to make out.', restrictionStartsAt: null, restrictionEndsAt: null, actionableAdvice: null };
+      return ok({ status: 'CONDITIONAL', explanation: 'The lower sign’s hours depend on the day, and part of it is hard to make out.' });
     case 'conditional-timed':
-      return { status: 'CONDITIONAL', explanation: 'You can park now, but street cleaning starts tomorrow at 11:30 AM.', restrictionStartsAt: sweep.toISOString(), actionableAdvice: 'Move your car before 11:30 AM tomorrow.' };
+      return ok({ status: 'CONDITIONAL', explanation: 'Street cleaning starts tomorrow at 11:30 AM.', restrictionStartsAt: local(sweep), actionableAdvice: 'Move your car before 11:30 AM tomorrow.' });
     case 'unreadable':
-      return { status: 'ERROR', explanation: SIGN_ANALYSIS_UNREADABLE_EXPLANATION };
+      return { ok: false, reason: 'invalid' };
     case 'unavailable':
-      return { status: 'ERROR', explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION };
+      return { ok: false, reason: 'unavailable' };
     default:
-      return { status: 'YES', explanation: `Two-hour parking is allowed here now. The limit runs out at ${clock(limit)}.`, restrictionStartsAt: limit.toISOString(), actionableAdvice: `Move your car by ${clock(limit)}.` };
+      return ok({ status: 'YES', explanation: `Two-hour parking. The limit runs out at ${clock(limit)}.`, restrictionStartsAt: local(limit), actionableAdvice: `Move your car by ${clock(limit)}.` });
   }
 }
 
-export const analyzeParkingSign = async (_imageBase64: string): Promise<SignAnalysisResult> => {
+export const analyzeParkingSign = async (_imageBase64: string): Promise<SignReading> => {
   const delay = Number(params().get('delay') ?? 2400);
   await new Promise(r => setTimeout(r, delay));
-  return responseFor(params().get('result') ?? 'yes');
+  return answerFor(params().get('result') ?? 'yes');
 };
