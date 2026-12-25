@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AppView } from '../types';
-import { MapPin, Check, Locate, X, Bell, Clock, ChevronRight, ChevronLeft, Users, Car, Navigation, CheckCircle2 } from 'lucide-react';
+import { MapPin, Check, X, Bell, Clock, ChevronRight, ChevronLeft, Users, Car, Navigation, CheckCircle2 } from 'lucide-react';
 import { db } from '../firebase';
 import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, serverTimestamp, limit } from 'firebase/firestore';
 import { auth } from '../firebaseConfig';
@@ -12,7 +12,12 @@ import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import * as geofire from 'geofire-common';
 
-import { NYC_CENTER, createMarkerElement, createStackMarkerElement, clearRoute, drawRoute, getDistance } from './street-parking/utils';
+import { NYC_CENTER, clearRoute, drawRoute, getDistance } from './street-parking/utils';
+import { refreshRoute, restoreRoute } from './street-parking/routing';
+import { currentMapTheme, followAppTheme, mapStyleUrl } from './street-parking/mapPalette';
+import { usePingMarkers } from './street-parking/usePingMarkers';
+import { MapActivityStatus } from './street-parking/MapActivityStatus';
+import { countDiscoverable, isPingDiscoverable, pingRelation } from '../utils/pingDiscovery';
 import { getMapboxToken } from '../utils/browserCredentials';
 import { t, useLang } from '../i18n';
 import { ONBOARDING_V2_ENABLED } from '../utils/onboardingFlags';
@@ -78,7 +83,7 @@ import { BottomSheet } from './street-parking/BottomSheet';
 import { HandoffFlow } from './street-parking/HandoffFlow';
 import { FinishHandoffChip } from './street-parking/FinishHandoffChip';
 import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
-import { HeaderBar } from './street-parking/HeaderBar';
+import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
 import { StreetIntelligenceCard, StreetIntelligenceUnavailableCard } from './street-parking/StreetIntelligenceCard';
 import { VisualCurbSelector } from './street-parking/VisualCurbSelector';
@@ -159,7 +164,6 @@ export const MapView: React.FC<MapViewProps> = ({
     }, [showPrimaryNavigation, user?.id]);
     const mapContainerRef = useRef<HTMLDivElement>(null);
     const mapRef = useRef<mapboxgl.Map | null>(null);
-    const allMarkersRef = useRef<Record<string, mapboxgl.Marker>>({});
     const userMarkerRef = useRef<mapboxgl.Marker | null>(null);
     const lastParkedMarkerRef = useRef<mapboxgl.Marker | null>(null);
     const activeRouteDestinationRef = useRef<[number, number] | null>(null);
@@ -1375,8 +1379,14 @@ export const MapView: React.FC<MapViewProps> = ({
         return `${(km * 0.621371).toFixed(1)} mi away`;
     }, [userLocation, savedSpot]);
 
-    const otherSpots = currentItems.filter(s => s.finderId !== user?.id);
-    const spotCount = otherSpots.length;
+    // What this driver could still take: the chip's count and the list it opens are the same Pings.
+    const discoverablePings = useMemo(
+        () => currentItems.filter(item => item.type === 'free' && isPingDiscoverable(item, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs)),
+        [currentItems, nowMs, user?.id, user?.blockedUsers],
+    );
+    const discoveryCounts = useMemo(() => countDiscoverable(discoverablePings, nowMs), [discoverablePings, nowMs]);
+    const hasOwnOrReservedPing = spotData.activeSpots.some(ping =>
+        ['own', 'claimed_by_viewer'].includes(pingRelation(ping, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs)));
 
     const [pillToast, setPillToast] = useState<string | null>(null);
     useEffect(() => {
@@ -1388,7 +1398,7 @@ export const MapView: React.FC<MapViewProps> = ({
     const [nearbyPillSheet, setNearbyPillSheet] = useState(false);
 
     const handleNearbyPillClick = useCallback(() => {
-        const spots = currentItems.filter(s => s.finderId !== user?.id);
+        const spots = discoverablePings;
         if (spots.length === 0) {
             setPillToast(t('map.no_spots_available_now'));
             return;
@@ -1405,15 +1415,10 @@ export const MapView: React.FC<MapViewProps> = ({
             if (sa !== sb) return sa - sb;
             return dist(a) - dist(b);
         });
-        if (sorted.length === 1) {
-            mapRef.current?.flyTo({ center: [sorted[0].lng, sorted[0].lat], zoom: 17, duration: 800 });
-            setSelectedItem(sorted[0]);
-        } else {
-            setSelectedItem(null);
-            setNearbyPillSheet(true);
-            setStackGroup(sorted);
-        }
-    }, [currentItems, user?.id, userLocation, nowMs]);
+        setSelectedItem(null);
+        setNearbyPillSheet(true);
+        setStackGroup(sorted);
+    }, [discoverablePings, userLocation, nowMs]);
 
 
 
@@ -1472,14 +1477,16 @@ export const MapView: React.FC<MapViewProps> = ({
         let cancelled = false;
         let watchHandle: LocationWatchHandle | undefined;
         let ro: ResizeObserver | undefined;
+        let stopFollowingTheme: (() => void) | undefined;
 
         const initMap = (center: [number, number]) => {
             if (cancelled || mapRef.current) return;
-            const isDark = document.documentElement.classList.contains('dark');
+            const theme = currentMapTheme();
             setMapLoadError(false);
-            const map = new mapboxgl.Map({ container: mapContainerRef.current!, style: `mapbox://styles/mapbox/${isDark ? 'dark' : 'light'}-v11`, center, zoom: 16, attributionControl: false, interactive: true });
+            const map = new mapboxgl.Map({ container: mapContainerRef.current!, style: mapStyleUrl(theme), center, zoom: 16, attributionControl: false, interactive: true });
             mapRef.current = map;
             setSearchCenter(center);
+            stopFollowingTheme = followAppTheme(map, theme, () => restoreRoute(map));
 
             let initialLoadComplete = false;
             map.on('load', () => {
@@ -1494,25 +1501,6 @@ export const MapView: React.FC<MapViewProps> = ({
                 console.error('Mapbox initial load failed:', message);
                 setMapLoadError(true);
             });
-
-            // The light basemap ships very pale label text (hsl(220,1%,49%)) that
-            // reads as washed out over the map. Darken it in light mode only; dark
-            // mode keeps the style's own colors. Applied on 'styledata' rather than
-            // 'load' because the style's layers are not queryable yet at 'load' —
-            // setPaintProperty there silently no-ops. Idempotent, and guarded on
-            // getLayer so a hosted-style change just leaves the default labels.
-            if (!isDark) {
-                const applyLightLabelContrast = () => {
-                    if (!map.getLayer('road-label-simple')) return;
-                    map.setPaintProperty('road-label-simple', 'text-color', '#42505f');
-                    map.setPaintProperty('road-label-simple', 'text-halo-color', '#ffffff');
-                    map.setPaintProperty('road-label-simple', 'text-halo-width', 1.2);
-                    ['settlement-subdivision-label', 'settlement-minor-label', 'poi-label']
-                        .forEach(id => { if (map.getLayer(id)) map.setPaintProperty(id, 'text-color', '#55606e'); });
-                    map.off('styledata', applyLightLabelContrast);
-                };
-                map.on('styledata', applyLightLabelContrast);
-            }
 
             // ResizeObserver keeps the Mapbox canvas in sync with the wrapper whenever
             // the viewport changes (mobile chrome show/hide, orientation change, etc.).
@@ -1579,7 +1567,7 @@ export const MapView: React.FC<MapViewProps> = ({
                         initMap(newLocation);
                     } else {
                         if (activeRouteDestinationRef.current) {
-                            drawRoute(mapRef.current, newLocation, activeRouteDestinationRef.current);
+                            refreshRoute(mapRef.current, newLocation, activeRouteDestinationRef.current);
                         }
                     }
 
@@ -1613,103 +1601,35 @@ export const MapView: React.FC<MapViewProps> = ({
             clearTimeout(fallbackTimer);
             watchHandle?.clear();
             ro?.disconnect();
+            stopFollowingTheme?.();
+            userMarkerRef.current = null;
             if (mapRef.current) { mapRef.current.remove(); mapRef.current = null; }
         };
     }, []);
 
-    // Marker rendering — community spots get premium stack grouping; paid/public render individually
     // Keep the ref in sync for all cases OTHER than handleMyCarPing (which sets it
     // synchronously). Runs before the marker effect because it appears first in source order.
     useEffect(() => {
         linkedPingIdRef.current = savedSpot?.linkedPingId ?? null;
     }, [savedSpot?.linkedPingId]);
 
-    useEffect(() => {
-        if (!mapRef.current) return;
-        const map = mapRef.current;
-
-        Object.values(allMarkersRef.current).forEach(m => m.remove());
-        allMarkersRef.current = {};
-
-        // Exclude only the My Car session's linked ping (shown separately in the session sheet).
-        // Own manual pings remain visible so the creator sees their own marker on the map.
-        const allItems = currentItems.filter(
-            item => item.id !== (linkedPingIdRef.current ?? '')
-        );
-
-        // Split: community shared spots vs. paid/public (rendered individually, no stacking)
-        const communityItems = allItems.filter(item => item.type === 'free');
-        const otherItems = allItems.filter(item => item.type !== 'free');
-
-        // --- Community spots: group within 30m, stack marker for groups > 1 ---
-        const assigned = new Set<string>();
-        for (const item of communityItems) {
-            if (assigned.has(item.id)) continue;
-
-            const group: MapItem[] = [item];
-            assigned.add(item.id);
-            for (const other of communityItems) {
-                if (assigned.has(other.id)) continue;
-                if (getDistance(item.lat, item.lng, other.lat, other.lng) < 0.03) {
-                    group.push(other);
-                    assigned.add(other.id);
-                }
-            }
-
-            if (group.length === 1) {
-                const reportedMs = timestampToMillis(item.reportedAt);
-                const isScheduled = getPingPhase(item, nowMs) === 'scheduled';
-                const el = createMarkerElement(isScheduled, reportedMs);
-                const lngLat: [number, number] = [item.lng, item.lat];
-                const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom' })
-                    .setLngLat(lngLat).addTo(map);
-                marker.getElement().addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    const fresh = itemsRef.current.find(i => i.id === item.id) || item;
-                    setSpotDetailsBackStack(null);
-                    setSelectedItem(fresh);
-                    map.flyTo({ center: lngLat, zoom: 16 });
-                });
-                allMarkersRef.current[item.id] = marker;
-            } else {
-                // Centroid placement — average lat/lng of the group (explicit Number() guards against string coercion)
-                const centroidLat = group.reduce((s, i) => s + Number(i.lat), 0) / group.length;
-                const centroidLng = group.reduce((s, i) => s + Number(i.lng), 0) / group.length;
-                const centroid: [number, number] = [centroidLng, centroidLat];
-
-                const hasAvailableNow = group.some(i => {
-                    return getPingPhase(i, nowMs) === 'live';
-                });
-
-                const el = createStackMarkerElement(group.length, hasAvailableNow);
-                const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom' })
-                    .setLngLat(centroid).addTo(map);
-                marker.getElement().addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    setStackGroup(group);
-                });
-                allMarkersRef.current[item.id] = marker;
-            }
-        }
-
-        // --- Paid/public items: individual markers, no stacking ---
-        for (const item of otherItems) {
-            const reportedMs = timestampToMillis(item.reportedAt);
-            const isScheduled = getPingPhase(item, nowMs) === 'scheduled';
-            const el = createMarkerElement(isScheduled, reportedMs);
-            const lngLat: [number, number] = [item.lng, item.lat];
-            const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom' })
-                .setLngLat(lngLat).addTo(map);
-            marker.getElement().addEventListener('click', (e) => {
-                e.stopPropagation();
-                const fresh = itemsRef.current.find(i => i.id === item.id) || item;
-                setSpotDetailsBackStack(null);
-                setSelectedItem(fresh);
-                map.flyTo({ center: lngLat, zoom: 16 });
-            });
-            allMarkersRef.current[item.id] = marker;
-        }
-    }, [currentItems, savedSpot?.linkedPingId, nowMs]);
+    // Own manual Pings stay visible; only the Ping linked to My Car is left out (its session sheet shows it).
+    usePingMarkers({
+        mapRef,
+        mapReady,
+        items: currentItems,
+        linkedPingIdRef,
+        linkedPingId: savedSpot?.linkedPingId ?? null,
+        nowMs,
+        viewerId: user?.id,
+        selectedId: selectedItem?.id,
+        onOpenPing: item => {
+            setSpotDetailsBackStack(null);
+            setSelectedItem(item);
+            mapRef.current?.flyTo({ center: [item.lng, item.lat], zoom: 16 });
+        },
+        onOpenStack: setStackGroup,
+    });
 
     // Last parked location marker
     useEffect(() => {
@@ -1823,16 +1743,18 @@ export const MapView: React.FC<MapViewProps> = ({
         return () => { cancelled = true; };
     }, [selectedItem, isSpotModalOpen, pingLocationSnapshot]);
 
-    // User location marker
+    // User location marker: created once, then moved with each GPS report
     useEffect(() => {
-        if (userMarkerRef.current) userMarkerRef.current.remove();
-        if (mapRef.current && userLocation) {
-            const el = document.createElement('div');
-            el.style.zIndex = '5';
-            el.innerHTML = `<div class="relative flex items-center justify-center"><div class="absolute w-6 h-6 bg-blue-500/20 rounded-full"></div><div class="w-3.5 h-3.5 bg-blue-500 rounded-full border-2 border-white shadow-md"></div></div>`;
-            userMarkerRef.current = new mapboxgl.Marker(el).setLngLat(userLocation).addTo(mapRef.current);
+        if (!mapRef.current || !userLocation) return;
+        if (userMarkerRef.current) {
+            userMarkerRef.current.setLngLat(userLocation);
+            return;
         }
-    }, [userLocation]);
+        const el = document.createElement('div');
+        el.style.zIndex = '5';
+        el.innerHTML = `<div class="relative flex items-center justify-center"><div class="absolute w-6 h-6 bg-blue-500/20 rounded-full"></div><div class="w-3.5 h-3.5 bg-blue-500 rounded-full border-2 border-white shadow-md"></div></div>`;
+        userMarkerRef.current = new mapboxgl.Marker(el).setLngLat(userLocation).addTo(mapRef.current);
+    }, [userLocation, mapReady]);
 
     useEffect(() => {
         if (!pingError) return;
@@ -2748,7 +2670,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                     if (!mapRef.current || !userLocation) return;
                                     const dest: [number, number] = [savedSpot.lng, savedSpot.lat];
                                     activeRouteDestinationRef.current = dest;
-                                    drawRoute(mapRef.current, userLocation, dest);
+                                    drawRoute(mapRef.current, userLocation, dest, { profile: 'walking' });
                                     mapRef.current.flyTo({ center: dest, zoom: 16 });
                                     setShowSessionSheet(false);
                                 }}
@@ -3498,6 +3420,8 @@ export const MapView: React.FC<MapViewProps> = ({
                 <ParkingActivitySheet
                     destination={search.selectedDestination}
                     nowMs={nowMs}
+                    viewerId={user?.id}
+                    blockedUsers={user?.blockedUsers}
                     onExplore={() => {
                         const dest = search.selectedDestination!;
                         mapRef.current?.easeTo({
@@ -3734,25 +3658,11 @@ export const MapView: React.FC<MapViewProps> = ({
 
                 {!search.searchOpen && (
                     <div className="map-status-row md:w-full max-w-none md:max-w-[var(--shell-content-max)] mx-auto pointer-events-auto">
-                        {spotCount > 0 ? (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={handleNearbyPillClick}
-                                    aria-label={spotCount === 1 ? t('map.view_nearby_spot') : t('map.view_nearby_spots')}
-                                    className="map-status-chip is-available inline-flex items-center gap-2.5 text-[12px] font-medium cursor-pointer active:opacity-80 transition-opacity motion-reduce:transition-none"
-                                >
-                                    <div className="map-status-dot bg-emerald-400 animate-pulse motion-reduce:animate-none shrink-0" />
-                                    {spotCount === 1 ? t('map.free_spot_singular') : t('map.free_spots_plural', { count: spotCount })}
-                                    <ChevronRight size={10} className="opacity-60 shrink-0" />
-                                </button>
-                            </div>
-                        ) : mapReady && !spotData.activeSpots.find(s => s.finderId === user?.id) && (
-                            <div className="map-status-chip is-empty inline-flex items-center gap-2.5 text-[12px] font-medium">
-                                <div className="map-status-dot bg-[#9bb0c7]/80 shrink-0" />
-                                {t('map.no_spots_nearby')}
-                            </div>
-                        )}
+                        <MapActivityStatus
+                            counts={discoveryCounts}
+                            showEmpty={mapReady && spotData.feedAnswered && !hasOwnOrReservedPing}
+                            onOpenList={handleNearbyPillClick}
+                        />
                         {mapContextChip && (
                             <button
                                 type="button"
@@ -3795,11 +3705,11 @@ export const MapView: React.FC<MapViewProps> = ({
                         )}
                         <button
                             onClick={handleLocateMe}
-                            className="map-control-button pointer-events-auto flex items-center justify-center transition-all active:scale-90"
-                            title="Locate Me"
-                            aria-label="Locate Me"
+                            className="map-control-button pointer-events-auto flex items-center justify-center transition-all active:scale-90 motion-reduce:transition-none"
+                            title={t('map.locate_me')}
+                            aria-label={t('map.locate_me')}
                         >
-                            <Locate size={22} className="text-[var(--color-accent)]" />
+                            <LocateIcon />
                         </button>
                     </div>
 
