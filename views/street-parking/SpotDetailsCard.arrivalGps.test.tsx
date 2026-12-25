@@ -360,7 +360,7 @@ describe('SpotDetailsCard arrival GPS recovery', () => {
     Object.assign(window, { setInterval, clearInterval });
     const fix = (timestampMs: number) => ({ fix: { lat: myClaim.lat, lng: myClaim.lng, timestampMs }, fault: null });
     // No frozen clock: this is how the map mounts the card.
-    const { renderer, updateReading } = mount(fix(now), { arrivalNowMs: undefined });
+    const { renderer, updateReading } = mount({ fix: null, fault: null }, { arrivalNowMs: undefined });
     vi.setSystemTime(now + 500);
     updateReading(fix(now + 500));
     expect(text(renderer)).not.toContain(t('claim_flow.arrival_stale_body'));
