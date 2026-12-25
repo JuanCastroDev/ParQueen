@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Bell, ChevronDown, Clock, X } from 'lucide-react';
 import { t, useLang } from '../../../i18n';
 import { localDateStr } from '../dateUtils';
@@ -12,7 +13,7 @@ export interface ParkingRemindersProps {
   reminderEnabled: boolean;
   onToggleCleaning: () => void;
   /** The one-time move reminder on this phone, if it is running. */
-  timer: { expiresAt: number; minutesRemaining: number } | null;
+  timer: { expiresAt: number; minutesRemaining: number; alertOff?: boolean } | null;
   onStartTimer: (minutes: number) => void;
   onClearTimer: () => void;
   /** Reminders from signs the driver said are at this car are listed here. */
@@ -121,6 +122,9 @@ export const ParkingReminders: React.FC<ParkingRemindersProps> = ({
               </div>
             )}
           </div>
+          {timer && Capacitor.isNativePlatform() && (
+            <p className="p2-coverage" role="status">{t(timer.alertOff ? 'my_car.timer_alert_off' : 'scanner.reminder_delivery')}</p>
+          )}
           {signs.length > 0 && (
             <div className="pq-scan pq-scan--embed"><SignReminderList lang={lang} place="session" sessionId={sessionId} /></div>
           )}

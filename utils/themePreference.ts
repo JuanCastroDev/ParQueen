@@ -26,6 +26,15 @@ export function resolveTheme(preference: ThemePreference, phoneIsDark: boolean):
   return preference;
 }
 
+/**
+ * Android WebViews older than 140 are padded inside the system bars, so the bars sit on the native
+ * window, which is dark in both appearances (Capacitor SystemBars uses the same threshold).
+ */
+export function barsOverDarkWindow(platform: string, userAgent: string): boolean {
+  const major = /Chrome\/(\d+)/.exec(userAgent)?.[1];
+  return platform === 'android' && !!major && Number(major) < 140;
+}
+
 const phoneScheme = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   ? window.matchMedia('(prefers-color-scheme: dark)')
   : null);
@@ -42,7 +51,8 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
       else root.classList.remove('dark');
       // The system bars follow the app's appearance, not the phone's, or their icons disappear into the map.
       if (Capacitor.isNativePlatform()) {
-        void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+        const lightIcons = dark || barsOverDarkWindow(Capacitor.getPlatform(), navigator.userAgent);
+        void SystemBars.setStyle({ style: lightIcons ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
       }
     };
     apply();

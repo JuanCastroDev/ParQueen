@@ -13,15 +13,24 @@ const LATE_REMINDER_LIMIT_MS = 30 * 60 * 1000;
  * measured now, never copied from the stored setting. Returns null when the
  * cleaning began too long ago for a reminder to be useful.
  */
-function cleaningReminderBody({ street, nextCleaningMs, nowMs, fallbackMinutes }) {
-  const subject = street ? `Street cleaning on ${street}` : 'Street cleaning';
-  if (!Number.isFinite(nextCleaningMs)) return `${subject} starts in ${fallbackMinutes} minutes`;
+function cleaningReminderBody({ street, nextCleaningMs, nowMs, fallbackMinutes, lang }) {
+  const es = lang === 'es';
+  const subject = es
+    ? (street ? `Limpieza de calle en ${street}` : 'Limpieza de calle')
+    : (street ? `Street cleaning on ${street}` : 'Street cleaning');
+  const startsIn = (minutes) => (es
+    ? `${subject} empieza en ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`
+    : `${subject} starts in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);
+  if (!Number.isFinite(nextCleaningMs)) return startsIn(fallbackMinutes);
   const remainingMs = nextCleaningMs - nowMs;
   if (remainingMs <= -LATE_REMINDER_LIMIT_MS) return null;
-  if (remainingMs <= 0) return `${subject} was scheduled to start already. Check posted signs`;
-  const minutes = Math.max(1, Math.round(remainingMs / 60000));
-  return `${subject} starts in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  if (remainingMs <= 0) {
+    return es ? `${subject} ya debía haber empezado. Revisa los letreros` : `${subject} was scheduled to start already. Check posted signs`;
+  }
+  return startsIn(Math.max(1, Math.round(remainingMs / 60000)));
 }
+
+const cleaningReminderTitle = (lang) => (lang === 'es' ? 'Mueve tu carro' : 'Move Your Car');
 
 /** Whether ParQueen's suspension calendar cancels street cleaning on that New York day. */
 async function isCleaningSuspended(db, nextCleaningMs) {
@@ -36,4 +45,4 @@ async function isCleaningSuspended(db, nextCleaningMs) {
   });
 }
 
-module.exports = { LATE_REMINDER_LIMIT_MS, cleaningReminderBody, isCleaningSuspended };
+module.exports = { LATE_REMINDER_LIMIT_MS, cleaningReminderBody, cleaningReminderTitle, isCleaningSuspended };

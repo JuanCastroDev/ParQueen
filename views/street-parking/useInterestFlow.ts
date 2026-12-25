@@ -229,7 +229,19 @@ export function useInterestFlow({
                         delayed: { title: t('claim_toast.small_delay'), variant: 'info' },
                     };
                     const meta = notifMeta[data.type] ?? { title: t('claim_toast.update'), variant: 'info' as const };
-                    setDriverNotification(data.message);
+                    const bodies: Record<string, string> = {
+                        cancelled: t('claim_toast.body_cancelled'),
+                        claimer_cancelled: t('claim_toast.body_claimer_cancelled'),
+                        owner_leaving_now: t('claim_toast.body_owner_leaving'),
+                        scheduled_claim_auto_released: t('claim_toast.body_released'),
+                        scheduled_claim_released_owner: t('claim_toast.body_released_owner'),
+                        delayed: t('claim_toast.body_delayed'),
+                        handoff_success: t('claim_toast.body_handoff_success'),
+                        nearby_spot: t('claim_toast.body_nearby'),
+                        scheduled_claim_reminder: t('claim_toast.body_reminder'),
+                    };
+                    const body = bodies[data.type] ?? data.message;
+                    setDriverNotification(body);
                     setDriverNotifTitle(meta.title);
                     setDriverNotifVariant(meta.variant);
                     setTimeout(() => { setDriverNotification(null); setDriverNotifTitle(null); }, 5000);
@@ -258,7 +270,7 @@ export function useInterestFlow({
                         setSelectedItem(null);
                     }
                     if (data.type === 'handoff_success') {
-                        setFinderToast(data.message);
+                        setFinderToast(body);
                         setFinderToastTitle(t('claim_toast.confirmed'));
                         setFinderToastVariant('success');
                         setTimeout(() => setFinderToast(null), 6000);
