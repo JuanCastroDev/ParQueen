@@ -8,4 +8,15 @@ describe('My Car visible copy is translated', () => {
     expect(view).not.toContain('<span>Navigate</span>');
     expect(view).not.toMatch(/pq-mycar-remind-on" aria-hidden="true">On</);
   });
+
+  it('has no hard-coded English on the reminder tiles', () => {
+    expect(view).not.toMatch(/>\s*Cleaning alert\s*</);
+    expect(view).not.toMatch(/>\s*Move reminder\s*</);
+    expect(view).not.toContain('m left</>');
+  });
+
+  it('translates the cleaning note and keeps the custom time readable in light theme', () => {
+    expect(view).not.toContain('We\'ll remind you');
+    expect(view).not.toContain('font-semibold text-white text-center focus:outline-none');
+  });
 });
