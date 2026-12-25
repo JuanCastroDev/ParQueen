@@ -7,8 +7,10 @@ import {
   StreetRuleDoc, SuspensionDoc, SafeUntilResult, CleaningSchedule,
 } from '../../utils/streetIntelligence';
 import {
-  formatMeterWindowLabel, formatMeterStatus, formatMaxStay, MeterWindow,
+  formatMeterWindowLabel, formatMeterStatus, formatMaxStay, formatRestrictionEnd, MeterWindow,
 } from '../../utils/streetIntelMeter';
+import { formatNYCDateTime } from '../../utils/streetIntelLocale';
+import { ruleEvidenceLabelKey } from '../../utils/streetIntelEvidence';
 import {
   classifyStreetIntelligence,
   StreetIntelligencePresentation,
@@ -37,16 +39,6 @@ export interface StreetIntelligenceCardResult {
   nextCleaningAt: Date | null;
 }
 
-const fmtSafeUntil = (d: Date) => {
-  const day = d.toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' });
-  const time = fmtNYCTime(d);
-  return `${day} at ${time}`;
-};
-
-const fmtNYCTime = (d: Date) => d.toLocaleTimeString('en-US', {
-  timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit',
-});
-
 export const StreetIntelligenceUnavailableCard = () => (
   <div className="pq-mycar-intel-unavailable">
     <div className="pq-mycar-intel-street">
@@ -65,6 +57,10 @@ const SIDE_KEY_MAP: Record<string, string> = {
   West: 'street_intel.side_west',
   even: 'street_intel.side_even',
   odd: 'street_intel.side_odd',
+  Northeast: 'street_intel.side_northeast',
+  Southeast: 'street_intel.side_southeast',
+  Southwest: 'street_intel.side_southwest',
+  Northwest: 'street_intel.side_northwest',
 };
 
 export const StreetIntelligenceCard = ({
@@ -94,7 +90,7 @@ export const StreetIntelligenceCard = ({
   const [cleaningWindows, setCleaningWindows] = useState<CleaningSchedule[]>([]);
   const [availableSides, setAvailableSides] = useState<string[]>([]);
   const [presentation, setPresentation] = useState<StreetIntelligencePresentation>({
-    state: 'unknown', source: null, lastSourceSync: null, reasons: [],
+    state: 'unknown', source: null, sources: [], lastSourceSync: null, reasons: [],
   });
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -187,7 +183,7 @@ export const StreetIntelligenceCard = ({
     setRestrictionWindows([]);
     setTimeLimitedWindows([]);
     setCleaningWindows([]);
-    setPresentation({ state: 'unknown', source: null, lastSourceSync: null, reasons: [] });
+    setPresentation({ state: 'unknown', source: null, sources: [], lastSourceSync: null, reasons: [] });
     unavailable();
 
     const load = async () => {
@@ -431,7 +427,7 @@ export const StreetIntelligenceCard = ({
   const sideHeader = drivingSide === 'left' || drivingSide === 'right'
     ? `${streetName} · ${t(drivingSide === 'right' ? 'street_intel.parked_right' : 'street_intel.parked_left')}`
     : diagonalSide
-      ? `${streetName} · ${effectiveSide}`
+      ? `${streetName} · ${effectiveSideLabel}`
       : streetName;
   const sideMeters = meterWindows.filter(window => !window.side || window.side === effectiveSide);
   const sideRestrictions = restrictionWindows.filter(window => !window.side || window.side === effectiveSide);
@@ -581,7 +577,9 @@ export const StreetIntelligenceCard = ({
               {result.restrictionKind && result.restrictionKind !== 'streetCleaning'
                   ? (result.anytime
                     ? `${kindTitle(result.restrictionKind)} · ${t('street_intel.anytime')}`
-                    : t('street_intel.until', { time: result.safeUntil ? fmtNYCTime(result.safeUntil) : '' }))
+                    : (result.safeUntil
+                      ? t('street_intel.until', { time: formatRestrictionEnd(result.safeUntil, new Date()) })
+                      : t('street_intel.end_unverified')))
                   : t('street_intel.active_now_body')}
             </p>
           </div>
@@ -596,7 +594,7 @@ export const StreetIntelligenceCard = ({
               {t('street_intel.next_posted_restriction')}
             </p>
             <p className={`pq-mycar-intel-datetime ${datetimeTone}`}>
-              {result.safeUntil ? fmtSafeUntil(result.safeUntil) : `${result.nextDay} ${result.nextTime}`}
+              {result.safeUntil ? formatNYCDateTime(result.safeUntil) : `${result.nextDay} ${result.nextTime}`}
             </p>
           </div>
         </div>
@@ -615,7 +613,7 @@ export const StreetIntelligenceCard = ({
       {cleaningDetails}
       {timeLimitDetails}
       {meterDetails}
-      <p className="pq-mycar-intel-reason">{t('street_intel.coverage_disclosure')}</p>
+      <p className="pq-mycar-intel-reason">{t(ruleEvidenceLabelKey(presentation.sources))} {t('street_intel.coverage_disclosure')}</p>
 
       {debugBlock}
     </div>
