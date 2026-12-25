@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Clock, Info, Timer, XCircle, CheckCircle2 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { Clock, ExternalLink, Info, Map as MapIcon, Navigation, Timer, XCircle, CheckCircle2 } from 'lucide-react';
 import { derivePingLifecycle, timestampToMillis } from '../../../utils/pingLifecycle';
 import { getDistance } from '../utils';
 import { ArrivalGpsConfirm } from '../ArrivalGpsConfirm';
@@ -9,6 +10,7 @@ import {
     agoText, claimWindowMinutes, distText, driverNameOf, ft, fmtTime, scheduledHold,
     spotAddressOf, timerText, titleText, vehicleText,
 } from './format';
+import { mapsChoices, type MapsPlatform } from './maps';
 import { Btn, ErrorNote, Note, Person, Status } from './parts';
 
 /** The driver's side of a Ping: details, claim, reservation, on the way, cancel and ended states. */
@@ -183,7 +185,43 @@ function CancelConfirm({ title, body, keepLabel, withReason, disabled, canceling
     );
 }
 
+const MAPS_LABEL = { apple: () => 'Apple Maps', google: () => 'Google Maps', other: () => ft('maps_other') };
+
+/** Choosing where the directions open. The claim stays here and waits in the claim bar. */
+function MapsChoices({ spot, onOpened, onBack }: { spot: any; onOpened?: () => void; onBack: () => void }) {
+    const choices = mapsChoices(
+        Capacitor.getPlatform() as MapsPlatform,
+        typeof navigator === 'undefined' ? '' : navigator.userAgent,
+        spot.lat,
+        spot.lng,
+    );
+    return (
+        <div className="pqf pqf-sheet">
+            <h2 className="pqf-title is-sheet">{ft('maps_title')}</h2>
+            <p className="pqf-sub">{ft('maps_body', { address: spotAddressOf(spot) })}</p>
+            <div className="pqf-list pqf-gap">
+                {choices.map(choice => (
+                    <button
+                        key={choice.id}
+                        type="button"
+                        className="pqf-choice pqf-app"
+                        onClick={() => {
+                            window.open(choice.url, '_blank', 'noopener');
+                            onBack();
+                            onOpened?.();
+                        }}
+                    >
+                        <MapIcon size={20} aria-hidden="true" /><b>{MAPS_LABEL[choice.id]()}</b><ExternalLink size={17} aria-hidden="true" />
+                    </button>
+                ))}
+            </div>
+            <div className="pqf-actions"><Btn kind="secondary" onClick={onBack}>{ft('cancel')}</Btn></div>
+        </div>
+    );
+}
+
 interface OnTheWayProps extends ClaimerProps {
+    onOpenedMaps?: () => void;
     arriving: boolean;
     isWithinArrivalRange: boolean;
     arrivalLocation?: ArrivalLocationReading;
@@ -204,10 +242,11 @@ function useSecondClock(): number {
 
 export function OnTheWay({
     spot, userLocation, disabled, canceling, error, onMessageUser, onCancel, arriving, isWithinArrivalRange,
-    arrivalLocation, arrivalLocationRetrying, arrivalNowMs, onRetryArrivalLocation, onArrival,
+    arrivalLocation, arrivalLocationRetrying, arrivalNowMs, onRetryArrivalLocation, onArrival, onOpenedMaps,
 }: OnTheWayProps) {
     useLang();
     const [confirming, setConfirming] = useState(false);
+    const [choosingMaps, setChoosingMaps] = useState(false);
     const now = useSecondClock();
     const endsMs = timestampToMillis(spot.interestExpiresAt);
     const km = distanceKmOf(spot, userLocation);
@@ -228,6 +267,17 @@ export function OnTheWay({
             />
         );
     }
+
+    if (choosingMaps) {
+        return <MapsChoices spot={spot} onOpened={onOpenedMaps} onBack={() => setChoosingMaps(false)} />;
+    }
+
+    // Driving hierarchy B: Navigate and I've arrived keep their places; only the emphasis moves.
+    const navigate = (emphasis: 'primary' | 'secondary') => (
+        <Btn kind={emphasis} onClick={() => setChoosingMaps(true)}>
+            <Navigation size={18} aria-hidden="true" />{ft('navigate')}
+        </Btn>
+    );
 
     return (
         <div className="pqf pqf-sheet">
@@ -259,13 +309,17 @@ export function OnTheWay({
                         retrying={arrivalLocationRetrying}
                         onArrival={onArrival}
                         onRetry={onRetryArrivalLocation}
+                        navigate={navigate}
                     />
                 ) : (
-                    <Btn onClick={onArrival} busy={arriving} disabled={!isWithinArrivalRange || disabled}>
-                        {isWithinArrivalRange || km === null
-                            ? t('claim_flow.ive_arrived')
-                            : t('claim_flow.dist_away', { dist: distText(km) })}
-                    </Btn>
+                    <div className="pqf-row2 is-drive">
+                        {navigate(isWithinArrivalRange ? 'secondary' : 'primary')}
+                        <Btn kind={isWithinArrivalRange ? 'primary' : 'secondary'} onClick={onArrival} busy={arriving} disabled={!isWithinArrivalRange || disabled}>
+                            {isWithinArrivalRange || km === null
+                                ? t('claim_flow.ive_arrived')
+                                : t('claim_flow.dist_away', { dist: distText(km) })}
+                        </Btn>
+                    </div>
                 )}
                 <Btn kind="link" className="is-cancel" disabled={disabled} onClick={() => setConfirming(true)}>
                     {ft('cancel_claim')}
@@ -375,6 +429,24 @@ export function ClaimEnded({ ended, onDone }: { ended: EndedClaim; onDone: () =>
                 </p>
             </div>
             <div className="pqf-actions"><Btn onClick={onDone}>{ft('done')}</Btn></div>
+        </div>
+    );
+}
+
+/** The "No luck" answer is saved and nothing else happened on the driver's behalf. */
+export function NoLuckRecorded({ finderName, onFindAnother, onDone }: { finderName: string; onFindAnother: () => void; onDone: () => void }) {
+    useLang();
+    return (
+        <div className="pqf pqf-sheet">
+            <div className="pqf-done" role="status">
+                <span className="pqf-done-icon is-muted"><CheckCircle2 size={28} aria-hidden="true" /></span>
+                <h2>{ft('recorded_title')}</h2>
+                <p>{ft('recorded_body', { name: driverNameOf(finderName) })}</p>
+            </div>
+            <div className="pqf-actions">
+                <Btn onClick={onFindAnother}>{ft('find_another')}</Btn>
+                <Btn kind="secondary" onClick={onDone}>{ft('done')}</Btn>
+            </div>
         </div>
     );
 }

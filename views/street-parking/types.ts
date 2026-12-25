@@ -49,6 +49,8 @@ export interface MapViewProps {
     user: any;
     setView: (view: AppView) => void;
     onMessageUser: (userId: string, context: string, returnSpotId?: string) => void;
+    /** The driver's live claim, read once for the whole app. */
+    myClaim?: import('./finder/useMyClaim').MyClaimState;
     pendingSpotId?: string | null;
     onPendingSpotConsumed?: () => void;
     onPendingSpotUnavailable?: () => void;

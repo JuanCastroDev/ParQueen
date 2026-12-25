@@ -227,3 +227,39 @@ html.dark .pqf-parked { background: linear-gradient(180deg, transparent 0%, rgba
   .pqf .pqf-mark .ping-ring { opacity: .35; }
   .pqf .pqf-row2 .pqf-btn { transition: none; }
 }
+
+/* Driving: Navigate beside I've arrived, the maps choices and the arrival states. */
+.pqf .pqf-actions > .pqf-row2 { margin-top: 0; }
+.pqf .pqf-stack { display: grid; gap: 10px; }
+.pqf .pqf-stack .pqf-note { margin: 0; }
+.pqf .pqf-stack > .pqf-btn.is-link { justify-self: center; }
+.pqf .pqf-choice.pqf-app b { flex: 1; font-weight: 600; }
+.pqf .pqf-choice.pqf-app svg { flex: 0 0 auto; color: var(--f-accent-text); }
+
+/* The persistent claim bar (approved P7). */
+.pqf.pqf-claimbar-wrap { display: flex; justify-content: center; width: 100%; pointer-events: none; }
+.pqf .pqf-claimbar { position: relative; overflow: hidden; pointer-events: auto; display: flex; align-items: center; gap: 12px; width: 100%; max-width: 398px; min-height: 64px; padding: 10px 12px 10px 14px;
+  border: 1px solid var(--f-line); border-radius: 18px; background: var(--f-sheet); box-shadow: var(--f-float); color: var(--f-text); text-align: left; }
+.pqf button.pqf-claimbar { cursor: pointer; }
+.pqf .pqf-claimbar-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 13px; color: #fff; background: #1462dc linear-gradient(180deg, #1f6ff0, #0a56cc); }
+.pqf .pqf-claimbar-icon.is-up { background: #92600b; }
+.pqf .pqf-claimbar-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pqf .pqf-claimbar-text b { font-size: 15.5px; line-height: 20px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pqf .pqf-claimbar-text span { font-size: 13.5px; line-height: 18px; color: var(--f-muted); }
+.pqf .pqf-claimbar-go { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 12px; border-radius: 12px; background: var(--f-accent-soft); color: var(--f-accent-text); font-size: 14.5px; font-weight: 650; }
+.pqf .pqf-claimbar-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--f-accent); transform-origin: 0 50%; }
+/* Over Nearby and Messages, which have no map column to sit in. */
+.pqf.pqf-claimbar-wrap.is-over-nav { position: fixed; left: 0; right: 0; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 44; padding: 0 16px; }
+.pqf.pqf-claimbar-wrap.is-top { position: fixed; left: 0; right: 0; top: calc(64px + env(safe-area-inset-top)); z-index: 44; padding: 0 16px; }
+/* On the map it sits just above the navigation, and the other floating controls move up. */
+.mobile-map-controls .pqf.pqf-claimbar-wrap.map-bottom-claim { position: fixed; left: 0; right: 0; bottom: calc(var(--mobile-primary-nav-space, 88px) + 12px); z-index: 35; width: auto; padding: 0 16px; }
+.mobile-map-controls:has(.map-bottom-claim) .map-secondary-controls.map-secondary-controls { bottom: calc(var(--mobile-primary-nav-space, 88px) + 88px); }
+.mobile-map-controls:has(.map-bottom-claim) :is(.handoff-action-card, .map-timer-chip).pointer-events-auto { bottom: calc(var(--mobile-primary-nav-space, 88px) + 96px); }
+.pqf .pqf-error.is-block { display: grid; gap: 10px; margin-top: 14px; }
+.pqf .pqf-error.is-block p { margin: 0; }
+/* Spot rows keep the feed's test hooks; their older card styling does not apply here. */
+.pqf .pqf-card.pq-ping-card { position: relative; border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+.pqf .pqf-card.pq-ping-card::before { content: none; }
+.pqf .pqf-card.pq-ping-card:disabled { cursor: default; opacity: .62; }
+.pqf .pqf-card-text .pq-ping-status--urgent { color: var(--f-warn); background: none; border: 0; }
+.pqf.pqf-nearby { width: 100%; max-width: 448px; margin: 0 auto; padding: 0 16px 40px; }

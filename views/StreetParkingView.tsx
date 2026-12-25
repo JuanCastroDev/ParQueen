@@ -81,7 +81,10 @@ import { BottomSheet } from './street-parking/BottomSheet';
 import { HandoffFlow } from './street-parking/HandoffFlow';
 import { FinishHandoffChip } from './street-parking/FinishHandoffChip';
 import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
-import { ClaimEnded } from './street-parking/finder/DriverSheets';
+import { ClaimEnded, NoLuckRecorded } from './street-parking/finder/DriverSheets';
+import type { ParkedSave } from './street-parking/finder/ParkedScreen';
+import { SpotSections } from './street-parking/finder/SpotList';
+import { ClaimBar } from './street-parking/finder/ClaimBar';
 import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
 import { StreetIntelligenceCard } from './street-parking/StreetIntelligenceCard';
@@ -144,6 +147,7 @@ export const MapView: React.FC<MapViewProps> = ({
     user,
     setView,
     onMessageUser,
+    myClaim,
     pendingSpotId,
     onPendingSpotConsumed,
     onPendingSpotUnavailable,
@@ -1106,12 +1110,8 @@ export const MapView: React.FC<MapViewProps> = ({
     };
 
     // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates
-    const saveMySpotFromCoords = async (lat: number, lng: number, address: string) => {
-        if (!user) return;
-        if (savedSpotSession.restore()) {
-            setShowSessionSheet(true);
-            return;
-        }
+    const saveMySpotFromCoords = (lat: number, lng: number, address: string): boolean => {
+        if (!user) return false;
         const epoch = ++spotEpochRef.current;
         const resolvingSpot: SavedSpot = {
             ownerUid: user.id,
@@ -1134,15 +1134,45 @@ export const MapView: React.FC<MapViewProps> = ({
             sideConfidence: 'unknown',
             confirmedParkingSide: null,
         };
-        if (!savedSpotSession.create(resolvingSpot)) return;
-        setShowSessionSheet(true);
-        let response: CanonicalCurbResponse;
-        try {
-            response = await requestCanonicalCurb(lat, lng, undefined, false);
-        } catch {
-            response = { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' };
+        if (!savedSpotSession.create(resolvingSpot)) return false;
+        void (async () => {
+            let response: CanonicalCurbResponse;
+            try {
+                response = await requestCanonicalCurb(lat, lng, undefined, false);
+            } catch {
+                response = { protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' };
+            }
+            commitSpotIfCurrent(epoch, resolvingSpot.sessionId, canonicalResponseFields(response));
+        })();
+        return true;
+    };
+
+    // P10: the handoff is already recorded. Saving the private parking location is a
+    // separate step with its own retry, which never repeats the outcome or the Crown.
+    const [parkedSave, setParkedSave] = useState<ParkedSave>(null);
+    const saveParkedLocation = () => {
+        const coords = interestFlow.handoffSpotCoords;
+        if (!coords) return;
+        const current = savedSpotSession.restore();
+        if (current && (current.lat !== coords.lat || current.lng !== coords.lng)) {
+            setParkedSave(null); // an earlier parking session is still open; it is left alone
+            return;
         }
-        commitSpotIfCurrent(epoch, resolvingSpot.sessionId, canonicalResponseFields(response));
+        const created = current ? savedSpotSession.create(current) : saveMySpotFromCoords(coords.lat, coords.lng, coords.address);
+        setParkedSave(created && savedSpotSession.persisted() ? 'saved' : 'failed');
+    };
+    useEffect(() => {
+        if (interestFlow.handoffStep === 'celebration') {
+            setSelectedItem(null); // the claim is over: its sheet must not cover this screen
+            saveParkedLocation();
+        } else setParkedSave(null);
+    }, [interestFlow.handoffStep]);
+
+    /** "No luck" was recorded: the name of the driver who will see it. */
+    const [noLuckRecorded, setNoLuckRecorded] = useState<string | null>(null);
+    const submitFailure = async (submit: () => unknown) => {
+        const name = interestFlow.handoffFinderName;
+        if (await submit() === true) setNoLuckRecorded(name ?? '');
     };
 
     const [curbSelectionLoading, setCurbSelectionLoading] = useState(false);
@@ -2256,6 +2286,25 @@ export const MapView: React.FC<MapViewProps> = ({
         }
     };
 
+    // The claim bar: show the claim's own sheet again, with the driving route to it.
+    const openMyClaim = (spotId: string) => {
+        const item = spotData.freeSpots.find(s => s.id === spotId);
+        if (!item) return;
+        setSelectedItem(item);
+        if (!mapRef.current) return;
+        const destination: [number, number] = [item.lng, item.lat];
+        mapRef.current.flyTo({ center: destination, zoom: 16, duration: 800 });
+        if (userLocation) {
+            activeRouteDestinationRef.current = destination;
+            drawRoute(mapRef.current, userLocation, destination);
+        }
+    };
+
+    // Once its sheet has been seen, a claim is no longer "restored" or "back from Maps".
+    useEffect(() => {
+        if (myClaim?.claim && selectedItem?.id === myClaim.claim.spotId) myClaim.markOpened();
+    }, [selectedItem?.id, myClaim?.claim?.spotId]);
+
     const handleDeletePing = () => {
         const spotToDelete = selectedItem || (spotData.activeSpots.length > 0 ? spotData.activeSpots[0] : null);
         if (!user || !spotToDelete) return;
@@ -2610,15 +2659,18 @@ export const MapView: React.FC<MapViewProps> = ({
 
     return (
         <div className="sp-page">
-            <ActiveClaimRecovery
-                claims={interestFlow.recoveredClaims}
-                error={interestFlow.recoveryError}
-                ack={interestFlow.recoveryAck}
-                releasing={interestFlow.cancelingClaim}
-                onInspect={interestFlow.inspectRecoveredClaim}
-                onRelease={interestFlow.releaseRecoveredClaim}
-                onDismissAck={interestFlow.dismissRecoveryAck}
-            />
+            {/* The claim bar is the way back to a claim. This stands in only when the live claim cannot be read. */}
+            {(!myClaim || myClaim.failed) && (
+                <ActiveClaimRecovery
+                    claims={interestFlow.recoveredClaims}
+                    error={interestFlow.recoveryError}
+                    ack={interestFlow.recoveryAck}
+                    releasing={interestFlow.cancelingClaim}
+                    onInspect={interestFlow.inspectRecoveredClaim}
+                    onRelease={interestFlow.releaseRecoveredClaim}
+                    onDismissAck={interestFlow.dismissRecoveryAck}
+                />
+            )}
             <SpotModal
                 isOpen={isSpotModalOpen}
                 onClose={() => {
@@ -2664,6 +2716,10 @@ export const MapView: React.FC<MapViewProps> = ({
                     onOwnerLeaveNow={() => interestFlow.handleOwnerLeaveNow()}
                     onEditSpot={(spot) => { setSelectedItem(spot); setSpotModalOpen(true); }}
                     onDeletePing={handleDeletePing}
+                    onOpenedMaps={() => {
+                        setSelectedItem(null);
+                        myClaim?.markMaps();
+                    }}
                     ownStop={{
                         open: showDeleteConfirm,
                         busy: isDeletingPing,
@@ -2928,125 +2984,79 @@ export const MapView: React.FC<MapViewProps> = ({
                 }}
             />
 
-            {/* Post-arrival handoff flow. Dismiss hides this sheet only. */}
-            <BottomSheet isOpen={interestFlow.handoffStep !== null} ariaLabel="Handoff" onClose={() => {
-                const wasCelebration = interestFlow.handoffStep === 'celebration';
-                const coords = interestFlow.handoffSpotCoords;
-                interestFlow.handleSkipDeparture();
-                if (wasCelebration) {
-                    if (!savedSpot && coords) saveMySpotFromCoords(coords.lat, coords.lng, coords.address);
-                    else setShowSessionSheet(true);
-                }
-            }}>
-                {interestFlow.handoffStep && (
+            {/* Post-arrival handoff flow. Dismiss hides this only. */}
+            {(() => {
+                const step = interestFlow.handoffStep;
+                const flow = step && (
                     <HandoffFlow
-                        step={interestFlow.handoffStep}
+                        step={step}
                         finderName={interestFlow.handoffFinderName}
+                        address={step === 'celebration' ? interestFlow.handoffSpotCoords?.address : interestFlow.handoffAddress}
                         onOutcome={interestFlow.handleHandoffOutcome}
-                        onFailureReason={interestFlow.handleFailureReason}
+                        onFailureReason={reason => submitFailure(() => interestFlow.handleFailureReason(reason))}
                         submitError={interestFlow.handoffSubmitError}
                         submitting={interestFlow.handoffSubmitting}
-                        onRetry={interestFlow.retryTerminalHandoff}
-                        onSetTimer={(minutes) => parkingTimer.startTimer(minutes, interestFlow.handoffAddress)}
-                        onSkip={() => {
-                            const wasCelebration = interestFlow.handoffStep === 'celebration';
-                            const coords = interestFlow.handoffSpotCoords;
+                        onRetry={() => submitFailure(interestFlow.retryTerminalHandoff)}
+                        onSkip={interestFlow.handleSkipDeparture}
+                        save={parkedSave}
+                        onRetrySave={saveParkedLocation}
+                        onManage={() => {
                             interestFlow.handleSkipDeparture();
-                            if (wasCelebration) {
-                                if (!savedSpot && coords) saveMySpotFromCoords(coords.lat, coords.lng, coords.address);
-                                else setShowSessionSheet(true);
-                            }
+                            setShowSessionSheet(true);
                         }}
+                    />
+                );
+                if (step === 'celebration') return flow;
+                return (
+                    <BottomSheet isOpen={step !== null} ariaLabel={t('finder.outcome_label')} onClose={interestFlow.handleSkipDeparture}>
+                        {flow}
+                    </BottomSheet>
+                );
+            })()}
+
+            <BottomSheet isOpen={noLuckRecorded !== null} ariaLabel={t('finder.outcome_label')} onClose={() => setNoLuckRecorded(null)}>
+                {noLuckRecorded !== null && (
+                    <NoLuckRecorded
+                        finderName={noLuckRecorded}
+                        onFindAnother={() => { setNoLuckRecorded(null); setView(AppView.NOTIFICATIONS); }}
+                        onDone={() => setNoLuckRecorded(null)}
                     />
                 )}
             </BottomSheet>
 
             {/* Spot stack sheet — multiple community shared spots nearby */}
-            <BottomSheet isOpen={!!stackGroup} ariaLabel="Nearby pings" onClose={() => { setStackGroup(null); setNearbyPillSheet(false); }}>
+            <BottomSheet isOpen={!!stackGroup} ariaLabel={t('finder.list_label')} onClose={() => { setStackGroup(null); setNearbyPillSheet(false); }}>
                 {stackGroup && (() => {
-                    const nowMs2 = nowMs;
-                    const origin2: [number, number] = userLocation ?? (() => {
+                    const origin: [number, number] = userLocation ?? (() => {
                         const c = mapRef.current?.getCenter();
                         return c ? [c.lng, c.lat] : null;
                     })() ?? [stackGroup[0].lng, stackGroup[0].lat];
-                    const distLabel = (item: MapItem) => {
-                        const km = getDistance(origin2[1], origin2[0], item.lat, item.lng);
-                        if (km < 0.5) return `${Math.round(km * 3280.84)} ft away`;
-                        return `${(km * 0.621371).toFixed(1)} mi away`;
-                    };
-                    const getSpotMeta = (item: MapItem) => {
-                        const ms = timestampToMillis(item.reportedAt);
-                        const isScheduled = getPingPhase(item, nowMs2) === 'scheduled';
-                        let statusLabel: string;
-                        if (isScheduled) {
-                            const d = new Date(ms);
-                            const h = d.getHours() % 12 || 12;
-                            const m = String(d.getMinutes()).padStart(2, '0');
-                            const ampm = d.getHours() >= 12 ? 'PM' : 'AM';
-                            statusLabel = t('map.leaving_at_time', { time: `${h}:${m} ${ampm}` });
-                        } else {
-                            statusLabel = t('spot_details.leaving_now');
-                        }
-                        const expiresMs = timestampToMillis(item.expiresAt);
-                        const expiryMin = !isScheduled && expiresMs > nowMs2 ? Math.round((expiresMs - nowMs2) / 60000) : 0;
-                        const address = item.address || item.title || t('map.nearby_shared_spot');
-                        return { statusLabel, isScheduled, address, expiryMin };
-                    };
-                    const title = nearbyPillSheet ? t('map.nearby_spots_title') : t('map.pings_nearby', { count: stackGroup.length });
-                    const subtitle = nearbyPillSheet ? t('map.nearby_spots_subtitle') : t('map.choose_spot');
                     return (
-                        <div>
-                            <p className="text-base font-bold text-[var(--color-text)] mb-0.5">{title}</p>
-                            <p className="text-xs text-[var(--color-text-secondary)] mb-4">{subtitle}</p>
-                            <div className="flex flex-col gap-2">
-                                {stackGroup.map(item => {
-                                    const { statusLabel, isScheduled, address, expiryMin } = getSpotMeta(item);
-                                    const isOwnSpot = item.finderId === user?.id;
-                                    if (isOwnSpot) {
-                                        return (
-                                            <div
-                                                key={item.id}
-                                                aria-disabled="true"
-                                                className="flex items-start gap-3 w-full px-4 py-3.5 rounded-2xl bg-[var(--color-card)] border border-[var(--color-border)] opacity-50 cursor-default"
-                                            >
-                                                <div className="w-2 h-2 rounded-full shrink-0 mt-1 bg-[var(--color-text-secondary)]" />
-                                                <div className="flex-1 min-w-0">
-                                                    <p className="text-sm font-semibold text-[var(--color-text)]">{t('map.your_spot')}</p>
-                                                    <p className="text-xs text-[var(--color-text-secondary)] truncate">{t('map.your_ping_label')}</p>
-                                                </div>
-                                            </div>
-                                        );
+                        <div className="pqf pqf-sheet">
+                            <h2 className="pqf-title is-sheet">
+                                {nearbyPillSheet ? t('finder.list_label') : t('finder.stack_title', { count: stackGroup.length })}
+                            </h2>
+                            {!nearbyPillSheet && <p className="pqf-sub">{t('finder.stack_body')}</p>}
+                            <SpotSections
+                                spots={stackGroup}
+                                origin={[origin[1], origin[0]]}
+                                nowMs={nowMs}
+                                viewerId={user?.id}
+                                onOpen={item => {
+                                    const fresh = itemsRef.current.find(i => i.id === item.id);
+                                    if (!fresh) {
+                                        setPillToast(t('map.spot_no_longer_available'));
+                                        setStackGroup(null);
+                                        setNearbyPillSheet(false);
+                                        return;
                                     }
-                                    return (
-                                        <button
-                                            key={item.id}
-                                            onClick={() => {
-                                                const fresh = itemsRef.current.find(i => i.id === item.id);
-                                                if (!fresh) {
-                                                    setPillToast(t('map.spot_no_longer_available'));
-                                                    setStackGroup(null);
-                                                    setNearbyPillSheet(false);
-                                                    return;
-                                                }
-                                                setStackGroup(null);
-                                                setNearbyPillSheet(false);
-                                                mapRef.current?.flyTo({ center: [fresh.lng, fresh.lat], zoom: 17, duration: 800 });
-                                                setSpotDetailsBackStack(stackGroup);
-                                                setSelectedItem(fresh);
-                                            }}
-                                            className="flex items-start gap-3 w-full px-4 py-3.5 rounded-2xl bg-[var(--color-card)] border border-[var(--color-border)] text-left hover:border-[#1e75ff]/40 transition-all active:scale-[0.98]"
-                                        >
-                                            <div className={`w-2 h-2 rounded-full shrink-0 mt-1 ${isScheduled ? 'bg-yellow-400' : 'bg-emerald-400'}`} />
-                                            <div className="flex-1 min-w-0">
-                                                <p className="text-sm font-semibold text-[var(--color-text)]">{statusLabel}</p>
-                                                <p className="text-xs text-[var(--color-text-secondary)] truncate">{address}</p>
-                                                <p className="text-xs text-[var(--color-text-secondary)]">{distLabel(item)}{expiryMin > 0 ? ` · ${t('map.expires_in_min', { min: expiryMin })}` : ''}</p>
-                                            </div>
-                                            <span className="text-[var(--color-text-secondary)] text-xs mt-0.5">›</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
+                                    setStackGroup(null);
+                                    setNearbyPillSheet(false);
+                                    mapRef.current?.flyTo({ center: [fresh.lng, fresh.lat], zoom: 17, duration: 800 });
+                                    setSpotDetailsBackStack(stackGroup);
+                                    setSelectedItem(fresh);
+                                }}
+                            />
                         </div>
                     );
                 })()}
@@ -3309,6 +3319,10 @@ export const MapView: React.FC<MapViewProps> = ({
                             <LocateIcon />
                         </button>
                     </div>
+
+                    {showPrimaryNavigation && myClaim?.claim && selectedItem?.id !== myClaim.claim.spotId && !interestFlow.handoffStep && (
+                        <ClaimBar className="map-bottom-claim" state={myClaim} onOpen={openMyClaim} />
+                    )}
 
                     {/* Durable handoff recovery stays reachable even after occupied Pings leave the public map feed. */}
                     {handoffRecoveryCardRendered && (

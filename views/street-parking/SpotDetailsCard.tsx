@@ -21,6 +21,8 @@ interface SpotDetailsCardProps {
     onDeletePing: () => void;
     /** The inline Stop sharing confirmation for the viewer's own Ping. */
     ownStop?: Omit<OwnPingStop, 'onRequest'>;
+    /** The driver left for an outside maps app; the sheet steps aside for the claim bar. */
+    onOpenedMaps?: () => void;
     onArrival: () => void;
     onCancelByFinder: (reason: string) => void | Promise<void>;
     onCancelByClaimer: (reason: string) => void;
@@ -47,7 +49,7 @@ interface SpotDetailsCardProps {
 export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
     selectedItem, freeSpots, user, userLocation, spotAddress,
     onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow,
-    onEditSpot, onDeletePing, ownStop, onArrival,
+    onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival,
     onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, nowMs = Date.now(),
@@ -66,7 +68,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
                     <span>{backLabel ?? 'Back'}</span>
                 </button>
             )}
-            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, ownStop, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, nowMs }} />
+            <SpotDetailsCardInner {...{ selectedItem, freeSpots, user, userLocation, spotAddress, onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow, onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival, onCancelByFinder, onCancelByClaimer, cancelingClaim, claiming, arriving, onMessageUser, interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation, arrivalLocationRetrying, arrivalNowMs, maxEtaMinutes, nowMs }} />
         </>
     );
 };
@@ -74,7 +76,7 @@ export const SpotDetailsCard: React.FC<SpotDetailsCardProps> = ({
 const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'onBack'>> = ({
     selectedItem, freeSpots, user, userLocation, spotAddress,
     onHeadingThere, onScheduledClaim, onCommitToHeading, onOwnerLeaveNow,
-    onEditSpot, onDeletePing, ownStop, onArrival,
+    onEditSpot, onDeletePing, ownStop, onOpenedMaps, onArrival,
     onCancelByFinder, onCancelByClaimer, cancelingClaim = false, claiming = false, arriving = false, onMessageUser,
     interestError, estDriveMinutes, isWithinArrivalRange, arrivalLocation, onRetryArrivalLocation,
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, nowMs = Date.now(),
@@ -136,6 +138,7 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
                 arrivalNowMs={arrivalNowMs}
                 onRetryArrivalLocation={onRetryArrivalLocation}
                 onArrival={onArrival}
+                onOpenedMaps={onOpenedMaps}
             />
         );
     }

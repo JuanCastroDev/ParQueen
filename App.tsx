@@ -24,6 +24,8 @@ const AppCheckQaPanel = import.meta.env.VITE_PARQUEEN_APPCHECK_QA === 'true'
 // time its AppView is rendered, which keeps heavy dependencies (mapbox-gl,
 // leaflet, recharts, the Gemini-backed assistant, the admin dashboard, etc.)
 // out of the critical path for users who never visit those screens.
+import { useMyClaim } from './views/street-parking/finder/useMyClaim';
+import { ClaimBar } from './views/street-parking/finder/ClaimBar';
 const MapView = lazy(() => import('./views/StreetParkingView').then(m => ({ default: m.MapView })));
 const SignScannerView = lazy(() => import('./views/sign-scanner/SignScannerView').then(m => ({ default: m.SignScannerView })));
 const MessagesView = lazy(() => import('./views/MessagesView').then(m => ({ default: m.MessagesView })));
@@ -150,6 +152,8 @@ export default function App() {
   const [previewLocation, setPreviewLocation] = useState(false);
   const [mapOnboardingIntent, setMapOnboardingIntent] = useState<OnboardingIntent | null>(null);
   const [user, setUser] = useState(null);
+  // The claim bar follows the driver across Map, Nearby and Messages.
+  const myClaim = useMyClaim(db, user?.id);
   const unreadMessagesCount = useUnreadMessages(user?.id);
   const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
     return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
@@ -1254,6 +1258,7 @@ export default function App() {
               user={user}
               onMessageUser={handleMessageUser}
               setView={navigatePrimary}
+              myClaim={myClaim}
               pendingSpotId={pendingSpotId}
               onPendingSpotConsumed={() => setPendingSpotId(null)}
               onPendingSpotUnavailable={() => {
@@ -1291,6 +1296,13 @@ export default function App() {
                 pendingUpdatesCount={pendingUpdatesCount}
                 androidBackRef={messagesAndroidBackRef}
               />
+              <ClaimBar className="is-top" state={myClaim} onOpen={(id) => {
+                myClaim.markOpened();
+                setActiveChatContext(null);
+                setChatReturnSpotId(null);
+                setPendingSpotId(id);
+                setCurrentView(AppView.MAP);
+              }} />
             </div>
           )}
         </>
@@ -1385,7 +1397,12 @@ export default function App() {
       case AppView.BLOCKED_USERS:
         return <BlockedUsersView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.NOTIFICATIONS:
-        return <NotificationsView user={user} onBack={() => setCurrentView(AppView.MAP)} onSelectSpot={(id) => { setPendingSpotId(id); setCurrentView(AppView.MAP); }} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} setView={navigatePrimary} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
+        return (
+          <>
+            <NotificationsView user={user} onBack={() => setCurrentView(AppView.MAP)} onSelectSpot={(id) => { setPendingSpotId(id); setCurrentView(AppView.MAP); }} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} setView={navigatePrimary} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />
+            <ClaimBar className="is-over-nav" state={myClaim} onOpen={(id) => { myClaim.markOpened(); setPendingSpotId(id); setCurrentView(AppView.MAP); }} />
+          </>
+        );
       case AppView.ADMIN_LOGIN:
         return <AdminLoginView onVerified={() => setCurrentView(AppView.ADMIN_DASHBOARD)} />;
       case AppView.ADMIN_DASHBOARD:
