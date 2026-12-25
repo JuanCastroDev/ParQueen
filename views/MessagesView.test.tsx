@@ -1674,6 +1674,19 @@ describe('MessagesView — critical-action failure reporting', () => {
         act(() => renderer.unmount());
     });
 
+    it('a block left unconfirmed by an earlier visit keeps messaging paused and offers to check or repeat it', async () => {
+        localStorage.setItem('pq_messages_v1_me', JSON.stringify({ pendingBlocks: ['alice'] }));
+        const renderer = await renderInsideAConversation();
+        expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(1);
+
+        serverDoc = async () => ({ exists: () => true, data: () => ({ blockedUsers: ['alice'] }) });
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(0);
+        serverDoc = async () => ({ exists: () => false, data: () => undefined });
+        act(() => renderer.unmount());
+    });
+
     it('a send with no answer is shown as unconfirmed, keeps its text, and is never called failed', async () => {
         callableImpl = async () => { throw Object.assign(new Error('internal'), { code: 'internal' }); };
         const renderer = await renderInsideAConversation();

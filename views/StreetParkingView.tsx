@@ -104,6 +104,7 @@ import { publishMyCarPing } from './street-parking/myCarPingPublish';
 import { notifyOwnerLeaving, ownerLeaveNow } from './street-parking/ownerLeaveNow';
 import { PingCreateSheet } from './street-parking/ping/PingCreateSheet';
 import { PingCelebration } from './street-parking/ping/PingCelebration';
+import { pt } from './street-parking/ping/pingFormat';
 import { ParkingSessionSheet } from './street-parking/ping/ParkingSessionSheet';
 import { changeEffectFor, linkedPingView, readOwnPing, useOwnPing } from './street-parking/ping/linkedPing';
 import { cancelErrorCopyKey, cancelOutcomeCopyKey, cancelOwnPing, confirmedPing } from './street-parking/ping/pingCancelOutcome';
@@ -1827,6 +1828,10 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // The linked Ping's own state, read only while the session or its departure sheet shows it.
     const ownPing = useOwnPing(db, user?.id, showSessionSheet || showDepartureSheet ? savedSpot?.linkedPingId : null);
+    // The linked Ping's claim stays; a blocked claimer's name and ETA do not.
+    const visibleOwnPing = ownPing.kind === 'found' && hiddenUsers.includes(ownPing.ping.interestedUserId as string)
+        ? { ...ownPing, ping: { ...ownPing.ping, interestedUserName: null, etaMinutes: null } }
+        : ownPing;
 
     // --- Handlers ---
 
@@ -2786,7 +2791,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             setShowSessionSheet(false);
                         }}
                         linkedPingId={savedSpot.linkedPingId}
-                        ownPing={ownPing}
+                        ownPing={visibleOwnPing}
                         share={{
                             leaving: leavingNowLoading,
                             error: showRemoveCarConfirm ? null : linkedPingError,
@@ -2975,7 +2980,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 origin={departureSheetOrigin === 'change_time' ? 'change' : 'session'}
                 address={savedSpot?.address || t('ping_modal.locating')}
                 changeEffect={changeEffectFor(linkedPingView(savedSpot?.linkedPingId, ownPing))}
-                driverName={linkedPingView(savedSpot?.linkedPingId, ownPing).driverName}
+                driverName={linkedPingView(savedSpot?.linkedPingId, visibleOwnPing).driverName}
                 saving={myCarDepartureLoading}
                 error={myCarPingSuccess === 'already_shared' ? t('my_car.spot_already_shared') : myCarDepartureError}
                 done={myCarPingSuccess === 'leaving_now' ? { mode: 'now' }
@@ -3094,7 +3099,9 @@ export const MapView: React.FC<MapViewProps> = ({
             {(() => {
                 const interestedSpot = spotData.freeSpots.find(s => s.finderId === user?.id && s.status === 'interested');
                 if (!interestedSpot || selectedItem?.id === interestedSpot.id) return null;
-                const name = interestedSpot.interestedUserName || 'Someone';
+                // A blocked claimer is not named and sends no ETA.
+                const restricted = hiddenUsers.includes(interestedSpot.interestedUserId as string);
+                const name = restricted ? pt('driver') : interestedSpot.interestedUserName || 'Someone';
                 const initial = name.charAt(0).toUpperCase();
                 return (
                     <button
@@ -3112,7 +3119,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                     {interestedSpot.claimState === 'committed' ? t('scheduled_claim.owner_eyebrow') : t('en_route.heading')}
                                 </p>
                                 <p className="text-sm font-bold text-white truncate">{name}</p>
-                                {interestedSpot.claimState === 'committed'
+                                {restricted || interestedSpot.claimState === 'committed'
                                     ? <p className="text-[11px] text-white/55 mt-0.5">{t('en_route.tap_details')}</p>
                                     : interestedSpot.etaMinutes != null
                                         ? <p className="text-[11px] text-white/55 mt-0.5">{interestedSpot.etaMinutes < 1 ? t('en_route.eta_under_1') : t('en_route.eta', { eta: interestedSpot.etaMinutes })} · {t('en_route.tap_details')}</p>

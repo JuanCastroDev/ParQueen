@@ -432,12 +432,16 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
   const [blockUnconfirmed, setBlockUnconfirmed] = useState<string | null>(null);
   const [checkingBlock, setCheckingBlock] = useState(false);
+  // Writes this screen is still waiting for. A pending block without one was
+  // left by an earlier visit and was never confirmed.
+  const blockWritesRef = useRef(new Set<string>());
   // Read through a ref: the answer can arrive after the account has changed.
   const writeBlock = async (otherUserId: string) => {
     const session = accountSessionRef.current.token;
     const current = () => accountSessionRef.current.token === session;
     setPendingBlocks(ids => (ids.includes(otherUserId) ? ids : [...ids, otherUserId]));
     setBlockUnconfirmed(null);
+    blockWritesRef.current.add(otherUserId);
     const slow = setTimeout(() => { if (current()) setBlockUnconfirmed(otherUserId); }, BLOCK_CONFIRM_MS);
     try {
       // arrayUnion with merge: works without an existing record and never rewrites other blocks.
@@ -456,6 +460,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       showToast(t('messages.toast_block_failed'), true);
     } finally {
       clearTimeout(slow);
+      blockWritesRef.current.delete(otherUserId);
     }
   };
 
@@ -482,12 +487,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }
   };
 
-  // Once the account's list holds a block, nothing about it is pending.
+  // A block left pending by an earlier visit is settled once the account's list
+  // holds it. While a write is waiting, the list only echoes it back.
   useEffect(() => {
-    const confirmed = user?.blockedUsers ?? [];
-    if (!pendingBlocks.some(id => confirmed.includes(id)) || blockUnconfirmed) return;
-    setPendingBlocks(ids => ids.filter(id => !confirmed.includes(id)));
-  }, [JSON.stringify(user?.blockedUsers), pendingBlocks, blockUnconfirmed]);
+    const settled = (id: string) => !blockWritesRef.current.has(id) && !!user?.blockedUsers?.includes(id);
+    if (pendingBlocks.some(settled)) setPendingBlocks(ids => ids.filter(id => !settled(id)));
+  }, [JSON.stringify(user?.blockedUsers), pendingBlocks]);
 
   // Dynamic User Profile Resolver & Cache to fix 'User' / 'Anonymous' fallback issues.
   // Missing partner profiles are fetched concurrently (Promise.all) instead
@@ -1510,7 +1515,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           </div>
         )}
 
-        {blockUnconfirmed === threadOtherUserId && (
+        {pendingBlocks.includes(threadOtherUserId)
+          && (blockUnconfirmed === threadOtherUserId || !blockWritesRef.current.has(threadOtherUserId)) && (
           <div role="alert" className="shrink-0 px-4 py-2 flex flex-wrap items-center gap-2">
             <p className="pq-inline-note pq-inline-note--error w-full">{t('messages.block_unconfirmed')}</p>
             <button type="button" className="pq-send-action" disabled={checkingBlock} aria-busy={checkingBlock}
