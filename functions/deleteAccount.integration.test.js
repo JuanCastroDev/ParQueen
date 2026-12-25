@@ -330,6 +330,25 @@ describe('deleteAccount — Functions emulator integration', () => {
         expect(job?.attemptNumber).toBe(2);
     });
 
+    it('FN-07b: the job says what was removed (BC-09)', async () => {
+        const idToken = await signInUser(uid);
+        const resp = await callDeleteAccount(idToken);
+        expect(resp.result?.success).toBe(true);
+        const job = (await db.doc(`accountDeletionJobs/${uid}`).get()).data();
+        expect(job.status).toBe('complete');
+        expect(job.stepsDone).toEqual(expect.arrayContaining(['publicProfile', 'userDoc', 'reports', 'authUser']));
+    });
+
+    it('FN-07c: an error says how far deletion had got (BC-09)', async () => {
+        await db.doc(`accountDeletionJobs/${uid}`).set({
+            state: 'running', leaseAt: Timestamp.now(), startedAt: Timestamp.now(), steps: { userDoc: 'done' },
+        });
+        const idToken = await signInUser(uid);
+        const resp = await callDeleteAccount(idToken);
+        expect(resp.error?.status).toBe('ALREADY_EXISTS');
+        expect(resp.error?.details).toEqual({ status: 'partial', stepsDone: ['userDoc'] });
+    });
+
     // ── Golden path ───────────────────────────────────────────────────────────
 
     it('FN-08: full deletion — all linked collections cleaned, Auth deleted, job completed', async () => {

@@ -1,5 +1,8 @@
 'use strict';
 
+const { pushCopy } = require('./pushCopy');
+const { categoryAllowed, pushTargets } = require('./pushTargets');
+
 const STALE_MS = 24 * 60 * 60 * 1000;
 const MAX_CANDIDATES = 200;
 const FCM_BATCH = 500;
@@ -74,33 +77,36 @@ function filterCandidates(locDocs, spotData, geofire, nowMs) {
 }
 
 /**
- * Build FCM message list from preference results.
+ * Build FCM message list from preference results: one message per registered
+ * installation of each recipient (or the legacy preferences token).
  * TM-17: no coordinates or finder identity in the data payload.
  */
 function buildMessages(prefsResults, spotId) {
     const eligible = [];
     const seenUsers = new Set();
-    for (const { userId, distMiles, prefs } of prefsResults) {
+    for (const { userId, distMiles, prefs, devices } of prefsResults) {
         if (!userId || seenUsers.has(userId)) continue;
         seenUsers.add(userId);
-        if (!prefs || !prefs.fcmToken) continue;
-        if (prefs.notificationsEnabled === false) continue;
+        if (!prefs || !categoryAllowed(prefs, 'nearby')) continue;
         const userRadius = prefs.notificationRadius || 1;
         if (distMiles > userRadius) continue;
-        const distLabel = distMiles < 0.1 ? 'right next to you' : '~' + distMiles.toFixed(1) + ' mi away';
-        eligible.push({
-            recipientUserId: userId,
-            token: prefs.fcmToken,
-            notification: {
-                title: '👑 New Spot Near You!',
-                body: 'Someone just left a spot ' + distLabel + '.',
-            },
-            data: {
-                navigationVersion: '1',
-                navigationType: 'ping',
-                spotId,
-            },
-        });
+        for (const { token, lang } of pushTargets(prefs, devices)) {
+            eligible.push({
+                recipientUserId: userId,
+                token,
+                notification: {
+                    title: pushCopy('nearby_title', lang),
+                    body: distMiles < 0.1
+                        ? pushCopy('nearby_close_body', lang)
+                        : pushCopy('nearby_body', lang, { miles: distMiles.toFixed(1) }),
+                },
+                data: {
+                    navigationVersion: '1',
+                    navigationType: 'ping',
+                    spotId,
+                },
+            });
+        }
     }
     const tokenOwners = new Map();
     for (const message of eligible) {

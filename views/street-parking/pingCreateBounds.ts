@@ -1,4 +1,4 @@
-import { doc, runTransaction, Timestamp } from 'firebase/firestore';
+import { doc, getDocFromServer, runTransaction, Timestamp } from 'firebase/firestore';
 import { PING_LIVE_TTL_MS } from '../../utils/pingLifecycle';
 
 /** Locked product cap: reportedAt may be at most 12 hours ahead of trusted time. */
@@ -12,6 +12,23 @@ export const PING_CREATE_WINDOW_MS = 60 * 60 * 1000;
 
 export function isReportedAtWithinHorizon(reportedAtMs: number, nowMs = Date.now()): boolean {
     return Number.isFinite(reportedAtMs) && reportedAtMs <= nowMs + PING_SCHEDULE_HORIZON_MS;
+}
+
+/** What the driver chose. Later has no time until one is picked, and that is never read as "now". */
+export type PingDeparture = { mode: 'now' } | { mode: 'later'; at: Date | null };
+
+export type DepartureProblem = 'none' | 'past' | 'horizon';
+
+/**
+ * Why a chosen departure cannot be submitted, checked at the moment of submission.
+ * A time that was fine when it was picked and has since passed is 'past'.
+ */
+export function departureProblem(departure: PingDeparture, nowMs = Date.now()): DepartureProblem | null {
+    if (departure.mode === 'now') return null;
+    const atMs = departure.at?.getTime();
+    if (atMs === undefined || !Number.isFinite(atMs)) return 'none';
+    if (atMs <= nowMs) return 'past';
+    return isReportedAtWithinHorizon(atMs, nowMs) ? null : 'horizon';
 }
 
 /**
@@ -129,4 +146,19 @@ export async function commitPingCreate(db: any, params: CommitPingCreateParams):
             });
         }
     });
+}
+
+/**
+ * Reads the rolling-hour counter and throws PingCreateRejected('rate') when the next
+ * create would be refused. Used before an irreversible step, never instead of
+ * commitPingCreate's own check.
+ */
+export async function assertPingCreateAllowed(db: any, uid: string): Promise<void> {
+    const snap = await getDocFromServer(doc(db, 'users', uid, 'pingCreateRate', 'current'));
+    if (!snap.exists()) return;
+    const data = snap.data();
+    advancePingRate({
+        spotIds: (data.spotIds ?? []) as string[],
+        createdAtsMs: ((data.createdAts ?? []) as Array<{ toMillis: () => number }>).map((stamp) => stamp.toMillis()),
+    }, '', Date.now());
 }

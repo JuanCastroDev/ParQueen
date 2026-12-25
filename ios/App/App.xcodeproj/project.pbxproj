@@ -23,6 +23,8 @@
 		A1B5D50B2F00000100AA000B /* FirebaseFunctions in Frameworks */ = {isa = PBXBuildFile; productRef = A1B5D50C2F00000100AA000C /* FirebaseFunctions */; };
 		A1B5D50F2F00000100AA000F /* AppCheckBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B5D5112F00000100AA0011 /* AppCheckBridgePlugin.swift */; };
 		A1B5D5102F00000100AA0010 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = A1B5D5122F00000100AA0012 /* FirebaseAppCheck */; };
+		A1B5D5132F00000100AA0013 /* DeviceSettingsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */; };
+		A1B5D5142F00000100AA0014 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B5D5162F00000100AA0016 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +44,8 @@
 		A1B5D50D2F00000100AA000D /* AppDebug.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = AppDebug.entitlements; sourceTree = "<group>"; };
 		A1B5D50E2F00000100AA000E /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSettingsPlugin.swift; sourceTree = "<group>"; };
+		A1B5D5162F00000100AA0016 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -84,12 +88,14 @@
 				A1B5D5032F00000100AA0003 /* PhoneAuthPlugin.swift */,
 				A1B5D5042F00000100AA0004 /* ParQueenBridgeViewController.swift */,
 				A1B5D5112F00000100AA0011 /* AppCheckBridgePlugin.swift */,
+				A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
+				A1B5D5162F00000100AA0016 /* PrivacyInfo.xcprivacy */,
 				A1B5D50E2F00000100AA000E /* App.entitlements */,
 				A1B5D50D2F00000100AA000D /* AppDebug.entitlements */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
@@ -180,6 +186,7 @@
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
 				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
+				A1B5D5142F00000100AA0014 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -195,6 +202,7 @@
 				A1B5D5012F00000100AA0001 /* PhoneAuthPlugin.swift in Sources */,
 				A1B5D5022F00000100AA0002 /* ParQueenBridgeViewController.swift in Sources */,
 				A1B5D50F2F00000100AA000F /* AppCheckBridgePlugin.swift in Sources */,
+				A1B5D5132F00000100AA0013 /* DeviceSettingsPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

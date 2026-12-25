@@ -73,6 +73,7 @@ import { getLang, setLang, t } from './i18n';
 import { getLanguageHydrationAction } from './utils/languageHydration';
 import { ChevronLeft, X } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
+import { checkScannerReminders, forgetAllReminders } from './utils/scannerReminders';
 import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion } from './database';
 import { ConfirmationResult, RecaptchaVerifier, signOut } from 'firebase/auth';
 import { useInAppLegalNavigation } from './hooks/useInAppLegalNavigation';
@@ -298,6 +299,8 @@ export default function App() {
   // CodeQL alert #3 (#400): delete an expired or invalid saved parking spot at start and on every
   // return to the foreground, even when the map is not mounted.
   useEffect(() => watchSavedSpotExpiry(), []);
+  // Drop passed scanner reminders and cancel any phone notification that has no record.
+  useEffect(() => { void checkScannerReminders(); }, []);
   // QA diagnostics (VITE_OBV2_DIAG=1 builds only): view changes and app lifecycle, no user data
   useEffect(() => { diag('view', { view: currentView, onboardingReturn }); }, [currentView, onboardingReturn]);
   useEffect(() => {
@@ -958,6 +961,7 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await logoutUser();
+      await forgetAllReminders();
     } catch (error) {
       console.error("Failed to logout: ", error);
       alert("Failed to logout.");
@@ -1046,6 +1050,7 @@ export default function App() {
       clearReauthState();
       await unlinkFcmTokenBeforeDeletion();
       await deleteUser();
+      await forgetAllReminders();
       clearLocalAccountState();
       setDeletePhase('idle');
     } catch (e: any) {

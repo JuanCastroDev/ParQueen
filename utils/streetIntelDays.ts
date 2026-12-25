@@ -1,3 +1,5 @@
+import { joinDayLabels, streetIntelLang, type StreetIntelLang } from './streetIntelLocale';
+
 export const CANONICAL_WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
 const DAILY_PHRASES = new Set([
@@ -56,8 +58,8 @@ export function isCanonicalFullWeek(days: unknown): boolean {
   return CANONICAL_WEEKDAYS.every(day => set.has(day));
 }
 
-export function formatDaysLabel(days: unknown): string {
-  if (isCanonicalFullWeek(days)) return 'Every day';
+export function formatDaysLabel(days: unknown, lang: StreetIntelLang = streetIntelLang()): string {
+  if (isCanonicalFullWeek(days)) return lang === 'es' ? 'Todos los días' : 'Every day';
   if (!Array.isArray(days) || !days.length) return '';
-  return days.join(' & ');
+  return joinDayLabels(days, lang);
 }
