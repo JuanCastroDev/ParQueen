@@ -15,6 +15,9 @@ import { isNativeApp, openAppSettings } from '../../utils/nativeBridge';
 import { toNYCDateKey } from '../../utils/streetIntelligence';
 import { SignScannerArt, StackedSignsGlyph, UnreadableGlyph } from './SignScannerArt';
 import { SignReminder, SignReminderList } from './SignReminders';
+import { SignAtCar, type AtCarAnswer } from './SignAtCar';
+import { readSavedSpot, type SavedSpot } from '../../utils/savedSpot';
+import { compareSignWithParking, currentFixIfAllowed, metersElsewhere, readSessionCleaning, type PhoneFix } from '../../utils/parkingSignLink';
 import {
   describeSign, formatClock, formatDate, formatRange, formatScanTime, isNextNewYorkDay, isSameNewYorkDay,
   majorLegalHoliday, readFacts, reminderOffered, type SignFacts, type SignReadingResult, type Tone,
@@ -93,6 +96,9 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   const [undoScans, setUndoScans] = useState<RecentScan[] | null>(null);
   /** The first-use question about Google's AI service is open. */
   const [askingConsent, setAskingConsent] = useState(false);
+  /** The parked car this photo might belong to, and where the phone was. Kept in memory only. */
+  const [parking, setParking] = useState<{ spot: SavedSpot; fix?: PhoneFix | null } | null>(null);
+  const [atCar, setAtCar] = useState<AtCarAnswer>('ask');
   const askingConsentRef = useRef(askingConsent);
   askingConsentRef.current = askingConsent;
   const declineRef = useRef<HTMLButtonElement>(null);
@@ -223,6 +229,14 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     setCameraMissed(false);
     const requestId = ++requestIdRef.current;
     inFlightRef.current = false;
+    const spot = readSavedSpot(Date.now(), signedInAccountId());
+    setParking(spot ? { spot } : null);
+    setAtCar('ask');
+    if (spot) {
+      void currentFixIfAllowed().then(fix => {
+        setParking(current => (current?.spot === spot ? { spot, fix } : current));
+      });
+    }
     void prepareSignPhoto(file).then((prepared) => {
       if (requestId !== requestIdRef.current) return;
       setReading(null);
@@ -522,6 +536,12 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     // Street cleaning can be suspended, and no list proves it is not.
     const unchecked = facts.rule === 'street-cleaning' && !suspended && !stale;
     const holiday = majorLegalHoliday(toNYCDateKey(new Date(facts.startsAt ?? now)));
+    // Nothing is compared, or asked, until the phone's position has answered or said it cannot.
+    const car = parking && parking.fix !== undefined && status.case !== 'ended' ? parking : null;
+    const elsewhere = car ? metersElsewhere(car.spot, car.fix ?? null) : null;
+    const cleaning = car ? readSessionCleaning(car.spot.sessionId) : null;
+    const comparison = compareSignWithParking(facts, cleaning, reading.analyzedAt);
+    const linked = car && elsewhere === null && comparison !== 'unavailable' && atCar === 'yes' ? car.spot.sessionId : undefined;
     const time = status.time;
     const timeValue = !time ? '' : time.label === 'until' ? formatClock(time.to!, lang)
       : time.from !== null && time.to !== null ? formatRange(time.from, time.to, lang)
@@ -549,6 +569,20 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
         {facts.rule === 'street-cleaning' && !suspended && <p className="pq-scan-cond">{t('scanner.suspension_unchecked')}</p>}
         {holiday && <p className="pq-scan-cond">{t('scanner.holiday_note')}</p>}
 
+        {car && (
+          <SignAtCar
+            place={car.spot.segmentStreetName || car.spot.address}
+            answer={atCar}
+            onAnswer={setAtCar}
+            comparison={comparison}
+            cleaning={cleaning}
+            signStartsAt={facts.startsAt}
+            elsewhereMeters={elsewhere}
+            nearCar={!!car.fix && Number.isFinite(car.fix.accuracy) && car.fix.accuracy <= 100}
+            lang={lang}
+          />
+        )}
+
         {result.status === 'CONDITIONAL' && (
           <>
             <p className="pq-scan-cond">{t('scanner.conditional_note')}</p>
@@ -566,6 +600,8 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
             endsAt={facts.endsAt}
             now={now}
             lang={lang}
+            sessionId={linked}
+            parkingAlert={!!linked && comparison === 'same' && !!cleaning?.alertSet}
           />
         )}
 

@@ -486,6 +486,9 @@
 }
 .pq-scan-remind svg { flex: none; color: var(--pq-scan-accent); }
 .pq-scan-remind:disabled { opacity: 0.6; }
+.pq-scan-car-h { margin: 0 0 0.625rem; font-size: 0.8125rem; font-weight: 750; letter-spacing: 0.07em; text-transform: uppercase; color: var(--pq-scan-text-3); }
+.pq-scan-car-evidence { list-style: none; margin: 0.625rem 0 0; padding: 0; display: grid; gap: 0.375rem; font-size: 0.875rem; color: var(--pq-scan-text-2); }
+.pq-scan-car-evidence li { display: grid; grid-template-columns: 1.25rem 1fr; gap: 0.625rem; }
 .pq-scan-rem-note { display: block !important; margin-top: 0.625rem !important; font-size: 0.8125rem !important; font-weight: 500 !important; color: var(--pq-scan-text-2); }
 .pq-scan-rem-row { display: flex; flex-direction: column; align-items: flex-start; padding: 0.8125rem 0.875rem; }
 .pq-scan-rem-row + .pq-scan-rem-row { border-top: 1px solid var(--pq-scan-border); }

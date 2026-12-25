@@ -93,6 +93,7 @@ import { VisualCurbSelector } from './street-parking/VisualCurbSelector';
 import { CurbSideCrossSection } from './street-parking/CurbSideCrossSection';
 import { QaCurbFieldTest } from './street-parking/QaCurbFieldTest';
 import { useParkingTimer } from './street-parking/useParkingTimer';
+import { markSessionAlert, rememberSessionCleaning } from '../utils/parkingSignLink';
 import { recordParkingAnalyticsEvent } from '../utils/parkingAnalytics';
 import { useMapChromePadding } from './street-parking/useMapChromePadding';
 import {
@@ -1353,12 +1354,18 @@ export const MapView: React.FC<MapViewProps> = ({
                 active: true,
                 savedAt: Timestamp.now(),
             });
+            const session = savedSpotSession.current();
+            if (session) {
+                markSessionAlert(session.sessionId, reminderAt.getTime() > Date.now() && userSnap.data()?.pushCategories?.cleaning !== false);
+            }
         } catch (e) {
             console.warn('Could not write cleaning reminder:', (e as any)?.code ?? 'unknown');
         }
     };
 
     const deactivateCleaningReminder = () => {
+        const session = savedSpotSession.current();
+        if (session) markSessionAlert(session.sessionId, false);
         if (!auth.currentUser) return;
         setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), {
             reminderEnabled: false,
@@ -2857,6 +2864,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                             onResult={r => {
                                                 setCleaningAvailable(r.cleaningAvailable);
                                                 setNextCleaningAt(r.nextCleaningAt);
+                                                rememberSessionCleaning(savedSpot.sessionId, r.cleaningAvailable ? r.nextCleaningAt : null);
                                                 if (r.cleaningAvailable && r.nextCleaningAt) {
                                                     writeCleaningReminder(r.nextCleaningAt, reminderEnabled, savedSpot.segmentStreetName);
                                                 } else {

@@ -21,15 +21,20 @@ interface SignReminderProps {
   endsAt: number | null;
   now: number;
   lang: Lang;
+  /** The parking session, when the driver said this sign is at their car. */
+  sessionId?: string;
+  /** That session already has ParQueen's own alert for this cleaning. It is never changed from here. */
+  parkingAlert?: boolean;
 }
 
 type Step =
   | { name: 'closed' | 'choose' | 'saving' | 'off' | 'failed' | 'cancel-failed' | 'cancelled' }
   | { name: 'duplicate'; lead: ReminderLead; existing: ScannerReminder }
+  | { name: 'alert-exists'; lead: ReminderLead }
   | { name: 'set'; reminder: ScannerReminder; earlierKept: boolean };
 
 /** Reminder for the posted start on the open result. Scheduled means the phone confirmed it. */
-export const SignReminder = ({ rule, startsAt, endsAt, now, lang }: SignReminderProps) => {
+export const SignReminder = ({ rule, startsAt, endsAt, now, lang, sessionId, parkingAlert }: SignReminderProps) => {
   const [step, setStep] = useState<Step>({ name: 'closed' });
   if (!isNativeApp()) return <p className="pq-scan-cond">{t('scanner.reminder_app_only')}</p>;
   const leads = availableLeads(startsAt, now);
@@ -39,7 +44,7 @@ export const SignReminder = ({ rule, startsAt, endsAt, now, lang }: SignReminder
 
   const save = async (lead: ReminderLead, replaceId?: number) => {
     setStep({ name: 'saving' });
-    const added = await addScannerReminder({ rule, startsAt, endsAt, lead, suspensionChecked: false }, replaceId)
+    const added = await addScannerReminder({ rule, startsAt, endsAt, lead, sessionId, suspensionChecked: false }, replaceId)
       .catch(() => ({ status: 'failed' as const, reminder: undefined, earlierKept: false }));
     if (added.status === 'scheduled' && added.reminder) {
       setStep({ name: 'set', reminder: added.reminder, earlierKept: !!added.earlierKept });
@@ -50,6 +55,7 @@ export const SignReminder = ({ rule, startsAt, endsAt, now, lang }: SignReminder
   const choose = (lead: ReminderLead) => {
     const [existing] = sameOccurrence(rule, startsAt);
     if (existing) setStep({ name: 'duplicate', lead, existing });
+    else if (parkingAlert) setStep({ name: 'alert-exists', lead });
     else void save(lead);
   };
   const cancel = async (id: number) => {
@@ -78,6 +84,16 @@ export const SignReminder = ({ rule, startsAt, endsAt, now, lang }: SignReminder
             {t('scanner.reminder_keep_both')}
           </button>
           <button type="button" className="pq-scan-link" onClick={() => setStep({ name: 'closed' })}>{t('scanner.cancel')}</button>
+        </>
+      ) : step.name === 'alert-exists' ? (
+        <>
+          <p><Bell size={18} aria-hidden /><span>{t('scanner.reminder_alert_exists')}</span></p>
+          <button type="button" className="pq-scan-remind" onClick={() => { void save(step.lead); }}>
+            {t('scanner.reminder_keep_both')}
+          </button>
+          <button type="button" className="pq-scan-remind" onClick={() => setStep({ name: 'closed' })}>
+            {t('scanner.reminder_keep_alert')}
+          </button>
         </>
       ) : step.name === 'choose' ? (
         <>

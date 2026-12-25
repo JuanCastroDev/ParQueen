@@ -11,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   cancel: vi.fn(),
   prepare: vi.fn(),
   consent: { value: true },
+  savedSpot: vi.fn(),
+  permission: vi.fn(),
+  position: vi.fn(),
   grant: vi.fn(),
 }));
 vi.mock('../../utils/aiPhotoConsent', () => ({
@@ -37,6 +40,8 @@ const windowListeners = vi.hoisted(() => {
   return listeners;
 });
 
+vi.mock('../../utils/savedSpot', () => ({ readSavedSpot: mocks.savedSpot }));
+vi.mock('../../utils/geolocation', () => ({ checkLocationPermission: mocks.permission, getCurrentPosition: mocks.position }));
 vi.mock('../../services/geminiService', () => ({ analyzeParkingSign: (...args: any[]) => analyzeParkingSign(...args) }));
 vi.mock('../../services/cleaningSuspensions', () => ({ findCleaningSuspension: mocks.findSuspension }));
 vi.mock('../../utils/signScanner', async () => ({
@@ -60,6 +65,7 @@ import { SignScannerView, type SignScannerAndroidBackHandle } from './SignScanne
 import { clearRecentScans, loadRecentScans, recordScan } from '../../utils/recentScans';
 import { addScannerReminder, forgetAllReminders, listScannerReminders } from '../../utils/scannerReminders';
 import { SignReminderList } from './SignReminders';
+import { compareSignWithParking, markSessionAlert, rememberSessionCleaning } from '../../utils/parkingSignLink';
 import type * as geminiService from '../../services/geminiService';
 import { setLang, t } from '../../i18n';
 import en from '../../i18n/en';
@@ -122,6 +128,9 @@ beforeEach(() => {
   setLang('en');
   mocks.consent.value = true;
   mocks.grant.mockReset();
+  mocks.savedSpot.mockReset().mockReturnValue(null);
+  mocks.permission.mockReset().mockResolvedValue({ status: 'granted' });
+  mocks.position.mockReset().mockResolvedValue({ coords: { latitude: 40.7, longitude: -73.9, accuracy: 10 } });
   analyzeParkingSign.mockReset();
   mocks.native.value = false;
   mocks.findSuspension.mockReset().mockResolvedValue(null);
@@ -715,5 +724,91 @@ describe('Sign Scanner reminder list outside the scanner', () => {
     await add();
     const r = await list({ lang: 'en', place: 'session', sessionId: 'session-a' });
     expect(r.root.findAllByType('li')).toHaveLength(1);
+  });
+});
+
+/* ── the parked car (approved C8, addendum 1) ────────────────────────────── */
+describe('Sign Scanner and the parked car', () => {
+  const car = { sessionId: 'session-a', lat: 40.7, lng: -73.9, address: '1 Demo Street', segmentStreetName: 'Demo Street' };
+  const startsAt = () => Math.floor((Date.now() + 3 * 3600_000) / 60_000) * 60_000;
+  const reading = (at: number) => ({ status: 'CONDITIONAL', explanation: 'Street cleaning.', restrictionStartsAt: nyLocal(at) });
+  const press = async (r: R, label: string) => { await act(async () => { buttonWith(r, label).props.onClick(); await flush(); }); };
+  const scanParked = async (at: number, cleaningAt: number | null) => {
+    mocks.native.value = true;
+    mocks.savedSpot.mockReturnValue(car);
+    rememberSessionCleaning('session-a', cleaningAt === null ? null : new Date(cleaningAt));
+    const r = await mount();
+    await scanWith(r, reading(at));
+    return r;
+  };
+
+  it('asks before comparing, and ties a reminder to the session only after "Yes"', async () => {
+    const at = startsAt();
+    const r = await scanParked(at, at);
+    expect(textOf(r)).toContain('Is this the sign for your parked car?');
+    expect(textOf(r)).not.toContain('Same street-cleaning schedule');
+    await press(r, 'Yes, it’s at my car');
+    expect(textOf(r)).toContain('Same street-cleaning schedule detected');
+    await press(r, 'Set a reminder');
+    await press(r, '30 minutes before');
+    expect(listScannerReminders()[0]).toMatchObject({ sessionId: 'session-a', source: 'scan-at-parked-car' });
+  });
+
+  it('keeps a "No" separate, with an independent reminder', async () => {
+    const at = startsAt();
+    const r = await scanParked(at, at);
+    await press(r, 'No, or not sure');
+    expect(textOf(r)).toContain('Kept separate from your parking');
+    await press(r, 'Set a reminder');
+    await press(r, '30 minutes before');
+    expect(listScannerReminders()[0].sessionId).toBeUndefined();
+    expect(listScannerReminders()[0].source).toBe('scan');
+  });
+
+  it('asks nothing when the phone was clearly elsewhere, or there is nothing to compare', async () => {
+    const at = startsAt();
+    mocks.position.mockResolvedValue({ coords: { latitude: 40.71, longitude: -73.9, accuracy: 10 } });
+    const away = await scanParked(at, at);
+    expect(textOf(away)).toContain('Sign applicability not established');
+    expect(hasButton(away, 'Yes, it’s at my car')).toBe(false);
+    const unknown = await scanParked(at, null);
+    expect(textOf(unknown)).toContain('Sign applicability not established');
+    mocks.position.mockResolvedValue({ coords: { latitude: 40.7, longitude: -73.9, accuracy: 10 } });
+    const noRules = await scanParked(at, null);
+    expect(textOf(noRules)).toContain('Street Intelligence unavailable');
+    expect(hasButton(noRules, 'Yes, it’s at my car')).toBe(false);
+  });
+
+  it('reads no location without a parked car, and never asks for permission', async () => {
+    const r = await mount();
+    await scanWith(r, { status: 'YES', explanation: 'ok' });
+    expect(mocks.position).not.toHaveBeenCalled();
+    mocks.permission.mockResolvedValue({ status: 'prompt' });
+    await scanParked(startsAt(), startsAt());
+    expect(mocks.position).not.toHaveBeenCalled();
+  });
+
+  it('offers to keep only the existing parking alert, never to replace it', async () => {
+    const at = startsAt();
+    rememberSessionCleaning('session-a', new Date(at));
+    markSessionAlert('session-a', true);
+    const r = await scanParked(at, at);
+    await press(r, 'Yes, it’s at my car');
+    await press(r, 'Set a reminder');
+    await press(r, '30 minutes before');
+    expect(textOf(r)).toContain('already has a cleaning alert');
+    await press(r, 'Keep only my existing alert');
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
+  it('compares only an upcoming posted time with the next cleaning', () => {
+    const cleaning = { sessionId: 's', nextCleaningAt: 10_000_000, alertSet: false };
+    const sign = { rule: 'street-cleaning' as const, status: 'CONDITIONAL', startsAt: 10_000_000, endsAt: null };
+    expect(compareSignWithParking(sign, cleaning, 0)).toBe('same');
+    expect(compareSignWithParking({ ...sign, startsAt: 20_000_000 }, cleaning, 0)).toBe('differs');
+    expect(compareSignWithParking(sign, cleaning, 30_000_000)).toBe('none');
+    expect(compareSignWithParking({ ...sign, rule: 'posted-restriction', status: 'NO', startsAt: null }, cleaning, 0)).toBe('additional');
+    expect(compareSignWithParking({ ...sign, rule: 'posted-restriction', status: 'YES', startsAt: null }, cleaning, 0)).toBe('none');
+    expect(compareSignWithParking(sign, null, 0)).toBe('unavailable');
   });
 });
