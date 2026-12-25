@@ -125,6 +125,23 @@ describe('§3 — initUserPrivateAccount trigger', () => {
         }
     });
 
+    it('(OB-7) creates nothing under an account that is being deleted', async () => {
+        const FENCED = 'onboarding_test_fenced';
+        const CONTROL = 'onboarding_test_control';
+        await Promise.all([nukeUser(FENCED), nukeUser(CONTROL)]);
+        try {
+            await db.doc(`accountLifecycle/${FENCED}`).set({ state: 'deleting' });
+            await createUserDoc(FENCED);
+            await createUserDoc(CONTROL);
+            await waitForPrivateAccount(CONTROL);
+            await new Promise(r => setTimeout(r, 3000));
+            expect((await db.doc(`users/${FENCED}/private/account`).get()).exists).toBe(false);
+        } finally {
+            await db.doc(`accountLifecycle/${FENCED}`).delete();
+            await Promise.all([nukeUser(FENCED), nukeUser(CONTROL)]);
+        }
+    });
+
     it('(OB-6) two users each get their own isolated private/account', async () => {
         await createUserDoc(UID_B);
         const [dataA, dataB] = await Promise.all([

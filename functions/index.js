@@ -281,8 +281,13 @@ exports.initUserPrivateAccount = onDocumentCreated(
     const accountRef = userRef.collection('private').doc('account');
 
     await db.runTransaction(async (tx) => {
-      const [userSnap, accountSnap] = await Promise.all([tx.get(userRef), tx.get(accountRef)]);
+      const [userSnap, accountSnap, fence] = await Promise.all([
+        tx.get(userRef), tx.get(accountRef), tx.get(db.doc(`accountLifecycle/${userId}`)),
+      ]);
       if (!userSnap.exists) return; // root user already gone — safe no-op, no orphaned private/account
+      // Deletion removes the children before the root document, so a late run
+      // could recreate private/account under an account being deleted.
+      if (fence.exists) return;
 
       const existing = accountSnap.exists ? accountSnap.data() : {};
       const fill = {};
