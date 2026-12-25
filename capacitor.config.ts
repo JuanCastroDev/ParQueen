@@ -28,6 +28,12 @@ const config: CapacitorConfig = {
     PushNotifications: {
       presentationOptions: [],
     },
+    // Reminders the user set themselves, so they also show while the app is open.
+    LocalNotifications: {
+      smallIcon: 'ic_stat_notify',
+      iconColor: '#2BA6E0',
+      presentationOptions: ['banner', 'list', 'sound'],
+    },
   },
 };
 
