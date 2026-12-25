@@ -1,5 +1,6 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
+import { hasAiPhotoConsent, signedInAccountId } from "../utils/aiPhotoConsent";
 
 // All Gemini calls are proxied through Cloud Functions.
 // The API key lives in Secret Manager and never reaches the browser bundle.
@@ -17,7 +18,7 @@ export interface SignAnalysisResult {
 
 /** Why a reading did not arrive. Each one has its own screen, because the useful next step differs. */
 export type SignReadingFailure =
-  | "network" | "timeout" | "unavailable" | "rate" | "account" | "too-large" | "unsupported-image" | "invalid";
+  | "consent" | "network" | "timeout" | "unavailable" | "rate" | "account" | "too-large" | "unsupported-image" | "invalid";
 
 export type SignReading =
   | { ok: true; result: SignAnalysisResult & { status: "YES" | "NO" | "CONDITIONAL" } }
@@ -42,8 +43,14 @@ function signReadingFailure(error: unknown): SignReadingFailure {
   }
 }
 
-/** Sends the photo to analyzeSign. The v1 request is the image and nothing else. */
+/**
+ * Sends the photo to analyzeSign. The v1 request is the image and nothing else.
+ * Nothing is sent unless the signed-in account has agreed to Google's AI service.
+ */
 export const analyzeParkingSign = async (imageBase64: string): Promise<SignReading> => {
+  const uid = signedInAccountId();
+  if (!uid) return { ok: false, reason: "account" };
+  if (!hasAiPhotoConsent(uid)) return { ok: false, reason: "consent" };
   try {
     const fn = httpsCallable<{ imageBase64: string }, SignAnalysisResult>(getFns(), "analyzeSign");
     const { data } = await fn({ imageBase64 });

@@ -214,7 +214,14 @@ async function anonymizeReportEvidence(db, uid) {
     for (const doc of page.docs) {
       const messages = (doc.data().messages || [])
         .map((m) => (m.senderId === uid ? { ...m, senderId: '[deleted]' } : m));
-      batch.update(doc.ref, { reporterId: '[deleted]', messages });
+      const { spot, conversationId } = doc.data();
+      batch.update(doc.ref, {
+        reporterId: '[deleted]',
+        messages,
+        ...(spot?.finderId === uid ? { 'spot.finderId': '[deleted]' } : {}),
+        // An older chat id is made of both account ids.
+        ...(conversationId?.includes(uid) ? { conversationId: conversationId.replace(uid, '[deleted]') } : {}),
+      });
     }
     await batch.commit();
   }

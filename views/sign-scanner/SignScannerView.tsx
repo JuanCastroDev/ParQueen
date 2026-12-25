@@ -4,6 +4,8 @@ import {
   RefreshCw, RotateCcw, ScanLine, X, XOctagon,
 } from 'lucide-react';
 import { analyzeParkingSign, type SignReadingFailure } from '../../services/geminiService';
+import { grantAiPhotoConsent, hasAiPhotoConsent, signedInAccountId } from '../../utils/aiPhotoConsent';
+import { AccessibleModal } from '../../components/AccessibleModal';
 import { findCleaningSuspension } from '../../services/cleaningSuspensions';
 import { resolveSignScannerAndroidBack } from '../../utils/androidBackNavigation';
 import { t, useLang } from '../../i18n';
@@ -42,7 +44,7 @@ const UNDO_MS = 5000;
 /** How often an open result is re-checked against the clock. */
 const RESULT_REFRESH_MS = 30_000;
 
-type FailureReason = SignReadingFailure | 'offline' | 'prep-failed';
+type FailureReason = Exclude<SignReadingFailure, 'consent'> | 'offline' | 'prep-failed';
 interface Reading { result: SignReadingResult; facts: SignFacts; analyzedAt: number }
 
 /** What to offer first: the same photo again, a new photo, or nothing useful but leaving. */
@@ -91,6 +93,11 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   const [cameraMissed, setCameraMissed] = useState(false);
   const [readingStep, setReadingStep] = useState(0);
   const [undoScans, setUndoScans] = useState<RecentScan[] | null>(null);
+  /** The first-use question about Google's AI service is open. */
+  const [askingConsent, setAskingConsent] = useState(false);
+  const askingConsentRef = useRef(askingConsent);
+  askingConsentRef.current = askingConsent;
+  const declineRef = useRef<HTMLButtonElement>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const ctaRef = useRef<HTMLButtonElement>(null);
@@ -236,6 +243,11 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
       setPhase('error');
       return;
     }
+    // Signed out has nothing to agree to: the send path answers "account".
+    if (signedInAccountId() && !hasAiPhotoConsent()) {
+      setAskingConsent(true);
+      return;
+    }
     inFlightRef.current = true;
     const requestId = ++requestIdRef.current;
     setFailure(null);
@@ -244,8 +256,15 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     if (requestId !== requestIdRef.current) return; // cancelled, or a newer photo replaced this one
     inFlightRef.current = false;
     if (answer.ok === false) {
+      const { reason } = answer;
+      // The send path refused: nothing left the phone, so ask.
+      if (reason === 'consent') {
+        setPhase('preview');
+        setAskingConsent(true);
+        return;
+      }
       // A failed read is not a scan the user made; it is never recorded.
-      setFailure(answer.reason);
+      setFailure(reason);
       setPhase('error');
       return;
     }
@@ -262,6 +281,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   const goHome = useCallback(() => {
     requestIdRef.current += 1;
     inFlightRef.current = false;
+    setAskingConsent(false);
     setPhoto(null);
     setReading(null);
     setFailure(null);
@@ -280,6 +300,10 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     if (!androidBackRef) return;
     androidBackRef.current = {
       handleAndroidBack: () => {
+        if (askingConsentRef.current) {
+          setAskingConsent(false);
+          return 'handled';
+        }
         if (resolveSignScannerAndroidBack(phaseRef.current === 'home') === 'backToScannerHome') {
           goHomeRef.current();
           return 'handled';
@@ -618,6 +642,32 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
         {body}
       </main>
       {foot && <footer className={`pq-scan-foot ${footClass}`}>{foot}</footer>}
+      {askingConsent && (
+        <AccessibleModal
+          ariaLabel={t('scanner.consent_title')}
+          initialFocusRef={declineRef}
+          onDismiss={() => setAskingConsent(false)}
+          overlayClassName="fixed inset-0 z-50 bg-black/50 flex items-end justify-center"
+          panelClassName="bg-[var(--color-surface)] rounded-t-3xl p-5 w-full max-w-md max-h-[90%] overflow-y-auto border border-[var(--color-border)] shadow-2xl flex flex-col gap-3"
+        >
+          <h2 className="pq-scan-h2">{t('scanner.consent_title')}</h2>
+          <p className="pq-scan-err-body">{t('scanner.consent_body')}</p>
+          <button
+            type="button"
+            className="pq-scan-cta"
+            onClick={() => {
+              grantAiPhotoConsent();
+              setAskingConsent(false);
+              void analyze();
+            }}
+          >
+            {t('scanner.consent_agree')}
+          </button>
+          <button ref={declineRef} type="button" className="pq-scan-btn2" onClick={() => setAskingConsent(false)}>
+            {t('scanner.consent_decline')}
+          </button>
+        </AccessibleModal>
+      )}
       {undoScans && (
         <div className="pq-scan-toast" role="status">
           <span>{t('scanner.recent_cleared')}</span>

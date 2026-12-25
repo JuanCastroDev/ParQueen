@@ -26,6 +26,7 @@ export const LANG_KEY = 'parqueen_lang';
 export const LANG_EXPLICIT_KEY = 'parqueen_lang_explicit_v1'; // gitleaks:allow (storage key name)
 export const PUSH_DEVICE_ID_KEY = 'parqueen_push_device_id_v1';
 export const PUSH_PAUSED_KEY = 'parqueen_push_paused_v1';
+export const AI_PHOTO_CONSENT_KEY_PREFIX = 'parqueen_ai_photo_consent_v1_'; // gitleaks:allow (storage key name)
 
 export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   // Preferences of the phone, not of the account.
@@ -56,6 +57,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   { key: 'pq_saved_spot', store: 'local', keepOn: NEVER, why: 'saved parking location' },
   { key: 'pq_scanner_reminders', store: 'local', keepOn: NEVER, why: 'records of sign reminders (the phone notifications are cancelled separately)' },
   { key: 'parqueen_recent_scans', store: 'local', keepOn: NEVER, why: 'recent sign scans' },
+  { key: AI_PHOTO_CONSENT_KEY_PREFIX, prefix: true, store: 'local', keepOn: NEVER, why: 'permission of this account to send sign photos to Google AI' },
   { key: 'parqueen_analytics_storage_probe_v1', store: 'local', keepOn: NEVER, why: 'momentary storage check' },
 
   { key: 'parqueen:chunkReload:', prefix: true, store: 'session', keepOn: BOTH, why: 'stops a reload loop after an update' },

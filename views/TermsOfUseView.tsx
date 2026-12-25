@@ -23,7 +23,7 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
 
       <section aria-labelledby="terms-service">
         <h2 id="terms-service" className="text-base font-bold text-[var(--color-text)] mb-2">2. The Service</h2>
-        <p>ParQueen provides community street-parking Pings, nearby parking discovery, parking handoffs and messages, My Car reminders and directions, public street-rule guidance, optional notifications, and AI-assisted sign interpretation and reply suggestions. Some map entries may describe private parking listings, but ParQueen does not currently process rental payments or guarantee a booking or transaction.</p>
+        <p>ParQueen provides community street-parking Pings, nearby parking discovery, parking handoffs and messages, My Car reminders and directions, public street-rule guidance, optional notifications, and AI-assisted sign interpretation. Some map entries may describe private parking listings, but ParQueen does not currently process rental payments or guarantee a booking or transaction.</p>
       </section>
 
       <section aria-labelledby="terms-parking">
@@ -53,7 +53,7 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
 
       <section aria-labelledby="terms-ai">
         <h2 id="terms-ai" className="text-base font-bold text-[var(--color-text)] mb-2">6. AI-Assisted Features</h2>
-        <p>AI output is advisory, may be incomplete or wrong, and is not legal advice. Always inspect the full physical sign and surrounding restrictions. You are responsible for reviewing any suggested reply before sending it.</p>
+        <p>AI output is advisory, may be incomplete or wrong, and is not legal advice. Always inspect the full physical sign and surrounding restrictions.</p>
       </section>
 
       <section aria-labelledby="terms-listings">

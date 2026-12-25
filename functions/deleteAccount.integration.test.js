@@ -1317,6 +1317,88 @@ describe('deleteAccount — admin-lockout safety (DA)', () => {
 });
 
 // ─── Storage integrity (fail closed, 404 = success, retry-safe) ───────────────
+describe('deleteAccount — records added for 1.0', () => {
+    const ids = [];
+    let uid, blocker, blocked;
+
+    beforeEach(async () => {
+        const s = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        [uid, blocker, blocked] = [`v1_${s}`, `v1_blocker_${s}`, `v1_blocked_${s}`];
+        ids.splice(0, ids.length, uid, blocker, blocked);
+        await adminAuth.createUser({ uid }).catch(() => {});
+    });
+
+    afterEach(async () => {
+        for (const id of ids) await nukeTestData(id);
+        await cleanupSideEffects(uid);
+    });
+
+    const privateDoc = (id, name) => db.doc(`users/${id}/private/${name}`);
+    const run = () => callDirect(uid, Math.floor(Date.now() / 1000) - 30);
+
+    it('V1-01: public profile, devices and both drivers\' block and hidden lists', async () => {
+        for (const id of ids) await db.doc(`users/${id}`).set({ fullName: id });
+        await db.doc(`publicProfiles/${uid}`).set({ displayName: 'Test' });
+        await db.doc(`users/${uid}/devices/phone`).set({ token: 't' });
+        await privateDoc(uid, 'social').set({ blockedUsers: [blocked] });
+        await privateDoc(uid, 'restrictions').set({ hiddenUserIds: [blocked, blocker] });
+        await privateDoc(blocker, 'social').set({ blockedUsers: [uid, 'someone'] });
+        await privateDoc(blocker, 'restrictions').set({ hiddenUserIds: [uid, 'someone'] });
+        await privateDoc(blocked, 'restrictions').set({ hiddenUserIds: [uid] });
+
+        expect((await run()).success).toBe(true);
+        // Let the block triggers that the writes started settle.
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+
+        expect((await db.doc(`publicProfiles/${uid}`).get()).exists).toBe(false);
+        expect((await db.doc(`users/${uid}/devices/phone`).get()).exists).toBe(false);
+        expect((await privateDoc(uid, 'restrictions').get()).exists).toBe(false);
+        expect((await privateDoc(blocker, 'social').get()).data().blockedUsers).toEqual(['someone']);
+        expect((await privateDoc(blocker, 'restrictions').get()).data().hiddenUserIds).not.toContain(uid);
+        expect((await privateDoc(blocked, 'restrictions').get()).data().hiddenUserIds).not.toContain(uid);
+    });
+
+    it('V1-02: a conversation this account had removed goes too', async () => {
+        const chat = db.doc(`chats/p_${uid}`);
+        await chat.set({ kind: 'ping', members: [uid, blocked], participants: [blocked] });
+        await chat.collection('messages').doc('m1').set({ senderId: uid, text: 'hi' });
+
+        await run();
+
+        expect((await chat.get()).exists).toBe(false);
+        expect((await chat.collection('messages').get()).empty).toBe(true);
+    });
+
+    it('V1-03: reports are kept; what names this account as reporter is removed', async () => {
+        const mine = `rpt_${uid}`;
+        const about = `rpt_about_${uid}`;
+        await db.doc(`reports/${mine}`).set({ reporterId: uid, reportedUserId: blocked });
+        await db.doc(`reportEvidence/${mine}`).set({
+            reporterId: uid, reportedUserId: blocked, conversationId: `${blocked}_${uid}`,
+            spot: { spotId: 's', finderId: uid }, messages: [{ id: 'm', senderId: uid, text: 'x' }],
+        });
+        await db.doc(`reportEvidence/${about}`).set({
+            reporterId: blocked, reportedUserId: uid, messages: [{ id: 'm', senderId: uid, text: 'abuse' }],
+        });
+        const delivery = db.doc(`notificationDeliveries/message_${uid}`);
+        await delivery.set({ actorUserId: uid, recipientUserId: blocked });
+
+        await run();
+
+        const evidence = (await db.doc(`reportEvidence/${mine}`).get()).data();
+        expect(evidence.reporterId).toBe('[deleted]');
+        expect(evidence.messages[0].senderId).toBe('[deleted]');
+        expect(evidence.spot.finderId).toBe('[deleted]');
+        expect(evidence.conversationId).toBe(`${blocked}_[deleted]`);
+        // Safety record about the deleted account: kept as filed.
+        expect((await db.doc(`reportEvidence/${about}`).get()).data())
+            .toMatchObject({ reportedUserId: uid, messages: [{ senderId: uid, text: 'abuse' }] });
+        expect((await delivery.get()).data()).toMatchObject({ actorUserId: '[deleted]', recipientUserId: blocked });
+        for (const ref of [`reports/${mine}`, `reportEvidence/${mine}`, `reportEvidence/${about}`]) await db.doc(ref).delete();
+        await delivery.delete();
+    });
+});
+
 describe('deleteAccount — Storage cleanup integrity', () => {
     let uid;
     const paths = (u) => [
