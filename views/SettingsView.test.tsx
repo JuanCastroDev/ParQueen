@@ -405,6 +405,6 @@ describe('SettingsView — localisation and theming', () => {
     it('uses the themed Settings classes (light mode is designed in CSS)', () => {
         const { r } = render();
         const classes = r.root.findAll(n => typeof n.props.className === 'string').map(n => n.props.className).join(' ');
-        for (const c of ['pq-group', 'pq-settings-row', 'pq-row-icon', 'pq-plain-list', 'pq-icon-btn']) expect(classes).toContain(c);
+        for (const c of ['pq-group', 'pq-settings-row', 'pq-row-icon', 'pq-switch', 'pq-plain-list', 'pq-icon-btn']) expect(classes).toContain(c);
     });
 });
