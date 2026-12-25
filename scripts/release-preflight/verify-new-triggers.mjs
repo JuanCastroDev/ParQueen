@@ -5,6 +5,8 @@
 //   firebase emulators:exec --only functions,firestore,auth --project demo-parkqueen-triggers \
 //     "node scripts/release-preflight/verify-new-triggers.mjs" 2>&1 | tee triggers.log
 // (needs functions/.env.demo-parkqueen-triggers with the two WAITLIST_ parameters).
+// The emulator may also write functions/.env.local with default CURB_ values;
+// delete it afterwards, or the functions test runners refuse to start.
 //
 // then each event function below must appear in the log as "Beginning execution":
 // syncPublicProfile, syncBlockAuthority, screenClientReport,
