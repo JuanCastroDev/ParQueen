@@ -93,6 +93,8 @@ import { VisualCurbSelector } from './street-parking/VisualCurbSelector';
 import { CurbSideCrossSection } from './street-parking/CurbSideCrossSection';
 import { QaCurbFieldTest } from './street-parking/QaCurbFieldTest';
 import { useParkingTimer } from './street-parking/useParkingTimer';
+import { markSessionAlert, rememberSessionCleaning } from '../utils/parkingSignLink';
+import { cancelSessionReminders } from '../utils/scannerReminders';
 import { recordParkingAnalyticsEvent } from '../utils/parkingAnalytics';
 import { useMapChromePadding } from './street-parking/useMapChromePadding';
 import {
@@ -1353,12 +1355,18 @@ export const MapView: React.FC<MapViewProps> = ({
                 active: true,
                 savedAt: Timestamp.now(),
             });
+            const session = savedSpotSession.current();
+            if (session) {
+                markSessionAlert(session.sessionId, reminderAt.getTime() > Date.now() && userSnap.data()?.pushCategories?.cleaning !== false);
+            }
         } catch (e) {
             console.warn('Could not write cleaning reminder:', (e as any)?.code ?? 'unknown');
         }
     };
 
     const deactivateCleaningReminder = () => {
+        const session = savedSpotSession.current();
+        if (session) markSessionAlert(session.sessionId, false);
         if (!auth.currentUser) return;
         setDoc(doc(db, 'parkingSessions', auth.currentUser.uid), {
             reminderEnabled: false,
@@ -1367,7 +1375,12 @@ export const MapView: React.FC<MapViewProps> = ({
         }, { merge: true }).catch(() => {});
     };
 
+    /** Unticked until the driver ticks it in the End parking confirmation. */
+    const cancelSignRemindersRef = useRef(false);
     const endSession = () => {
+        const ending = savedSpotSession.current()?.sessionId;
+        if (ending && cancelSignRemindersRef.current) void cancelSessionReminders(ending);
+        cancelSignRemindersRef.current = false;
         // Drop any in-flight curb result so ending the session cannot be undone.
         spotEpochRef.current += 1;
         streetIntelRequestRef.current += 1;
@@ -2857,6 +2870,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                             onResult={r => {
                                                 setCleaningAvailable(r.cleaningAvailable);
                                                 setNextCleaningAt(r.nextCleaningAt);
+                                                rememberSessionCleaning(savedSpot.sessionId, r.cleaningAvailable ? r.nextCleaningAt : null);
                                                 if (r.cleaningAvailable && r.nextCleaningAt) {
                                                     writeCleaningReminder(r.nextCleaningAt, reminderEnabled, savedSpot.segmentStreetName);
                                                 } else {
@@ -2898,7 +2912,10 @@ export const MapView: React.FC<MapViewProps> = ({
                                 )}
                             </>
                         )}
+                        onScanSign={() => setView(AppView.AI_ASSISTANT)}
+                        onSignReminderChoice={cancel => { cancelSignRemindersRef.current = cancel; }}
                         reminders={{
+                            sessionId: savedSpot.sessionId,
                             cleaningAvailable,
                             nextCleaningAt,
                             reminderEnabled,
@@ -2923,8 +2940,8 @@ export const MapView: React.FC<MapViewProps> = ({
                         stopError={linkedPingError}
                         endOpen={showRemoveCarConfirm}
                         removing={removeCarLoading}
-                        onEndOpen={() => { setLinkedPingError(null); setShowRemoveCarConfirm(true); }}
-                        onEndClose={() => { setShowRemoveCarConfirm(false); setLinkedPingError(null); }}
+                        onEndOpen={() => { cancelSignRemindersRef.current = false; setLinkedPingError(null); setShowRemoveCarConfirm(true); }}
+                        onEndClose={() => { cancelSignRemindersRef.current = false; setShowRemoveCarConfirm(false); setLinkedPingError(null); }}
                         onEnd={endSession}
                         onEndAndRemove={() => { void handleRemoveCar(); }}
                     />

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, ChevronDown, Clock, X } from 'lucide-react';
-import { t } from '../../../i18n';
+import { t, useLang } from '../../../i18n';
 import { localDateStr } from '../dateUtils';
+import { SignReminderList, useSessionSignReminders } from '../../sign-scanner/SignReminders';
 import { ClockFields, clockParts, hour24, InlineError, nextQuarter, pastTimeError, type ClockValue } from './PingParts';
 import { fmtTime, fromNow, pt } from './pingFormat';
 
@@ -14,6 +15,8 @@ export interface ParkingRemindersProps {
   timer: { expiresAt: number; minutesRemaining: number } | null;
   onStartTimer: (minutes: number) => void;
   onClearTimer: () => void;
+  /** Reminders from signs the driver said are at this car are listed here. */
+  sessionId?: string;
 }
 
 const PRESETS = [15, 30, 60] as const;
@@ -54,15 +57,19 @@ const CustomReminder: React.FC<{ onCancel: () => void; onSet: (minutes: number) 
 };
 
 export const ParkingReminders: React.FC<ParkingRemindersProps> = ({
-  cleaningAvailable, nextCleaningAt, reminderEnabled, onToggleCleaning, timer, onStartTimer, onClearTimer,
+  cleaningAvailable, nextCleaningAt, reminderEnabled, onToggleCleaning, timer, onStartTimer, onClearTimer, sessionId,
 }) => {
+  const lang = useLang();
+  const signs = useSessionSignReminders(sessionId);
   // A running reminder is shown without a tap; otherwise the section stays closed.
   const [open, setOpen] = useState(!!timer);
   const [custom, setCustom] = useState(false);
   const cleaningOn = cleaningAvailable && reminderEnabled;
-  const summary = timer ? pt('rem_move_on', { when: fromNow(timer.expiresAt) ?? '' }).trim()
+  const own = timer ? pt('rem_move_on', { when: fromNow(timer.expiresAt) ?? '' }).trim()
     : cleaningAvailable ? pt(cleaningOn ? 'rem_cleaning_on' : 'rem_cleaning_off')
-      : pt('rem_none');
+      : null;
+  const fromSigns = signs.length ? t('scanner.session_reminders', { count: String(signs.length) }) : null;
+  const summary = [own, fromSigns].filter(Boolean).join(' · ') || pt('rem_none');
 
   return (
     <section className="p2-block" aria-labelledby="pq-rem-title">
@@ -114,6 +121,9 @@ export const ParkingReminders: React.FC<ParkingRemindersProps> = ({
               </div>
             )}
           </div>
+          {signs.length > 0 && (
+            <div className="pq-scan pq-scan--embed"><SignReminderList lang={lang} place="session" sessionId={sessionId} /></div>
+          )}
         </div>
       )}
     </section>

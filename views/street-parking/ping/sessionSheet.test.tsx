@@ -101,3 +101,42 @@ describe("approved owner sheet on the sharer's own Ping", () => {
     setLang('en');
   });
 });
+
+describe('parking session and Sign Scanner reminders (approved B4, B5, addendum 3)', () => {
+  const reminder = { id: 7, rule: 'street-cleaning', startsAt: now + 180 * MIN, endsAt: null, lead: 30, at: now + 150 * MIN, source: 'scan-at-parked-car', sessionId: 'session-a', suspensionChecked: false, createdAt: now };
+  const stored = (list: unknown[]) => vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'pq_scanner_reminders' ? JSON.stringify(list) : null), setItem: () => {}, removeItem: () => {},
+  });
+  const withSession = () => ({ ...props().reminders, sessionId: 'session-a' });
+
+  it('offers to cancel this parking’s sign reminders, unticked, and reports only a ticked box', () => {
+    setLang('en');
+    stored([reminder, { ...reminder, id: 8, sessionId: undefined }]);
+    const onSignReminderChoice = vi.fn();
+    let tree!: ReturnType<typeof create>;
+    act(() => { tree = create(<ParkingSessionSheet {...props({ endOpen: true, reminders: withSession(), onSignReminderChoice })} />, { createNodeMock: () => ({ focus: () => {} }) }); });
+    const box = tree.root.findByProps({ type: 'checkbox' });
+    expect(box.props.checked).toBe(false);
+    expect(JSON.stringify(tree.toJSON())).toContain('sign reminders (1)');
+    expect(onSignReminderChoice).not.toHaveBeenCalled();
+    act(() => { box.props.onChange({ target: { checked: true } }); });
+    expect(onSignReminderChoice).toHaveBeenCalledWith(true);
+    act(() => tree.unmount());
+    stored([]);
+  });
+
+  it('offers nothing when no sign reminder belongs to this parking', () => {
+    stored([{ ...reminder, sessionId: undefined }]);
+    expect(html({ endOpen: true, reminders: withSession() })).not.toContain('type="checkbox"');
+    stored([]);
+  });
+
+  it('counts them under Reminders and offers to scan a sign', () => {
+    setLang('en');
+    stored([reminder]);
+    const markup = html({ reminders: withSession(), onScanSign: vi.fn() });
+    expect(markup).toContain('Sign Scanner reminders: 1');
+    expect(markup).toContain('Scan a sign');
+    stored([]);
+  });
+});

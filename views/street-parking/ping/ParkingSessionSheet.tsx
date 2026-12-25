@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Car, CheckCircle2, ChevronRight, Info, Navigation, XCircle } from 'lucide-react';
+import { Car, CheckCircle2, ChevronRight, Info, Navigation, ScanLine, XCircle } from 'lucide-react';
 import { t, useLang } from '../../../i18n';
 import { VehicleIcon } from '../../../utils/vehicleIcon';
 import { EndParking } from './EndParking';
@@ -9,6 +9,7 @@ import { StopSharingConfirm } from './StopSharingConfirm';
 import { pt, sideName } from './pingFormat';
 import { linkedPingView, type OwnPingRead } from './linkedPing';
 import { useMinuteTick } from './useMinuteTick';
+import { useSessionSignReminders } from '../../sign-scanner/SignReminders';
 import './ping.css';
 import './session.css';
 
@@ -35,6 +36,9 @@ export interface ParkingSessionSheetProps {
   rulesBusy: boolean;
 
   reminders: ParkingRemindersProps;
+  /** Opens the Sign Scanner. Nothing in the session changes from there. */
+  onScanSign?: () => void;
+  onSignReminderChoice?: (cancel: boolean) => void;
 
   onStopSharing: () => Promise<void>;
   stopError: string | null;
@@ -55,6 +59,7 @@ export const ParkingSessionSheet: React.FC<ParkingSessionSheetProps> = props => 
   const view = linkedPingView(props.linkedPingId, props.ownPing, useMinuteTick(5_000));
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const signReminders = useSessionSignReminders(reminders.sessionId);
   const shared = view.phase !== null && view.phase !== 'ended';
 
   const stop = async () => {
@@ -71,7 +76,8 @@ export const ParkingSessionSheet: React.FC<ParkingSessionSheetProps> = props => 
     return (
       <div className="p2-sheet">
         <EndParking view={view} removing={props.removing} error={props.stopError}
-          onEnd={props.onEnd} onEndAndRemove={props.onEndAndRemove} onClose={props.onEndClose} />
+          onEnd={props.onEnd} onEndAndRemove={props.onEndAndRemove} onClose={props.onEndClose}
+          signReminders={signReminders.length} onSignReminderChoice={props.onSignReminderChoice} />
       </div>
     );
   }
@@ -116,6 +122,19 @@ export const ParkingSessionSheet: React.FC<ParkingSessionSheetProps> = props => 
           <h3 className="p2-h" id="pq-rules-title">{pt('rules_title')}</h3>
           {props.rules}
         </section>
+      )}
+
+      {props.onScanSign && (
+        <div className="p2-block">
+          <div className="p2-list">
+            <button type="button" className="p2-row" onClick={props.onScanSign}>
+              <span className="p2-row-icon"><ScanLine size={18} strokeWidth={2.3} aria-hidden="true" /></span>
+              <span className="p2-row-text"><span className="p2-row-title">{t('scanner.session_scan')}</span>
+                <span className="p2-row-sub">{t('scanner.session_scan_sub')}</span></span>
+              <ChevronRight size={18} strokeWidth={2.4} aria-hidden="true" className="p2-chev" />
+            </button>
+          </div>
+        </div>
       )}
 
       <ParkingReminders {...reminders} />

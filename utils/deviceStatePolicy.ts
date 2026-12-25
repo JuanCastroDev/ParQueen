@@ -55,6 +55,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   { key: 'streetCleaningReminder', store: 'local', keepOn: NEVER, why: 'alert choice of this account' },
   { key: 'pq_parking_timer', store: 'local', keepOn: NEVER, why: 'parking timer' },
   { key: 'pq_saved_spot', store: 'local', keepOn: NEVER, why: 'saved parking location' },
+  { key: 'pq_session_cleaning', store: 'local', keepOn: NEVER, why: 'next cleaning time of the parked session, for the Sign Scanner' },
   { key: 'pq_scanner_reminders', store: 'local', keepOn: NEVER, why: 'records of sign reminders (the phone notifications are cancelled separately)' },
   { key: 'parqueen_recent_scans', store: 'local', keepOn: NEVER, why: 'recent sign scans' },
   { key: AI_PHOTO_CONSENT_KEY_PREFIX, prefix: true, store: 'local', keepOn: NEVER, why: 'permission of this account to send sign photos to Google AI' },

@@ -15,6 +15,10 @@ import { isNativeApp, openAppSettings } from '../../utils/nativeBridge';
 import { toNYCDateKey } from '../../utils/streetIntelligence';
 import { SignScannerArt, StackedSignsGlyph, UnreadableGlyph } from './SignScannerArt';
 import { SignReminder, SignReminderList } from './SignReminders';
+import { SignAtCar, type AtCarAnswer } from './SignAtCar';
+import type { SavedSpot } from '../../utils/savedSpot';
+import { useSavedSpotSession } from '../../hooks/useSavedSpotSession';
+import { compareSignWithParking, currentFixIfAllowed, metersElsewhere, readSessionCleaning, type PhoneFix } from '../../utils/parkingSignLink';
 import {
   describeSign, formatClock, formatDate, formatRange, formatScanTime, isNextNewYorkDay, isSameNewYorkDay,
   majorLegalHoliday, readFacts, reminderOffered, type SignFacts, type SignReadingResult, type Tone,
@@ -39,7 +43,6 @@ interface SignScannerViewProps {
  * `change` event before deciding nothing came back.
  */
 const CAMERA_RETURN_GRACE_MS = 1200;
-const READING_STEP_MS = 1600;
 const UNDO_MS = 5000;
 /** How often an open result is re-checked against the clock. */
 const RESULT_REFRESH_MS = 30_000;
@@ -91,10 +94,14 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   const [recent, setRecent] = useState<RecentScan[]>(() => loadRecentScans());
   const [newScanId, setNewScanId] = useState<string | null>(null);
   const [cameraMissed, setCameraMissed] = useState(false);
-  const [readingStep, setReadingStep] = useState(0);
   const [undoScans, setUndoScans] = useState<RecentScan[] | null>(null);
   /** The first-use question about Google's AI service is open. */
   const [askingConsent, setAskingConsent] = useState(false);
+  /** The parked car this photo might belong to, and where the phone was. Kept in memory only. */
+  const [parking, setParking] = useState<{ spot: SavedSpot; fix?: PhoneFix | null } | null>(null);
+  const [atCar, setAtCar] = useState<AtCarAnswer>('ask');
+  /** Read only: the scanner never changes the parking session. */
+  const parkingSession = useSavedSpotSession(signedInAccountId());
   const askingConsentRef = useRef(askingConsent);
   askingConsentRef.current = askingConsent;
   const declineRef = useRef<HTMLButtonElement>(null);
@@ -122,14 +129,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   useEffect(() => {
     focusRef.current?.focus?.({ preventScroll: true });
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [phase]);
-
-  /* Rotate the reading sub-line while waiting. */
-  useEffect(() => {
-    if (phase !== 'reading') return;
-    setReadingStep(0);
-    const id = setInterval(() => setReadingStep(s => s + 1), READING_STEP_MS);
-    return () => clearInterval(id);
   }, [phase]);
 
   useEffect(() => {
@@ -198,6 +197,18 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     return () => node.removeEventListener('cancel', onCancel);
   }, [noteCameraReturnedEmpty]);
 
+  /* A returning driver's Scan tap goes on to the camera. Only while the phone still counts that tap:
+     otherwise the picker is refused and this screen, with its own button, is what they see. No
+     in-flight flag, so a refused launch never disables that button. */
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    if (typeof navigator === 'undefined' || !navigator.userActivation?.isActive) return;
+    if (!canPhotographSigns() || !hasAiPhotoConsent()) return;
+    fileInputRef.current?.click?.();
+  }, []);
+
   const openCamera = () => {
     if (captureInFlightRef.current) return;
     const node = fileInputRef.current;
@@ -221,6 +232,14 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     setCameraMissed(false);
     const requestId = ++requestIdRef.current;
     inFlightRef.current = false;
+    const spot = parkingSession.restore();
+    setParking(spot ? { spot } : null);
+    setAtCar('ask');
+    if (spot) {
+      void currentFixIfAllowed().then(fix => {
+        setParking(current => (current?.spot === spot ? { spot, fix } : current));
+      });
+    }
     void prepareSignPhoto(file).then((prepared) => {
       if (requestId !== requestIdRef.current) return;
       setReading(null);
@@ -395,6 +414,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
                 <Lock size={14} strokeWidth={2} aria-hidden />
                 {t('scanner.camera_note')}
               </p>
+              <p className="pq-scan-micro">{t('scanner.safety_line')}</p>
             </>
           ) : (
             <p className="pq-scan-hint pq-scan-hint--plain" role="status">
@@ -494,7 +514,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
       </>
     );
   } else if (phase === 'reading') {
-    const steps = [t('scanner.reading_step_1'), t('scanner.reading_step_2')];
     body = (
       <>
         <p className="pq-scan-eyebrow">{t('scanner.reading_eyebrow')}</p>
@@ -504,7 +523,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
         {photoFrame(true)}
         <div className="pq-scan-progress">
           <div className="pq-scan-bar" aria-hidden="true" />
-          <p className="pq-scan-sub" aria-hidden="true">{steps[readingStep % steps.length]}</p>
         </div>
       </>
     );
@@ -518,7 +536,15 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     const stale = status.case === 'ended' || status.case === 'cleaning-suspended';
     const verdict = stale ? t(`scanner.case.${status.case}`)
       : t(result.status === 'YES' ? 'scanner.verdict_yes' : result.status === 'NO' ? 'scanner.verdict_no' : 'scanner.verdict_conditional');
+    // Street cleaning can be suspended, and no list proves it is not.
+    const unchecked = facts.rule === 'street-cleaning' && !suspended && !stale;
     const holiday = majorLegalHoliday(toNYCDateKey(new Date(facts.startsAt ?? now)));
+    // Nothing is compared, or asked, until the phone's position has answered or said it cannot.
+    const car = parking && parking.fix !== undefined && status.case !== 'ended' ? parking : null;
+    const elsewhere = car ? metersElsewhere(car.spot, car.fix ?? null) : null;
+    const cleaning = car ? readSessionCleaning(car.spot.sessionId) : null;
+    const comparison = compareSignWithParking(facts, cleaning, reading.analyzedAt);
+    const linked = car && elsewhere === null && comparison !== 'unavailable' && atCar === 'yes' ? car.spot.sessionId : undefined;
     const time = status.time;
     const timeValue = !time ? '' : time.label === 'until' ? formatClock(time.to!, lang)
       : time.from !== null && time.to !== null ? formatRange(time.from, time.to, lang)
@@ -528,7 +554,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
       <>
         <div role="status" aria-live="polite">
           <div className={`pq-scan-card pq-scan-card--${status.tone}`}>
-            <p className="pq-scan-eyebrow">{t('scanner.result_eyebrow')}</p>
+            <p className="pq-scan-eyebrow">{t(unchecked ? 'scanner.eyebrow_unchecked' : 'scanner.result_eyebrow')}</p>
             <h2 ref={focusRef} tabIndex={-1} className="pq-scan-card-h">{toneIcon(status.tone, { ...SMALL, size: 18 })}{verdict}</h2>
             {time && (
               <p className="pq-scan-card-time">
@@ -537,13 +563,28 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
               </p>
             )}
             {!stale && <p className="pq-scan-card-note">{t(`scanner.case.${status.case}`)}</p>}
+            {status.case === 'cleaning-suspended' && <p className="pq-scan-card-note">{t('scanner.suspended_scope')}</p>}
           </div>
           <p className="pq-scan-res-h">{result.explanation}</p>
           {result.actionableAdvice && <p className="pq-scan-res-body">{result.actionableAdvice}</p>}
         </div>
 
         {facts.rule === 'street-cleaning' && !suspended && <p className="pq-scan-cond">{t('scanner.suspension_unchecked')}</p>}
-        {holiday && <p className="pq-scan-cond">{t('scanner.holiday_note')}</p>}
+        {holiday && <p className="pq-scan-cond">{t(facts.startsAt === null ? 'scanner.holiday_today' : 'scanner.holiday_note')}</p>}
+
+        {car && (
+          <SignAtCar
+            place={car.spot.segmentStreetName || car.spot.address}
+            answer={atCar}
+            onAnswer={setAtCar}
+            comparison={comparison}
+            cleaning={cleaning}
+            signStartsAt={facts.startsAt}
+            elsewhereMeters={elsewhere}
+            nearCar={!!car.fix && Number.isFinite(car.fix.accuracy) && car.fix.accuracy <= 100}
+            lang={lang}
+          />
+        )}
 
         {result.status === 'CONDITIONAL' && (
           <>
@@ -562,6 +603,8 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
             endsAt={facts.endsAt}
             now={now}
             lang={lang}
+            sessionId={linked}
+            parkingAlert={!!linked && comparison === 'same' && !!cleaning?.alertSet}
           />
         )}
 

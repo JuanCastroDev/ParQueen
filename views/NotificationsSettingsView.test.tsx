@@ -17,6 +17,7 @@ vi.hoisted(() => {
   });
 });
 
+vi.mock('../services/cleaningSuspensions', () => ({ findCleaningSuspension: vi.fn() }));
 vi.mock('../firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({ doc: mocks.doc, updateDoc: mocks.updateDoc }));
 
