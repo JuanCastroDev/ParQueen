@@ -2237,6 +2237,11 @@ async function sendMessageHandler(request) {
       // not erase that historical message.
       return { id: messageRef.id };
     }
+    // A block closes the pair's conversations for good (BC-04): unblocking
+    // never clears restrictedAt. The answer is the same as for a block.
+    if (chatData.restrictedAt) {
+      throw new HttpsError('permission-denied', "You can't message this user.", { code: 'conversation-unavailable' });
+    }
     if (!participantIdIsUsable(uid)) {
       throw new HttpsError('permission-denied', 'Not a participant in this chat.');
     }

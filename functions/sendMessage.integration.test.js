@@ -476,6 +476,17 @@ describe('sendMessage — authoritative chat message write path', () => {
         expect(doc.data().senderId).toBe(uidB);
     });
 
+    it('SM-26b: a conversation stamped restrictedAt stays closed to both drivers after the block is removed', async () => {
+        await setBlocked(uidA, uidB);
+        await db.collection('chats').doc(chatId).update({ restrictedAt: Timestamp.now() });
+        await db.collection('users').doc(uidA).collection('private').doc('social').set({ blockedUsers: [] });
+        const fromA = await callDirect(uidA, { chatId, clientRequestId: testId('a'), text: 'A to B' });
+        const fromB = await callDirect(uidB, { chatId, clientRequestId: testId('b'), text: 'B to A' });
+        expect(fromA.error.code).toBe('permission-denied');
+        expect(fromB.error.code).toBe('permission-denied');
+        expect(await messageCount(chatId)).toBe(0);
+    });
+
     it('SM-27: a block does not destroy history, and a retry of an already-sent id does not create another message', async () => {
         const historicalId = testId('historical');
         const sent = await callDirect(uidA, { chatId, clientRequestId: historicalId, text: 'before the block' });
