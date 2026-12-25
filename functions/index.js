@@ -7035,9 +7035,14 @@ const conversations = () => createConversationHandlers({
   db, HttpsError, FieldValue, Timestamp, checkRateLimit, assertProductAccess, throwIfDeleting, userRecordDenies, usersAreBlocked,
   hooks: exports._productAccessHooks,
 });
-const CONVERSATION_CALLABLE = { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' };
-exports.openConversation = onCall(CONVERSATION_CALLABLE, (request) => conversations().openConversation(request));
-exports.startRequest = onCall(CONVERSATION_CALLABLE, (request) => conversations().startRequest(request));
+exports.openConversation = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => conversations().openConversation(request),
+);
+exports.startRequest = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => conversations().startRequest(request),
+);
 exports.recordConversationEvents = onDocumentWritten(
   { document: 'spots/{spotId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   (event) => conversations().recordSpotChange(

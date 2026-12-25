@@ -35,9 +35,15 @@ describe('shared modal accessibility wiring', () => {
     const messages = read('views/MessagesView.tsx');
     expect(messages).toContain("from '../components/AccessibleModal'");
     expect(messages).toMatch(/ref=\{menuTriggerRef\}[\s\S]*?aria-label=\{t\('messages\.menu_aria'\)\}/);
+    // Delete and block dialogs live in the view; the report sheet has its own file.
     expect(messages.match(/<AccessibleModal/g)).toHaveLength(2);
-    expect(messages.match(/returnFocusRef=\{menuTriggerRef\}/g)).toHaveLength(2);
-    expect(messages.match(/initialFocusRef=\{(?:delete|report)CancelRef\}/g)).toHaveLength(2);
+    expect(messages.match(/returnFocusRef=\{menuTriggerRef\}/g)).toHaveLength(3);
+    expect(messages.match(/initialFocusRef=\{(?:delete|block)CancelRef\}/g)).toHaveLength(2);
+    const report = read('components/ReportSheet.tsx');
+    expect(report.match(/<AccessibleModal/g)).toHaveLength(1);
+    expect(report).toMatch(/initialFocusRef=\{cancelRef\}/);
+    expect(report).toMatch(/returnFocusRef=\{returnFocusRef\}/);
+    expect(report).toMatch(/ref=\{cancelRef\}/);
     expect(messages).toMatch(/onDismiss=\{deletingChat \? undefined : closeDeleteConfirm\}/);
   });
 

@@ -16,6 +16,8 @@ const ENFORCED_CALLABLES = [
   'finderCancelSpot',
   'completeHandoffSuccess',
   'sendMessage',
+  'openConversation',
+  'startRequest',
   'submitReport',
 ];
 
