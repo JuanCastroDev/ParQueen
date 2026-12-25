@@ -8,12 +8,7 @@ import type { SideConfirmation } from '../../utils/canonicalCurbClient';
 import { sampleSideConfirmationToken } from '../../utils/sideConfirmationTokenFixture';
 
 const token = (rank: string) => sampleSideConfirmationToken(rank);
-const css = (() => {
-  const source = readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
-  const start = source.indexOf('.pq-curb-selector,');
-  const end = source.indexOf('.pq-mycar-remind-grid');
-  return source.slice(start, end);
-})();
+const css = readFileSync(new URL('./ping/ping.css', import.meta.url), 'utf8');
 
 function confirmation(
   axis: 'east-west' | 'north-south',
@@ -29,9 +24,10 @@ function confirmation(
 
 function pageHtml(markup: string, width = 320) {
   return `<!doctype html><html><head><style>
+    *, ::before, ::after { box-sizing: border-box; border-width: 0; }
     body { margin: 0; width: ${width}px; }
     ${css}
-  </style></head><body>${markup}</body></html>`;
+  </style></head><body><div class="pq-ping">${markup}</div></body></html>`;
 }
 
 async function render(page: Page, node: React.ReactElement, width = 320) {
@@ -48,16 +44,21 @@ async function boxes(page: Page) {
       return {
         x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom,
         width: rect.width, height: rect.height,
-        gridArea: style.gridArea,
+        chip: read2(element.querySelector('.p2-curb-chip')),
+        fontSize: style.fontSize,
       };
     };
-    const stage = document.querySelector('.pq-curb-side-stage');
-    const stageStyle = stage ? getComputedStyle(stage) : null;
+    const read2 = (element: Element | null) => {
+      if (!element) return null;
+      const rect = element.getBoundingClientRect();
+      return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+    };
     return {
-      display: stageStyle?.display ?? null,
-      areas: stageStyle?.gridTemplateAreas ?? null,
-      northMark: read('.pq-curb-side-north'),
-      road: read('.pq-curb-side-road'),
+      stage: read('.p2-street'),
+      northMark: read('.p2-compass'),
+      road: read('[data-road]'),
+      confirm: read('[data-curb-action="confirm"]'),
+      cancel: read('[data-curb-action="cancel"]'),
       north: read('[data-cardinal="North"]'),
       south: read('[data-cardinal="South"]'),
       west: read('[data-cardinal="West"]'),
@@ -94,17 +95,17 @@ describe('curb cross-section rendered layout', () => {
       />
     ));
     const laid = await boxes(page);
-    expect(laid.display).toBe('grid');
-    expect(laid.areas).toContain('north');
-    expect(laid.areas).toContain('south');
-    expect(laid.northMark!.y).toBeLessThan(laid.road!.y);
-    expect(laid.north!.bottom).toBeLessThanOrEqual(laid.road!.y);
-    expect(laid.south!.y).toBeGreaterThanOrEqual(laid.road!.bottom);
+    expect(laid.northMark!.y).toBeLessThan(laid.stage!.y + 24);
+    expect(laid.north!.chip!.bottom).toBeLessThanOrEqual(laid.road!.y + 1);
+    expect(laid.north!.bottom).toBeLessThan(laid.south!.y);
+    expect(laid.south!.chip!.y).toBeGreaterThanOrEqual(laid.road!.bottom - 1);
     expect(laid.north!.width).toBeGreaterThan(laid.road!.width * 0.8);
     expect(laid.north!.height).toBeGreaterThanOrEqual(48);
     expect(laid.south!.height).toBeGreaterThanOrEqual(48);
     expect(laid.scrollWidth).toBeLessThanOrEqual(laid.viewport + 1);
-    expect(laid.north!.gridArea).toContain('north');
+    expect(laid.confirm!.height).toBeGreaterThanOrEqual(48);
+    expect(laid.confirm!.y).toBeGreaterThan(laid.south!.bottom);
+    expect(laid.cancel!.height).toBeGreaterThanOrEqual(44);
     expect(await page.locator('[data-cardinal="North"]').getAttribute('data-cardinal')).toBe('North');
     expect(await page.locator('[data-cardinal="South"]').getAttribute('data-cardinal')).toBe('South');
     const html = await page.content();
@@ -125,8 +126,9 @@ describe('curb cross-section rendered layout', () => {
       />
     ));
     const laid = await boxes(page);
-    expect(laid.north!.bottom).toBeLessThanOrEqual(laid.road!.y);
-    expect(laid.south!.y).toBeGreaterThanOrEqual(laid.road!.bottom);
+    expect(laid.north!.chip!.bottom).toBeLessThanOrEqual(laid.road!.y + 1);
+    expect(laid.north!.bottom).toBeLessThan(laid.south!.y);
+    expect(laid.south!.chip!.y).toBeGreaterThanOrEqual(laid.road!.bottom - 1);
   });
 
   it('places west left and east right of a north-south road', async () => {
@@ -141,11 +143,10 @@ describe('curb cross-section rendered layout', () => {
       />
     ));
     const laid = await boxes(page);
-    expect(laid.areas).toContain('west');
-    expect(laid.areas).toContain('east');
-    expect(laid.northMark!.y).toBeLessThan(laid.road!.y);
-    expect(laid.west!.right).toBeLessThanOrEqual(laid.road!.x);
-    expect(laid.east!.x).toBeGreaterThanOrEqual(laid.road!.right);
+    expect(laid.northMark!.y).toBeLessThan(laid.stage!.y + 24);
+    expect(laid.west!.x + laid.west!.width / 2).toBeLessThan(laid.road!.x + laid.road!.width / 2);
+    expect(laid.west!.right).toBeLessThanOrEqual(laid.east!.x);
+    expect(laid.east!.x + laid.east!.width / 2).toBeGreaterThan(laid.road!.x + laid.road!.width / 2);
     expect(laid.west!.height).toBeGreaterThanOrEqual(48);
     expect(laid.east!.height).toBeGreaterThanOrEqual(48);
     expect(laid.scrollWidth).toBeLessThanOrEqual(laid.viewport + 1);
@@ -163,8 +164,9 @@ describe('curb cross-section rendered layout', () => {
       />
     ));
     const laid = await boxes(page);
-    expect(laid.west!.right).toBeLessThanOrEqual(laid.road!.x);
-    expect(laid.east!.x).toBeGreaterThanOrEqual(laid.road!.right);
+    expect(laid.west!.x + laid.west!.width / 2).toBeLessThan(laid.road!.x + laid.road!.width / 2);
+    expect(laid.west!.right).toBeLessThanOrEqual(laid.east!.x);
+    expect(laid.east!.x + laid.east!.width / 2).toBeGreaterThan(laid.road!.x + laid.road!.width / 2);
   });
 
   it('shows no curb button for a pair the diagram cannot place', async () => {
@@ -196,12 +198,12 @@ describe('curb cross-section rendered layout', () => {
       <CurbSideCrossSection confirmation={oblique} onSelect={() => {}} onCancel={() => {}} loading={false} allowDiagonalCurbDrawing />
     ));
     const laid = await boxes(page);
-    expect(laid.northMark!.y).toBeLessThan(laid.road!.y);
+    expect(laid.northMark!.y).toBeLessThan(laid.stage!.y + 24);
     expect(laid.west!.x + laid.west!.width / 2).toBeLessThan(laid.east!.x + laid.east!.width / 2);
     expect(laid.west!.x).toBeGreaterThanOrEqual(-1);
     expect(laid.east!.right).toBeLessThanOrEqual(laid.viewport + 1);
     expect(laid.scrollWidth).toBeLessThanOrEqual(laid.viewport + 1);
-    expect(laid.west!.height).toBeGreaterThanOrEqual(48);
+    expect(laid.west!.height).toBeGreaterThanOrEqual(44);
     const html = await page.content();
     expect(html).not.toContain(token('w'));
     expect(html).not.toContain('reserved');
@@ -234,16 +236,15 @@ describe('curb cross-section rendered layout', () => {
           return {
             x: box.x, y: box.y, right: box.right, bottom: box.bottom,
             width: box.width, height: box.height,
-            gridArea: getComputedStyle(element).gridArea,
           };
         };
         return {
           left: rect('[data-driving-side="left"]'),
           right: rect('[data-driving-side="right"]'),
-          cancel: rect('.pq-curb-side-cancel'),
-          road: rect('.pq-curb-side-road'),
-          north: rect('.pq-curb-side-north'),
-          compassChoices: document.querySelectorAll('.pq-curb-side-choice').length,
+          cancel: rect('[data-curb-action="cancel"]'),
+          rotated: rect('.p2-street-rot'),
+          north: rect('.p2-compass'),
+          compassChoices: document.querySelectorAll('[data-cardinal]').length,
           viewport: document.documentElement.clientWidth,
           scrollWidth: document.documentElement.scrollWidth,
         };
@@ -252,7 +253,7 @@ describe('curb cross-section rendered layout', () => {
       expect(laid.right, viewport.label).not.toBeNull();
       expect(laid.cancel, viewport.label).not.toBeNull();
       expect(laid.compassChoices, viewport.label).toBe(0);
-      expect(laid.road, viewport.label).toBeNull();
+      expect(laid.rotated, viewport.label).toBeNull();
       expect(laid.north, viewport.label).toBeNull();
       expect(laid.left!.right, viewport.label).toBeLessThanOrEqual(laid.right!.x);
       expect(Math.abs(laid.left!.width - laid.right!.width), viewport.label).toBeLessThan(2);
@@ -260,14 +261,12 @@ describe('curb cross-section rendered layout', () => {
       expect(laid.right!.width, viewport.label).toBeGreaterThanOrEqual(44);
       expect(laid.left!.height, viewport.label).toBeGreaterThanOrEqual(44);
       expect(laid.right!.height, viewport.label).toBeGreaterThanOrEqual(44);
-      expect(laid.left!.gridArea, viewport.label).not.toContain('west');
-      expect(laid.right!.gridArea, viewport.label).not.toContain('east');
       expect(laid.cancel!.y, viewport.label).toBeGreaterThanOrEqual(laid.left!.bottom - 1);
       expect(laid.cancel!.y, viewport.label).toBeGreaterThanOrEqual(laid.right!.bottom - 1);
       expect(laid.scrollWidth, viewport.label).toBeLessThanOrEqual(laid.viewport + 1);
       const html = await page.content();
       expect(html, viewport.label).toContain('Facing the direction of traffic');
-      expect(html, viewport.label).not.toContain('Maran Place');
+      expect(html, viewport.label).not.toMatch(/Northeast|Southwest/);
     }
   });
 });

@@ -41,6 +41,72 @@ const spot = (): SavedSpot => ({
   confirmedParkingSide: null,
 });
 
+const confirmButton = (view: TestRenderer.ReactTestRenderer) => view.root.findByProps({ 'data-curb-action': 'confirm' });
+const cancelButton = (view: TestRenderer.ReactTestRenderer) => view.root.findByProps({ 'data-curb-action': 'cancel' });
+const choicesIn = (view: TestRenderer.ReactTestRenderer) => view.root.findAll(node =>
+  node.type === 'button' && node.props.role === 'radio');
+const mount = (props: Partial<React.ComponentProps<typeof CurbSideCrossSection>> = {}) => {
+  const all = { confirmation, onSelect: vi.fn(), onCancel: vi.fn(), loading: false, allowDiagonalCurbDrawing: true, ...props };
+  let view!: TestRenderer.ReactTestRenderer;
+  act(() => { view = TestRenderer.create(<CurbSideCrossSection {...all} />); });
+  return {
+    view, ...all,
+    update: (next: Partial<React.ComponentProps<typeof CurbSideCrossSection>>) =>
+      act(() => { view.update(<CurbSideCrossSection {...all} {...next} />); }),
+  };
+};
+
+describe('Confirm step (WP-22)', () => {
+  it('sends nothing until Confirm, and only the curb selected last', () => {
+    const { view, onSelect } = mount();
+    expect(confirmButton(view).props.disabled).toBe(true);
+    act(() => { confirmButton(view).props.onClick(); });
+    act(() => { view.root.findByProps({ 'data-cardinal': 'North' }).props.onClick(); });
+    act(() => { view.root.findByProps({ 'data-cardinal': 'South' }).props.onClick(); });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(view.root.findByProps({ 'data-cardinal': 'North' }).props['aria-checked']).toBe(false);
+    expect(view.root.findByProps({ 'data-cardinal': 'South' }).props['aria-checked']).toBe(true);
+    expect(JSON.stringify(view.toJSON())).toContain('Confirm South side');
+    act(() => { confirmButton(view).props.onClick(); });
+    expect(onSelect.mock.calls).toEqual([[token('1')]]);
+  });
+
+  it('forgets the selection when a new challenge arrives, so it cannot be confirmed against it', () => {
+    const { view, onSelect, update } = mount();
+    act(() => { view.root.findByProps({ 'data-cardinal': 'North' }).props.onClick(); });
+    update({ confirmation: {
+      ...confirmation,
+      curbs: [{ token: token('8'), cardinal: 'South' }, { token: token('9'), cardinal: 'North' }],
+    } });
+    expect(choicesIn(view).map(choice => choice.props['aria-checked'])).toEqual([false, false]);
+    expect(confirmButton(view).props.disabled).toBe(true);
+    act(() => { confirmButton(view).props.onClick(); });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('keeps the selection while confirming, blocks a second submit, and can be confirmed again', () => {
+    const { view, onSelect, update } = mount();
+    act(() => { view.root.findByProps({ 'data-cardinal': 'North' }).props.onClick(); });
+    update({ loading: true });
+    expect(confirmButton(view).props.disabled).toBe(true);
+    act(() => { confirmButton(view).props.onClick(); });
+    act(() => { view.root.findByProps({ 'data-cardinal': 'South' }).props.onClick(); });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(view.root.findByProps({ 'data-cardinal': 'North' }).props['aria-checked']).toBe(true);
+    update({ loading: false });
+    act(() => { confirmButton(view).props.onClick(); });
+    expect(onSelect.mock.calls).toEqual([[token('2')]]);
+  });
+
+  it('is remounted per parking session, and the view rechecks the challenge before sending', () => {
+    const view = readFileSync(new URL('../StreetParkingView.tsx', import.meta.url), 'utf8');
+    expect(view).toMatch(/<CurbSideCrossSection\s+key=\{savedSpot\.sessionId\}/);
+    const select = view.slice(view.indexOf('const handleSideConfirmation ='), view.indexOf('const handleSideConfirmationCancel'));
+    expect(select.indexOf('challengeStillCurrent(savedSpot, candidateToken)')).toBeGreaterThan(select.indexOf('await ensureParkedObservation'));
+    expect(select.indexOf('challengeStillCurrent(savedSpot, candidateToken)')).toBeLessThan(select.indexOf('runCurbSelectionAttempt({'));
+  });
+});
+
 describe('CurbSideCrossSection', () => {
   it('places north above an east-west road and submits only the token', () => {
     const onSelect = vi.fn();
@@ -58,6 +124,8 @@ describe('CurbSideCrossSection', () => {
     expect(north.props['data-place']).toBe('top');
     expect(south.props['data-place']).toBe('bottom');
     act(() => { north.props.onClick(); });
+    expect(onSelect).not.toHaveBeenCalled();
+    act(() => { confirmButton(renderer!).props.onClick(); });
     expect(onSelect).toHaveBeenCalledWith(token('2'));
     const markup = JSON.stringify(renderer!.toJSON());
     expect(markup).not.toContain('data-token');
@@ -85,7 +153,7 @@ describe('CurbSideCrossSection', () => {
     });
     expect(renderer!.root.findByProps({ 'data-cardinal': 'West' }).props['data-place']).toBe('left');
     expect(renderer!.root.findByProps({ 'data-cardinal': 'East' }).props['data-place']).toBe('right');
-    act(() => { renderer!.root.findByProps({ className: 'pq-curb-side-cancel' }).props.onClick(); });
+    act(() => { cancelButton(renderer!).props.onClick(); });
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -105,7 +173,7 @@ describe('CurbSideCrossSection', () => {
         <CurbSideCrossSection confirmation={broken} onSelect={onSelect} onCancel={vi.fn()} loading={false} allowDiagonalCurbDrawing />,
       );
     });
-    expect(renderer!.root.findAllByProps({ className: expect.stringContaining('pq-curb-side-choice') })).toHaveLength(0);
+    expect(choicesIn(renderer!)).toHaveLength(0);
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -228,16 +296,17 @@ describe('CurbSideCrossSection', () => {
     const southeastPlace = place(southeast.props.style);
     expect(northwestPlace.top).toBeLessThan(southeastPlace.top);
     expect(northwestPlace.left).toBeLessThan(southeastPlace.left);
-    const road = renderer!.root.findByProps({ className: 'pq-curb-side-road' });
-    expect(road.props.style.transform).toBe('translate(-50%, -50%) rotate(-45deg)');
+    const road = renderer!.root.findByProps({ className: 'p2-street-rot' });
+    expect(road.props.style.transform).toBe('rotate(-45deg)');
     const markup = JSON.stringify(renderer!.toJSON());
     expect(markup).toContain('North is up');
-    expect(markup).toContain('where your vehicle is parked');
+    expect(markup).toContain('Choose the curb your car is next to.');
     expect(markup).toContain('Diagonal Avenue');
     expect(markup).not.toContain('reserved');
     expect(markup).not.toContain(token('nw'));
     expect(markup).not.toContain(token('se'));
     act(() => { northwest.props.onClick(); });
+    act(() => { confirmButton(renderer!).props.onClick(); });
     expect(onSelect).toHaveBeenCalledWith(token('nw'));
   });
 
@@ -259,7 +328,7 @@ describe('CurbSideCrossSection', () => {
     });
     act(() => { loadingView!.root.findByProps({ 'data-cardinal': 'Northwest' }).props.onClick(); });
     expect(onSelect).not.toHaveBeenCalled();
-    expect(loadingView!.root.findByProps({ className: 'pq-curb-side-cancel' }).props.disabled).toBe(true);
+    expect(cancelButton(loadingView!).props.disabled).toBe(true);
 
     const swapped: SideConfirmation = {
       ...diagonal,
@@ -274,10 +343,10 @@ describe('CurbSideCrossSection', () => {
         <CurbSideCrossSection confirmation={swapped} onSelect={onSelect} onCancel={vi.fn()} loading={false} allowDiagonalCurbDrawing />,
       );
     });
-    expect(rejected!.root.findAllByProps({ className: expect.stringContaining('pq-curb-side-choice') })).toHaveLength(0);
+    expect(choicesIn(rejected!)).toHaveLength(0);
   });
 
-  it('offers left and right for a verified one-way without a road drawing', () => {
+  it('offers left and right of traffic for a verified one-way, without a compass direction', () => {
     const onSelect = vi.fn();
     const oneWay: SideConfirmation = {
       streetName: 'Maran Place',
@@ -294,20 +363,21 @@ describe('CurbSideCrossSection', () => {
       );
     });
     const markup = JSON.stringify(renderer!.toJSON());
-    expect(markup).toContain('Which side did you park on?');
+    expect(markup).toContain('Which side of Maran Place are you parked on?');
     expect(markup).toContain('Facing the direction of traffic');
-    expect(markup).toContain('← Left side');
-    expect(markup).toContain('Right side →');
-    expect(markup).not.toContain('Maran Place');
-    expect(markup).not.toContain('pq-curb-side-road');
-    expect(markup).not.toContain('rotate(');
-    expect(markup).not.toContain('Northeast curb');
+    expect(markup).toContain('Left side');
+    expect(markup).toContain('Right side');
+    expect(markup).not.toContain('North is up');
+    expect(markup).not.toContain('p2-compass');
+    expect(markup).not.toContain('p2-street-rot');
+    expect(markup).not.toMatch(/Northeast|Southwest/);
     const right = renderer!.root.findByProps({ 'data-driving-side': 'right' });
     act(() => { right.props.onClick(); });
-    expect(onSelect).toHaveBeenCalledWith(token('ne'));
-    expect(renderer!.root.findByProps({ 'data-driving-side': 'right' }).props['aria-pressed']).toBe(true);
-    act(() => { renderer!.root.findByProps({ 'data-driving-side': 'left' }).props.onClick(); });
-    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(renderer!.root.findByProps({ 'data-driving-side': 'right' }).props['aria-checked']).toBe(true);
+    expect(JSON.stringify(renderer!.toJSON())).toContain('Confirm right side');
+    act(() => { confirmButton(renderer!).props.onClick(); });
+    expect(onSelect.mock.calls).toEqual([[token('ne')]]);
 
     onSelect.mockClear();
     let loadingView: TestRenderer.ReactTestRenderer;
@@ -318,7 +388,7 @@ describe('CurbSideCrossSection', () => {
     });
     const loadingRight = loadingView!.root.findByProps({ 'data-driving-side': 'right' });
     expect(loadingRight.props.disabled).toBe(true);
-    expect(loadingView!.root.findByProps({ className: 'pq-curb-side-cancel' }).props.disabled).toBeUndefined();
+    expect(cancelButton(loadingView!).props.disabled).toBe(true);
     act(() => { loadingRight.props.onClick(); });
     expect(onSelect).not.toHaveBeenCalled();
   });
@@ -340,8 +410,8 @@ describe('CurbSideCrossSection', () => {
     });
     const markup = JSON.stringify(renderer!.toJSON());
     expect(markup).toContain('could not distinguish the two curbs');
-    expect(markup).not.toContain('pq-curb-side-road');
+    expect(markup).not.toContain('p2-street');
     expect(markup).not.toContain('rotate(');
-    expect(() => renderer!.root.findByProps({ className: 'pq-curb-side-diagram is-oblique' })).toThrow();
+    expect(choicesIn(renderer!)).toHaveLength(0);
   });
 });

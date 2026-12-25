@@ -6,7 +6,9 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import {
+  collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, setDoc, Timestamp, where, writeBatch,
+} from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-parkqueen-rules-test';
 const OWNER = 'ping-delete-owner';
@@ -113,5 +115,51 @@ describe('Ping direct-delete fallback rules', () => {
     expect(await exists(['users', OTHER, 'activeIncomingClaims', 'current'])).toBe(true);
     expect(await exists(['finderCancelReceipts', 'existing'])).toBe(true);
     expect(await exists(['notifications', 'existing'])).toBe(true);
+  });
+
+  // Change time (WP-25). The client replaces an unclaimed Ping in one commit, so a
+  // failure leaves the original Ping in place. A claimed Ping cannot be replaced.
+  describe('Change time: replace a Ping in one commit', () => {
+    const replace = (oldId: string, newId: string) => {
+      const db = env.authenticatedContext(OWNER).firestore();
+      const reportedAt = Timestamp.fromMillis(Date.now() + 60 * 60_000);
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'spots', oldId));
+      batch.set(doc(db, 'spots', newId), {
+        finderId: OWNER, finderName: 'owner', address: 'Emulator test street', lat: 40.71, lng: -74.0,
+        type: 'free', status: 'available', pingMode: 'later', geohash: 'dr5regw',
+        reportedAt, expiresAt: Timestamp.fromMillis(reportedAt.toMillis() + 30 * 60_000),
+      });
+      batch.set(doc(db, 'users', OWNER, 'pingCreateRate', 'current'), { spotIds: [newId], createdAts: [Timestamp.now()] });
+      return batch.commit();
+    };
+
+    it('replaces the owner’s unclaimed Ping', async () => {
+      await seed(['spots', 'old'], baseSpot());
+      await assertSucceeds(replace('old', 'replacement'));
+      expect(await exists(['spots', 'old'])).toBe(false);
+      expect(await exists(['spots', 'replacement'])).toBe(true);
+    });
+
+    it('refuses the whole commit once a driver claimed the Ping, and keeps it', async () => {
+      await seed(['spots', 'old'], baseSpot({
+        status: 'interested', interestedUserId: OTHER, claimState: 'committed', claimGenerationId: CLAIM_GENERATION,
+      }));
+      await assertFails(replace('old', 'replacement'));
+      expect(await exists(['spots', 'old'])).toBe(true);
+      expect(await exists(['spots', 'replacement'])).toBe(false);
+    });
+  });
+
+  // A missing spot cannot be read by id (no resource to authorize against), so the
+  // app looks for the Ping linked to a parking session in the owner's newest Pings.
+  it('answers “does my Ping still exist” only through the owner-scoped query', async () => {
+    const newestOf = (reader: string, owner: string) => query(collection(env.authenticatedContext(reader).firestore(), 'spots'),
+      where('finderId', '==', owner), orderBy('reportedAt', 'desc'), limit(10));
+    await assertFails(getDoc(doc(env.authenticatedContext(OWNER).firestore(), 'spots', 'gone')));
+    expect((await assertSucceeds(getDocs(newestOf(OWNER, OWNER)))).docs.map(d => d.id)).toEqual([]);
+    await seed(['spots', 'here'], baseSpot({ status: 'occupied' }));
+    expect((await assertSucceeds(getDocs(newestOf(OWNER, OWNER)))).docs.map(d => d.id)).toEqual(['here']);
+    await assertFails(getDocs(newestOf(OTHER, OWNER)));
   });
 });

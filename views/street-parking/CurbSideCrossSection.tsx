@@ -1,15 +1,23 @@
 import React from 'react';
+import { Check } from 'lucide-react';
 import type { SideConfirmation } from '../../utils/canonicalCurbClient';
 import {
   type CurbCardinal,
   curbScreenPosition,
   obliqueCardinalsMatch,
   OPPOSITE,
+  sidesForBearing,
 } from '../../utils/curbOrientation';
 import { streetIntelClientFeaturesEnabled } from '../../utils/streetIntelClientFeatures';
+import { useLang } from '../../i18n';
+import { confirmSideLabel, pt, sideName } from './ping/pingFormat';
+import { radioKeys, Spinner } from './ping/PingParts';
+import { StreetArt } from './ping/StreetArt';
+import './ping/ping.css';
 
 type Props = Readonly<{
   confirmation: SideConfirmation;
+  /** Called only from Confirm, with the selected curb of the challenge on screen. */
   onSelect: (candidateToken: string) => void;
   onCancel: () => void;
   loading: boolean;
@@ -41,167 +49,119 @@ export function curbCrossSectionReady(
     && AXIS[second.cardinal] === confirmation.orientation.axis;
 }
 
-function curbByCardinal(confirmation: SideConfirmation, cardinal: CurbCardinal) {
-  return confirmation.curbs.find(curb => curb.cardinal === cardinal) ?? null;
+type Curb = SideConfirmation['curbs'][number];
+
+/**
+ * The two curbs in drawing order: north above south, west left of east, left before
+ * right for a verified direction of traffic. Null when the drawing cannot place them.
+ */
+function orderedCurbs(confirmation: SideConfirmation): readonly [Curb, Curb] | null {
+  const pair = (first: Curb | undefined, second: Curb | undefined) => (first && second ? [first, second] as const : null);
+  const facing = (cardinal: CurbCardinal) => confirmation.curbs.find(curb => curb.cardinal === cardinal);
+  const left = confirmation.curbs.find(curb => curb.drivingSide === 'left');
+  const right = confirmation.curbs.find(curb => curb.drivingSide === 'right');
+  if (left && right) return [left, right];
+  if (confirmation.orientation.axis === 'east-west') return pair(facing('North'), facing('South'));
+  if (confirmation.orientation.axis === 'north-south') return pair(facing('West'), facing('East'));
+  const bearing = confirmation.orientation.bearingDegrees;
+  const sides = sidesForBearing(bearing);
+  if (!sides || confirmation.curbs.some(curb => !curbScreenPosition(bearing, curb.cardinal))) return null;
+  return pair(facing(sides.LEFT), facing(sides.RIGHT));
 }
 
-function CurbButton({
-  curb, place, loading, onSelect, style,
-}: Readonly<{
-  curb: SideConfirmation['curbs'][number];
-  place: 'top' | 'bottom' | 'left' | 'right' | 'oblique';
-  loading: boolean;
-  onSelect: (candidateToken: string) => void;
-  style?: React.CSSProperties;
-}>) {
-  return (
-    <button
-      type="button"
-      className={`pq-curb-side-choice is-${place}`}
-      data-cardinal={curb.cardinal}
-      data-place={place}
-      style={style}
-      disabled={loading}
-      onClick={() => { if (!loading) onSelect(curb.token); }}
-    >
-      <span>{curb.cardinal} curb</span>
-    </button>
-  );
-}
+const challengeKey = (confirmation: SideConfirmation) => confirmation.curbs.map(curb => curb.token).join('|');
 
-function Fallback({ onCancel }: Readonly<{ onCancel: () => void }>) {
-  return (
-    <div className="pq-curb-side pq-curb-side-fallback" role="status">
-      <p>ParQueen could not distinguish the two curbs here.</p>
-      <button type="button" className="pq-curb-side-cancel" onClick={onCancel}>Cancel</button>
-    </div>
-  );
-}
+/**
+ * Which side of the street? Tapping a curb only highlights it. Nothing is sent until
+ * Confirm, and a new challenge remounts this step with nothing selected, so a
+ * selection can never be confirmed against another challenge.
+ */
+export const CurbSideCrossSection: React.FC<Props> = props => (
+  <SideStep key={challengeKey(props.confirmation)} {...props} />
+);
 
-export const CurbSideCrossSection: React.FC<Props> = ({
+const SideStep: React.FC<Props> = ({
   confirmation, onSelect, onCancel, loading,
   allowDiagonalCurbDrawing = streetIntelClientFeaturesEnabled(),
 }) => {
-  const [chosenSide, setChosenSide] = React.useState<'left' | 'right' | null>(null);
-  React.useEffect(() => {
-    if (!loading) setChosenSide(null);
-  }, [loading]);
-  if (!curbCrossSectionReady(confirmation, { allowDiagonalCurbDrawing })) return <Fallback onCancel={onCancel} />;
+  useLang();
+  const [selected, setSelected] = React.useState<string | null>(null);
 
-  const left = confirmation.curbs.find(curb => curb.drivingSide === 'left');
-  const right = confirmation.curbs.find(curb => curb.drivingSide === 'right');
-  if (left && right) {
-    const choose = (side: 'left' | 'right', token: string) => {
-      if (loading || chosenSide) return;
-      setChosenSide(side);
-      onSelect(token);
-    };
+  const curbs = curbCrossSectionReady(confirmation, { allowDiagonalCurbDrawing }) ? orderedCurbs(confirmation) : null;
+  if (!curbs) {
     return (
-      <div className="pq-curb-side" aria-label="Which side did you park on?">
-        <p className="pq-curb-side-reminder">Which side did you park on?</p>
-        <p className="pq-curb-side-orientation">Facing the direction of traffic</p>
-        <div className="pq-curb-driving-actions">
-          <button
-            type="button"
-            className="pq-curb-driving-choice"
-            data-driving-side="left"
-            aria-pressed={chosenSide === 'left'}
-            disabled={loading || chosenSide !== null}
-            onClick={() => choose('left', left.token)}
-          >
-            ← Left side
-          </button>
-          <button
-            type="button"
-            className="pq-curb-driving-choice"
-            data-driving-side="right"
-            aria-pressed={chosenSide === 'right'}
-            disabled={loading || chosenSide !== null}
-            onClick={() => choose('right', right.token)}
-          >
-            Right side →
-          </button>
-        </div>
-        <button type="button" className="pq-curb-side-cancel" onClick={onCancel}>Cancel</button>
+      <div className="p2-side pq-curb-side-fallback" role="status">
+        <h3 className="p2-q">{pt('side_unclear')}</h3>
+        <p className="p2-q-sub">{pt('side_unclear_sub')}</p>
+        <button type="button" className="p2-secondary p2-wide" data-curb-action="cancel" onClick={onCancel}>{pt('side_continue')}</button>
       </div>
     );
   }
 
-  const reminder = (
-    <p className="pq-curb-side-reminder">Choose the side where your vehicle is parked.</p>
-  );
-  const cancel = (
-    <button type="button" className="pq-curb-side-cancel" onClick={onCancel} disabled={loading}>
-      Cancel
-    </button>
-  );
+  const traffic = Boolean(curbs[0].drivingSide && curbs[1].drivingSide);
+  const oblique = !traffic && confirmation.orientation.axis === 'oblique';
+  const orient = traffic || confirmation.orientation.axis === 'north-south' ? 'vertical' : 'horizontal';
+  const chosen = curbs.find(curb => curb.token === selected) ?? null;
+  const highlight = !chosen ? null : chosen === curbs[0] ? 'first' : 'second';
+  const bearing = confirmation.orientation.axis === 'oblique' ? confirmation.orientation.bearingDegrees : 90;
+  const label = (curb: Curb) => (traffic ? pt(`side_${curb.drivingSide}`) : sideName(curb.cardinal));
+  const confirm = () => {
+    if (chosen && !loading) onSelect(chosen.token);
+  };
 
-  if (confirmation.orientation.axis === 'oblique') {
-    if (!allowDiagonalCurbDrawing) return <Fallback onCancel={onCancel} />;
-    const bearing = confirmation.orientation.bearingDegrees;
-    const placed = confirmation.curbs.map(curb => ({
-      curb,
-      position: curbScreenPosition(bearing, curb.cardinal),
-    }));
-    if (placed.some(item => !item.position)) return <Fallback onCancel={onCancel} />;
+  const choice = (curb: Curb, index: 0 | 1) => {
+    const isChosen = chosen === curb;
+    const place = oblique ? 'oblique' : orient === 'horizontal' ? (index ? 'bottom' : 'top') : (index ? 'right' : 'left');
+    const position = oblique ? curbScreenPosition(bearing, curb.cardinal) : null;
     return (
-      <div className="pq-curb-side" aria-label="Choose the curb where you parked">
-        <p className="pq-curb-side-street">{confirmation.streetName}</p>
-        <p className="pq-curb-side-orientation">North is up. The road is drawn at its actual angle.</p>
-        {reminder}
-        <div className="pq-curb-side-stage is-oblique">
-          <div className="pq-curb-side-diagram is-oblique" aria-hidden="true">
-            <span className="pq-curb-side-north">N</span>
-            <span
-              className="pq-curb-side-road"
-              style={{ transform: `translate(-50%, -50%) rotate(${bearing - 90}deg)` }}
-            />
-          </div>
-          {placed.map(item => (
-            <CurbButton
-              key={item.curb.cardinal}
-              curb={item.curb}
-              place="oblique"
-              loading={loading}
-              onSelect={onSelect}
-              style={{
-                left: `${item.position!.x}%`,
-                top: `${item.position!.y}%`,
-                ['--curb-x' as string]: String(item.position!.x),
-              }}
-            />
-          ))}
-        </div>
-        {cancel}
-      </div>
+      <button
+        key={index}
+        type="button"
+        role="radio"
+        aria-checked={isChosen}
+        className={`pq-curb-side-choice ${oblique ? `p2-curb-pin p3-curb-pin${isChosen ? ' is-selected' : ''}` : `p2-curb-btn p3-curb-btn is-${place}`}`}
+        {...(traffic ? { 'data-driving-side': curb.drivingSide } : { 'data-cardinal': curb.cardinal })}
+        data-place={place}
+        style={position ? { left: `${position.x}%`, top: `${position.y}%` } : undefined}
+        disabled={loading}
+        onClick={() => { if (!loading) setSelected(curb.token); }}
+      >
+        <span className={`p2-curb-chip${isChosen ? ' is-selected' : ''}`}>
+          {isChosen
+            ? <span className="p3-chip-check" aria-hidden="true"><Check size={12} strokeWidth={3.4} /></span>
+            : <span className="p2-curb-radio" aria-hidden="true" />}
+          {label(curb)}
+        </span>
+      </button>
     );
-  }
+  };
 
-  const axis = confirmation.orientation.axis;
-  const north = curbByCardinal(confirmation, 'North');
-  const south = curbByCardinal(confirmation, 'South');
-  const west = curbByCardinal(confirmation, 'West');
-  const east = curbByCardinal(confirmation, 'East');
-  const geographic = axis === 'east-west' ? Boolean(north && south) : Boolean(west && east);
-  if (!geographic) return <Fallback onCancel={onCancel} />;
   return (
-    <div className="pq-curb-side" aria-label="Choose the curb where you parked">
-      <p className="pq-curb-side-street">{confirmation.streetName}</p>
-      <p className="pq-curb-side-orientation">North is up. The drawing is only a guide.</p>
-      {reminder}
-      <div className={`pq-curb-side-stage is-${axis}`}>
-        {axis === 'east-west'
-          ? <CurbButton curb={north!} place="top" loading={loading} onSelect={onSelect} />
-          : <CurbButton curb={west!} place="left" loading={loading} onSelect={onSelect} />}
-        <div className={`pq-curb-side-diagram is-${axis}`} aria-hidden="true">
-          <span className="pq-curb-side-north">N</span>
-          <span className="pq-curb-side-road" />
-        </div>
-        {axis === 'east-west'
-          ? <CurbButton curb={south!} place="bottom" loading={loading} onSelect={onSelect} />
-          : <CurbButton curb={east!} place="right" loading={loading} onSelect={onSelect} />}
+    <div className="p2-side p3-side">
+      <h3 className="p2-q">{confirmation.streetName ? pt('side_q', { street: confirmation.streetName }) : pt('side_q_plain')}</h3>
+      <p className="p2-q-sub">{pt(traffic ? 'side_hint_traffic' : 'side_hint')}</p>
+      <div className={`p2-street p3-street is-${oblique ? 'oblique' : orient}`} role="radiogroup" aria-label={pt('side_group')} onKeyDown={radioKeys}>
+        {oblique
+          ? <div className="p2-street-rot" style={{ transform: `rotate(${bearing - 90}deg)` }}><StreetArt orient="horizontal" highlight={highlight} /></div>
+          : <StreetArt orient={orient} highlight={highlight} traffic={traffic} label={orient === 'horizontal' ? confirmation.streetName : undefined} />}
+        {choice(curbs[0], 0)}
+        {choice(curbs[1], 1)}
+        {!traffic && (
+          <span className="p2-compass" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="14" height="14"><path d="M12 3l5 14-5-3-5 3z" fill="currentColor" /></svg>N
+          </span>
+        )}
       </div>
-      {cancel}
+      <p className="p2-fine is-center">{pt(traffic ? 'side_fine_traffic' : 'side_fine')}</p>
+      <button type="button" className="p2-primary p2-wide p3-confirm-btn" data-curb-action="confirm"
+        disabled={!chosen || loading} aria-busy={loading || undefined} onClick={confirm}>
+        {loading ? <><Spinner /><span>{pt('side_confirming')}</span></>
+          : <span>{!chosen ? pt('side_choose') : traffic ? pt(`confirm_${chosen.drivingSide}`) : confirmSideLabel(chosen.cardinal)}</span>}
+      </button>
+      <div className="p2-notsure">
+        <button type="button" className="p2-link" data-curb-action="cancel" onClick={onCancel} disabled={loading}>{pt('side_not_sure')}</button>
+        <span className="p2-fine">{pt('side_not_sure_sub')}</span>
+      </div>
     </div>
   );
 };
