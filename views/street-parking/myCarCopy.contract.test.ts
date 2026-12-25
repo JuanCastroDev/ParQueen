@@ -20,3 +20,9 @@ describe('My Car visible copy is translated', () => {
     expect(view).not.toContain('font-semibold text-white text-center focus:outline-none');
   });
 });
+
+describe('My Car Spanish times', () => {
+  it('does not add a full stop after a time that already ends in "a.m."', () => {
+    expect(readFileSync('i18n/es.ts', 'utf8')).not.toMatch(/'my_car\.drivers_see_\w+': '[^']*\{time\}\.'/);
+  });
+});
