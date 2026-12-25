@@ -99,7 +99,12 @@ export function useMapChromePadding(
         }
 
         // Chrome elements mount/unmount with app state (chips, My Car button); re-observe them when the overlay changes.
-        const mo = new MutationObserver(() => { observeChrome(); schedule(); });
+        // Mapbox adds and removes its own nodes inside the map container (markers, canvas); none of those are chrome.
+        const mo = new MutationObserver((records) => {
+            if (records.every(({ target }) => container.contains(target))) return;
+            observeChrome();
+            schedule();
+        });
         mo.observe(root, { childList: true, subtree: true });
         window.addEventListener('resize', schedule);
         window.addEventListener('orientationchange', schedule);
