@@ -364,7 +364,7 @@ html, body, #root {
 @media (max-width: 767px) and (min-height: 501px) {
   .mobile-map-controls .map-timer-chip {
     position: fixed;
-    bottom: calc(var(--mobile-primary-nav-space) + 14px);
+    bottom: calc(var(--mobile-primary-nav-space) + 28px);
     left: max(16px, env(safe-area-inset-left, 0px));
     right: max(82px, env(safe-area-inset-right, 0px));
     z-index: 34;
@@ -521,7 +521,7 @@ html, body, #root {
      The short-landscape block below overrides the offset. */
   .mobile-map-controls .handoff-action-card {
     position: fixed;
-    bottom: calc(var(--mobile-primary-nav-space) + 14px);
+    bottom: calc(var(--mobile-primary-nav-space) + 28px);
     left: max(16px, env(safe-area-inset-left, 0px));
     right: max(82px, env(safe-area-inset-right, 0px));
     z-index: 34;
@@ -532,7 +532,7 @@ html, body, #root {
   }
 
   .mobile-map-controls .handoff-action-card:has(+ .map-timer-chip) {
-    bottom: calc(var(--mobile-primary-nav-space) + 68px);
+    bottom: calc(var(--mobile-primary-nav-space) + 82px);
   }
 }
 
@@ -835,7 +835,7 @@ html, body, #root {
 
   /* In-flow chips (timer, handoff recovery) stay above the always-visible nav; doubled class beats pb-0. */
   .mobile-map-controls.mobile-map-controls {
-    padding-bottom: calc(var(--mobile-primary-nav-space) + 16px);
+    padding-bottom: calc(var(--mobile-primary-nav-space) + 28px);
   }
 
   /* Contextual parked-car / active-Ping chip (replaces the floating CTA) at the widths that showed it.
