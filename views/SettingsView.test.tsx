@@ -323,7 +323,8 @@ describe('SettingsView — preferences', () => {
     });
 
     it('Location shows the permission summary only when the app knows it', () => {
-        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed · Precise on');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).not.toContain('Precise');
         expect(textOf(render({ permissionState: 'denied_requestable' }).rowNamed('Location'))).toContain('Not allowed');
         expect(textOf(render({}).rowNamed('Location'))).toBe('Location');
     });
@@ -423,5 +424,25 @@ describe('SettingsView — version row (D-18)', () => {
         const native = render();
         await act(async () => {});
         expect(textOf(native.r.root)).toContain('ParQueen version 1.0 (22)');
+    });
+});
+
+describe('SettingsView — phone number', () => {
+    it('is masked until its owner asks to see it, and absent without one', () => {
+        const props = {
+            user: {}, setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(),
+            themePreference: 'system' as const, onThemeChange: vi.fn(),
+        };
+        let renderer!: TestRenderer.ReactTestRenderer;
+        act(() => { renderer = TestRenderer.create(<SettingsView {...props} phoneNumber="+15555551234" />); });
+        const text = () => JSON.stringify(renderer.toJSON());
+        expect(text()).toContain('+1 ••• ••• 1234');
+        expect(text()).not.toContain('+15555551234');
+        act(() => { renderer.root.find(n => n.type === 'button' && n.children.includes('Show')).props.onClick(); });
+        expect(text()).toContain('+15555551234');
+
+        act(() => { renderer.update(<SettingsView {...props} />); });
+        expect(text()).not.toContain('Phone number');
+        act(() => renderer.unmount());
     });
 });

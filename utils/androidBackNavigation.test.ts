@@ -58,7 +58,12 @@ describe('resolveAndroidBack', () => {
       type: 'navigate',
       view: AppView.PROFILE,
     });
+    // Contact Us is only opened from Settings.
     expect(resolveAndroidBack({ ...base, currentView: AppView.CONTACT_US })).toEqual({
+      type: 'navigate',
+      view: AppView.SETTINGS,
+    });
+    expect(resolveAndroidBack({ ...base, currentView: AppView.EDIT_PROFILE, editProfileReturn: AppView.PROFILE })).toEqual({
       type: 'navigate',
       view: AppView.PROFILE,
     });

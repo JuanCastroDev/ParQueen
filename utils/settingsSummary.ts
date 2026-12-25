@@ -19,8 +19,6 @@ export interface LocationSummaryState {
     | 'settings.location_not_allowed'
     | 'settings.location_blocked'
     | 'settings.location_services_off';
-  /** Only present when permissionState === 'granted' */
-  preciseKey?: 'settings.precise_on' | 'settings.precise_off';
 }
 
 export function getNotificationsSummaryState(
@@ -55,7 +53,6 @@ export function getNotificationsSummaryState(
 
 export function getLocationSummaryState(
   permissionState: LocationPermissionState,
-  precise: boolean,
 ): LocationSummaryState {
   const permissionKey: LocationSummaryState['permissionKey'] = (() => {
     switch (permissionState) {
@@ -66,11 +63,5 @@ export function getLocationSummaryState(
       case 'services_disabled':  return 'settings.location_services_off';
     }
   })();
-  return {
-    permissionKey,
-    // preciseKey only when ParQueen actually has access
-    ...(permissionState === 'granted'
-      ? { preciseKey: precise ? 'settings.precise_on' : 'settings.precise_off' }
-      : {}),
-  };
+  return { permissionKey };
 }

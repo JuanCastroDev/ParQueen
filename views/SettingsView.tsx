@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Share } from '@capacitor/share';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
-import { ChevronLeft, ChevronRight, Edit, Mail, Bell, Moon, LogOut, Trash2, Check, AlertCircle, Navigation, Play, Globe, Shield, FileText, MessageCircle, UserRoundX, Share2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Edit, Mail, Bell, Moon, LogOut, Trash2, Check, AlertCircle, Navigation, Phone, Play, Globe, Shield, FileText, MessageCircle, UserRoundX, Share2 } from 'lucide-react';
 import { t, useLang, getLang } from '../i18n';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -15,6 +15,7 @@ import type { ThemePreference } from '../utils/themePreference';
 import { isAndroidSharePlatform } from '../utils/sharePlatform';
 import { AnalyticsConsentSwitch } from './AnalyticsConsentSwitch';
 import { getAppInfo, type AppInfo } from '../utils/nativeBridge';
+import { maskPhoneNumber } from '../utils/reauthBeforeDelete';
 
 interface SettingsViewProps {
     user: any;
@@ -28,6 +29,8 @@ interface SettingsViewProps {
     onThemeChange: (preference: ThemePreference) => void;
     permissionState?: LocationPermissionState;
     notificationRuntime?: NotificationRuntimeState | null;
+    /** The sign-in number. Shown to its owner only, masked until asked. */
+    phoneNumber?: string | null;
 }
 
 const focusRing = 'focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none';
@@ -63,8 +66,9 @@ const RowBody = ({ icon, title, detail, trailing, tone = 'primary' }: {
 
 const Chevron = () => <ChevronRight size={17} className="pq-row-chevron shrink-0" aria-hidden="true" />;
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, themePreference, onThemeChange, permissionState, notificationRuntime }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, themePreference, onThemeChange, permissionState, notificationRuntime, phoneNumber }) => {
     useLang();
+    const [phoneShown, setPhoneShown] = useState(false);
     const [shareStatus, setShareStatus] = useState<'shared' | 'copied' | 'manual' | null>(null);
     const headingRef = useRef<HTMLHeadingElement>(null);
     useFocusOnMount(headingRef);
@@ -121,7 +125,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
         notificationRuntime,
     );
     const locSummary = permissionState
-        ? getLocationSummaryState(permissionState, user?.sharePreciseLocation ?? true)
+        ? getLocationSummaryState(permissionState)
         : null;
     const blockedSummary = blockedUsersSummary(user?.blockedUsers?.length ?? 0);
 
@@ -163,6 +167,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             />
                         </button>
 
+                        {phoneNumber && (
+                            <div className={rowClass}>
+                                <RowBody
+                                    icon={<Phone size={17} />}
+                                    title={t('settings.phone_number')}
+                                    detail={<>
+                                        <span className="block">{phoneShown ? phoneNumber : maskPhoneNumber(phoneNumber)}</span>
+                                        <span className="block mt-1">{t('settings.phone_private')}</span>
+                                    </>}
+                                    trailing={
+                                        <button type="button" onClick={() => setPhoneShown(shown => !shown)} className={`shrink-0 min-h-[44px] min-w-[44px] px-2 rounded-xl text-[13px] font-bold pq-accent-text ${focusRing}`}>
+                                            {t(phoneShown ? 'settings.phone_hide' : 'settings.phone_show')}
+                                        </button>
+                                    }
+                                />
+                            </div>
+                        )}
+
                         {/* Email is read-only: ParQueen collects no new addresses. A saved one is shown as it is. */}
                         {user?.email && (
                             <div className={rowClass}>
@@ -203,7 +225,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             <RowBody
                                 icon={<Navigation size={17} />}
                                 title={t('settings.location')}
-                                detail={locSummary && <>{t(locSummary.permissionKey)}{locSummary.preciseKey && `${t('settings.location_summary_separator')}${t(locSummary.preciseKey)}`}</>}
+                                detail={locSummary && t(locSummary.permissionKey)}
                                 trailing={<Chevron />}
                             />
                         </button>

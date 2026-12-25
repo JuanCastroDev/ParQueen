@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { getStorage, ref, uploadBytes } from 'firebase/storage';
-import { doc, setDoc, serverTimestamp, onSnapshot, collection, query, where, orderBy, limit, getDocs, getCountFromServer } from 'firebase/firestore';
+import { doc, setDoc, serverTimestamp, onSnapshot, collection, query, where, orderBy, limit, getCountFromServer } from 'firebase/firestore';
+import { createActivityFeed, ACTIVITY_LABEL_KEYS, type ActivityEvent } from '../utils/activityHistory';
 import { db } from '../firebase';
 import { ChevronLeft, ChevronRight, Camera, Clock, Info, Settings, Crown, MapPin, Handshake, ParkingSquare, Plus, AlertTriangle, History } from 'lucide-react';
 import { VehicleIcon } from '../utils/vehicleIcon';
@@ -43,9 +44,9 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const [uploadError, setUploadError] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const [recentActivity, setRecentActivity] = useState<{ id: string; icon: string; actionKey: string; address: string; ts: number; reward: string | null }[]>([]);
+  const [recentActivity, setRecentActivity] = useState<ActivityEvent[]>([]);
+  const [spotsFound, setSpotsFound] = useState(0);
   const [impactState, setImpactState] = useState<'loading' | 'loaded' | 'error'>('loading');
-  const [impactCounts, setImpactCounts] = useState({ pingsShared: 0, successfulHandoffs: 0, spotsFound: 0 });
   const [showCrownsInfo, setShowCrownsInfo] = useState(false);
   const crownsDialogRef = useRef<HTMLDivElement>(null);
   useModalAccessibility({ isOpen: showCrownsInfo, dialogRef: crownsDialogRef, onEscape: () => setShowCrownsInfo(false) });
@@ -77,93 +78,44 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
     'Wagon': t('vehicle.type_wagon'), 'Convertible': t('vehicle.type_convertible'),
   };
 
+  // Refreshed when Crowns change, so a handoff confirmed while Profile is open shows up.
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id) return undefined;
+    let current = true;
     const fetchActivity = async () => {
       try {
-        const items: { id: string; icon: string; actionKey: string; address: string; reward: string | null; ts: number }[] = [];
-
-        // Three independent, purpose-specific reads, fetched concurrently.
-        // RecentActivity (spots + feedback) only ever needs the newest 3
-        // combined items — safe by the top-K-of-union argument (see the
-        // RecentActivity bounded-query investigation). Spots found needs an
-        // exact full-history count, which a server aggregation provides
-        // without ever materializing the historical feedback documents
-        // client-side (see the Spots Found decoupling investigation).
-        const [spotsSnap, feedbackSnap, spotsFoundAgg] = await Promise.all([
-          getDocs(query(
-            collection(db, 'spots'),
-            where('finderId', '==', user.id),
-            orderBy('reportedAt', 'desc'),
-            limit(3),
-          )),
-          getDocs(query(
-            collection(db, 'spotFeedback'),
-            where('userId', '==', user.id),
-            orderBy('createdAt', 'desc'),
-            limit(3),
-          )),
+        // The rows are the first three of Parking History. Spots found is a server count of
+        // confirmed handoffs where this driver received the spot.
+        const [events, spotsFoundAgg] = await Promise.all([
+          createActivityFeed(user.id, 3).next(),
           getCountFromServer(query(
-            collection(db, 'spotFeedback'),
-            where('userId', '==', user.id),
-            where('outcome', '==', 'success'),
+            collection(db, 'spots'),
+            where('interestedUserId', '==', user.id),
+            where('claimState', '==', 'completed_success'),
           )),
         ]);
-
-        const recentSpots = spotsSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-        recentSpots.forEach(s => {
-          const ts = s.reportedAt?.toMillis?.() || 0;
-          const addr = s.address || '';
-          if (s.status === 'occupied') {
-            items.push({ id: `f-${s.id}`, icon: 'handshake', actionKey: 'profile.activity_helped_driver', address: addr, reward: '+2', ts });
-          } else if (s.pingMode === 'later') {
-            items.push({ id: `f-${s.id}`, icon: 'clock', actionKey: 'profile.activity_scheduled', address: addr, reward: null, ts });
-          } else {
-            items.push({ id: `f-${s.id}`, icon: 'pin', actionKey: 'profile.activity_pinged', address: addr, reward: null, ts });
-          }
-        });
-
-        // Keep all feedback outcomes visible in RecentActivity, but only a
-        // successful parking outcome represents the driver's earned Crown.
-        const recentFeedback = feedbackSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
-        recentFeedback.forEach(f => {
-          const ts = f.createdAt?.toMillis?.() || 0;
-          const successful = f.outcome === 'success';
-          const actionKey = successful
-            ? 'profile.activity_parked'
-            : f.outcome === 'failed'
-              ? 'profile.activity_parking_unsuccessful'
-              : 'profile.activity_parking_completed';
-          items.push({ id: `d-${f.id}`, icon: 'parking', actionKey, address: f.address || '', reward: successful ? '+1' : null, ts });
-        });
-
-        // successfulHandoffs and pingsShared come from durable users/{uid}
-        // counters (already present in memory — App.tsx spreads the whole
-        // users/{uid} doc into `user` — no extra Firestore read needed).
-        // spotsFound comes from the aggregation above — an exact full-history
-        // count, independent of whatever RecentActivity happens to fetch.
-        const counts = deriveImpactCounts({
-          pingsShared: user.impactStats?.pingsShared,
-          successfulHandoffs: user.trustStats?.handoffsCompleted,
-          spotsFound: spotsFoundAgg.data().count,
-        });
-        setImpactCounts(counts);
+        if (!current) return;
+        setRecentActivity(events);
+        setSpotsFound(spotsFoundAgg.data().count);
         setImpactState('loaded');
-
-        items.sort((a, b) => b.ts - a.ts);
-        setRecentActivity(items.slice(0, 3));
       } catch {
-        setImpactState('error');
+        if (current) setImpactState('error');
       }
     };
     fetchActivity();
-  }, [user?.id]);
+    return () => { current = false; };
+  }, [user?.id, user?.crowns]);
 
   const activityIcons: Record<string, React.ReactNode> = {
     handshake: <Handshake size={16} />,
     parking: <ParkingSquare size={16} />,
     pin: <MapPin size={16} />,
     clock: <Clock size={16} />,
+  };
+  const activityIcon = (item: ActivityEvent) => {
+    if (item.kind === 'scheduled' || item.kind === 'pending') return 'clock';
+    if (item.role === 'parked') return 'parking';
+    return item.kind === 'live' ? 'pin' : 'handshake';
   };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -250,12 +202,21 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const crowns = user?.crowns || 0;
   const journey = describeJourney(crowns);
   const initials = getInitials(user?.username, user?.fullName);
-  const currentTitle = user?.title || t('profile.newcomer');
+  // Derived from Crowns, never from the stored title, so header, badge and progress agree.
+  const currentTitle = journey.tier === 0 ? t('profile.newcomer') : TITLE_THRESHOLDS[journey.tier].title;
+  // pingsShared and successfulHandoffs are the durable users/{uid} counters App.tsx keeps live.
+  const counts = deriveImpactCounts({
+    pingsShared: user?.impactStats?.pingsShared,
+    successfulHandoffs: user?.trustStats?.handoffsCompleted,
+    // Both are confirmed handoffs only: the server's counter outlives a deleted record, the record
+    // count covers handoffs from before the counter.
+    spotsFound: Math.max(spotsFound, user?.impactStats?.spotsFound ?? 0),
+  });
   const num = (n: number) => n.toLocaleString(locale);
   const crownLabel = crowns === 1 ? t('profile.crowns_singular', { count: crowns }) : t('profile.crowns_plural', { count: num(crowns) });
   const displayName = user?.username?.startsWith('user_')
-    ? (user.fullName || t('profile.username_fallback'))
-    : (user?.username || user?.fullName || t('profile.username_fallback'));
+    ? (user.fullName || t('messages.anonymous'))
+    : (user?.username || user?.fullName || t('messages.anonymous'));
   const joined = (() => {
     const ts = user?.createdAt;
     if (!ts) return null;
@@ -272,9 +233,9 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const vehicleSecondary = vehicleName ? vehicleType : '';
 
   const stats = [
-    { key: 'pings', value: impactCounts.pingsShared, icon: <MapPin size={15} />, one: 'profile.pings_shared_one', many: 'profile.pings_shared', since: true },
-    { key: 'handoffs', value: impactCounts.successfulHandoffs, icon: <Handshake size={15} />, one: 'profile.successful_handoffs_one', many: 'profile.successful_handoffs', since: false },
-    { key: 'spots', value: impactCounts.spotsFound, icon: <ParkingSquare size={15} />, one: 'profile.spots_found_one', many: 'profile.spots_found', since: false },
+    { key: 'pings', value: counts.pingsShared, icon: <MapPin size={15} />, one: 'profile.pings_shared_one', many: 'profile.pings_shared', since: true },
+    { key: 'handoffs', value: counts.successfulHandoffs, icon: <Handshake size={15} />, one: 'profile.successful_handoffs_one', many: 'profile.successful_handoffs', since: false },
+    { key: 'spots', value: counts.spotsFound, icon: <ParkingSquare size={15} />, one: 'profile.spots_found_one', many: 'profile.spots_found', since: false },
   ];
   const focusRing = 'focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none';
 
@@ -536,30 +497,33 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
               </div>
             ) : (
               <ul>
-                {recentActivity.map(item => (
-                  <li key={item.id} className="pq-activity-row flex items-center gap-3 py-3 px-1">
-                    <span className={`pq-activity-icon pq-activity-icon--${item.icon}`} aria-hidden="true">
-                      {activityIcons[item.icon] ?? activityIcons.pin}
+                {recentActivity.map(item => {
+                  const icon = activityIcon(item);
+                  return (
+                  <li key={item.key} className="pq-activity-row flex items-center gap-3 py-3 px-1">
+                    <span className={`pq-activity-icon pq-activity-icon--${icon}`} aria-hidden="true">
+                      {activityIcons[icon]}
                     </span>
                     <span className="flex-1 min-w-0">
-                      <span className="block truncate text-[14px] font-semibold">{t(item.actionKey)}</span>
+                      <span className="block truncate text-[14px] font-semibold">{t(ACTIVITY_LABEL_KEYS[item.kind])}</span>
                       {item.address && (
                         <span className="pq-activity-address block truncate mt-0.5 text-[12.5px] text-[var(--color-text-secondary)]">{item.address}</span>
                       )}
                     </span>
                     <span className="shrink-0 flex flex-col items-end gap-1">
                       <span className="text-[11.5px] tabular-nums text-[var(--color-text-secondary)]">{fmt(item.ts)}</span>
-                      {item.reward && (
+                      {item.crowns > 0 && (
                         <span
                           className="pq-reward inline-flex items-center gap-0.5 text-[12px] font-bold"
-                          aria-label={item.reward === '+1' ? t('profile.crowns_singular', { count: item.reward }) : t('profile.crowns_plural', { count: item.reward })}
+                          aria-label={t(item.crowns === 1 ? 'profile.crowns_singular' : 'profile.crowns_plural', { count: `+${item.crowns}` })}
                         >
-                          {item.reward}<Crown size={11} aria-hidden="true" />
+                          +{item.crowns}<Crown size={11} aria-hidden="true" />
                         </span>
                       )}
                     </span>
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             )}
 

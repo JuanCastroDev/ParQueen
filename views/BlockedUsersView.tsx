@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, UserRound, UserRoundX } from 'lucide-react';
 import { t, useLang } from '../i18n';
 import { db } from '../firebase';
+import { doc, getDocFromServer } from 'firebase/firestore';
+import { AccessibleModal } from '../components/AccessibleModal';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { getInitials } from '../utils/profileAvatar';
 import { unblockUser } from '../utils/unblockUser';
@@ -17,11 +19,14 @@ type Identity =
     | { status: 'ready'; username: string; avatarUrl: string | null }
     | { status: 'unavailable' };
 
+// An unblock that has not been acknowledged by then is reported as not confirmed.
+const CONFIRM_TIMEOUT_MS = 8_000;
+
 const focusRing = 'focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none';
 
 function displayName(identity: Identity | undefined): string {
     if (identity?.status === 'ready' && identity.username.trim()) return identity.username.trim();
-    return t('blocked_users.fallback_name');
+    return t('messages.anonymous');
 }
 
 export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack }) => {
@@ -34,6 +39,9 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [status, setStatus] = useState('');
     const pendingRef = useRef(new Set<string>());
+    const [asking, setAsking] = useState<{ uid: string; name: string } | null>(null);
+    const [unconfirmed, setUnconfirmed] = useState<{ uid: string; name: string } | null>(null);
+    const [checking, setChecking] = useState(false);
 
     useEffect(() => {
         const uids = user?.blockedUsers ?? [];
@@ -63,21 +71,42 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
         return () => { cancelled = true; };
     }, [JSON.stringify(user?.blockedUsers)]);
 
-    const handleUnblock = async (blockedUid: string) => {
+    const handleUnblock = async (blockedUid: string, name: string) => {
         if (!user?.id || pendingRef.current.has(blockedUid)) return;
         pendingRef.current.add(blockedUid);
         setPending(new Set(pendingRef.current));
         setErrors(prev => ({ ...prev, [blockedUid]: '' }));
         setStatus('');
+        setUnconfirmed(null);
+        // An offline write does not settle, and the row may already be gone from the cached list.
+        const timer = setTimeout(() => setUnconfirmed({ uid: blockedUid, name }), CONFIRM_TIMEOUT_MS);
         try {
             await unblockUser(db, user.id, blockedUid);
+            setUnconfirmed(null);
             setStatus(t('blocked_users.success'));
         } catch {
+            setUnconfirmed(null);
             setErrors(prev => ({ ...prev, [blockedUid]: t('blocked_users.error') }));
         } finally {
+            clearTimeout(timer);
             pendingRef.current.delete(blockedUid);
             setPending(new Set(pendingRef.current));
         }
+    };
+
+    /** Asks the server, not the cache, whether the driver is still blocked. */
+    const checkAgain = async () => {
+        if (!user?.id || !unconfirmed || checking) return;
+        setChecking(true);
+        try {
+            const snap = await getDocFromServer(doc(db, 'users', user.id, 'private', 'social'));
+            const stillBlocked = (snap.data()?.blockedUsers ?? []).includes(unconfirmed.uid);
+            setStatus(t(stillBlocked ? 'blocked_users.still_blocked' : 'blocked_users.success'));
+            setUnconfirmed(null);
+        } catch {
+            // Still unknown: the notice and its button stay.
+        }
+        setChecking(false);
     };
 
     return (
@@ -104,6 +133,15 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
                 <p role="status" className="sr-only">{status}</p>
                 {status && (
                     <p className="pq-inline-note mt-4" aria-hidden="true">{status}</p>
+                )}
+
+                {unconfirmed && (
+                    <div role="alert" className="pq-group mt-4 px-4 py-4">
+                        <p className="text-[13.5px]">{t('blocked_users.unconfirmed', { name: unconfirmed.name })}</p>
+                        <button type="button" onClick={() => { void checkAgain(); }} disabled={checking} className={`mt-2 min-h-[44px] px-3 rounded-xl text-[13px] font-bold pq-accent-text disabled:opacity-40 ${focusRing}`}>
+                            {t('blocked_users.check_again')}
+                        </button>
+                    </div>
                 )}
 
                 {blocked.length === 0 ? (
@@ -139,7 +177,7 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
                                     </span>
                                     <button
                                         type="button"
-                                        onClick={() => { void handleUnblock(uid); }}
+                                        onClick={() => setAsking({ uid, name })}
                                         disabled={busy}
                                         aria-busy={busy || undefined}
                                         aria-label={t('blocked_users.unblock_aria', { name })}
@@ -153,6 +191,29 @@ export const BlockedUsersView: React.FC<BlockedUsersViewProps> = ({ user, onBack
                     </ul>
                 )}
             </div>
+            {asking && (
+                <AccessibleModal
+                    ariaLabel={t('blocked_users.confirm_title', { name: asking.name })}
+                    onDismiss={() => setAsking(null)}
+                    overlayClassName="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4"
+                    panelClassName="bg-[var(--color-bg)] text-[var(--color-text)] border border-[var(--color-border)] rounded-2xl p-6 max-w-sm w-full"
+                >
+                    <h2 className="text-lg font-bold mb-3">{t('blocked_users.confirm_title', { name: asking.name })}</h2>
+                    <ul className="list-disc pl-5 space-y-1.5 text-sm text-[var(--color-text-secondary)] mb-5">
+                        <li>{t('blocked_users.confirm_pings')}</li>
+                        <li>{t('blocked_users.confirm_conversation')}</li>
+                        <li>{t('blocked_users.confirm_not_told', { name: asking.name })}</li>
+                    </ul>
+                    <div className="flex gap-3">
+                        <button type="button" onClick={() => setAsking(null)} className={`flex-1 min-h-[48px] rounded-xl border border-[var(--color-border)] font-semibold text-sm ${focusRing}`}>
+                            {t('blocked_users.confirm_keep')}
+                        </button>
+                        <button type="button" data-confirm-unblock onClick={() => { const target = asking; setAsking(null); void handleUnblock(target.uid, target.name); }} className={`flex-1 min-h-[48px] rounded-xl bg-[var(--color-brand)] text-white font-semibold text-sm ${focusRing}`}>
+                            {t('blocked_users.unblock')}
+                        </button>
+                    </div>
+                </AccessibleModal>
+            )}
         </div>
     );
 };

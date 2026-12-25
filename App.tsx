@@ -121,6 +121,7 @@ import { subscribeHiddenUserIds } from './utils/hiddenUsers';
 import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
+import { LogoutSheet } from './components/LogoutSheet';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
@@ -138,6 +139,10 @@ export default function App() {
   const isAdminDomain = window.location.hostname === 'admin.parqueen.app'
     || (window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).has('admin'));
   const [currentView, setCurrentView] = useState(AppView.CREATE_ACCOUNT);
+  // Where Edit profile was opened from, so Back returns there.
+  const lastViewRef = useRef(currentView);
+  if (currentView !== AppView.EDIT_PROFILE) lastViewRef.current = currentView;
+  const editProfileReturn = lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS;
   const [vehicleOnboarding, setVehicleOnboarding] = useState(false);
   const [locationAccess, setLocationAccess] = useState<LocationAccess>(() => readPersistedAccess());
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
@@ -243,6 +248,7 @@ export default function App() {
             vehicleOnboarding: state.vehicleOnboarding,
             locationAccess: state.locationAccess,
             returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
+            editProfileReturn: lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS,
           });
           diag('back:resolved', { view: state.currentView, action: action.type, to: action.type === 'navigate' ? action.view : null });
           return action;
@@ -908,7 +914,7 @@ export default function App() {
       }
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 
@@ -931,7 +937,7 @@ export default function App() {
       setCurrentView(AppView.MAP);
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 
@@ -982,6 +988,14 @@ export default function App() {
       console.error("Failed to logout: ", error);
       alert("Failed to logout.");
     }
+  };
+
+  // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
+  const [logoutAsked, setLogoutAsked] = useState(false);
+  const confirmLogout = async () => {
+    await logoutUser();
+    await forgetAllReminders();
+    setLogoutAsked(false);
   };
 
   const handleDeleteAccount = () => {
@@ -1389,7 +1403,7 @@ export default function App() {
       case AppView.COMPLETE_PROFILE:
         return <SetupProfileView phone={phone} onSave={handleSaveProfile} onSkip={() => setCurrentView(AppView.PROFILE)} />;
       case AppView.EDIT_PROFILE:
-        return <EditProfileView onBack={() => setCurrentView(AppView.SETTINGS)} />;
+        return <EditProfileView onBack={() => setCurrentView(editProfileReturn)} />;
       case AppView.AI_ASSISTANT:
         // The Sign Scanner owns its header and Back. It replaced the Parking Tools hub, so the
         // map's Scan entry point opens the scanner directly.
@@ -1405,11 +1419,11 @@ export default function App() {
       case AppView.PROFILE:
         return <ProfileView user={user} setView={navigatePrimary} onBack={() => setCurrentView(AppView.MAP)} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
       case AppView.SETTINGS:
-        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
+        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={() => setLogoutAsked(true)} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} phoneNumber={auth.currentUser?.phoneNumber} />;
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
-        return <LocationSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
+        return <LocationSettingsView onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
       case AppView.LANGUAGE_SETTINGS:
         return <LanguageSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.BLOCKED_USERS:
@@ -1432,14 +1446,14 @@ export default function App() {
       case AppView.TERMS_OF_USE:
         return <TermsOfUseView onBack={closeLegal} />;
       case AppView.CONTACT_US:
-        return <ContactUsView onBack={() => setCurrentView(AppView.PROFILE)} />;
+        return <ContactUsView onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.EDIT_VEHICLE: {
         const afterVehicle = locationAccess === 'unknown' ? AppView.LOCATION_PROMPT : AppView.MAP;
         return <EditVehicleView
           user={user}
           onBack={() => { setVehicleOnboarding(false); setCurrentView(vehicleOnboarding ? afterVehicle : AppView.PROFILE); }}
           isOnboarding={vehicleOnboarding}
-          onSkip={() => { setVehicleOnboarding(false); setCurrentView(afterVehicle); }}
+          onSkip={vehicleOnboarding ? () => { setVehicleOnboarding(false); setCurrentView(afterVehicle); } : undefined}
         />;
       }
       case AppView.LOCATION_PROMPT:
@@ -1504,6 +1518,15 @@ export default function App() {
         </div>
       )}
 
+      {logoutAsked && currentView === AppView.SETTINGS && (
+        <LogoutSheet
+          userId={user?.id ?? null}
+          claim={myClaim.claim}
+          onCancel={() => setLogoutAsked(false)}
+          onReturnToHandoff={id => { setLogoutAsked(false); myClaim.markOpened(); setPendingSpotId(id); setCurrentView(AppView.MAP); }}
+          onConfirm={confirmLogout}
+        />
+      )}
       {deletePhase !== 'idle' && (
         <AccessibleModal
           ariaLabel={t('settings.delete_confirm_title')}
@@ -1596,6 +1619,8 @@ export default function App() {
                   value={reauthOtp}
                   onChange={e => setReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456"
+                  aria-label={t('settings.delete_reauth_code_label')}
+                  autoComplete="one-time-code"
                   className="w-full mb-3 px-4 py-3 rounded-xl border border-[var(--color-border)] bg-transparent text-[var(--color-text)] text-center tracking-widest text-xl placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:border-red-500"
                 />
                 <div className="flex gap-3 mb-3">

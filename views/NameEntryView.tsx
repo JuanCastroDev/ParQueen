@@ -65,7 +65,7 @@ export const NameEntryView: React.FC<NameEntryViewProps> = ({ onComplete }) => {
         const moderationError = moderateUsername(trimmed);
         if (moderationError) {
             setAvailability('invalid');
-            setStatusMsg(moderationError);
+            setStatusMsg(t('edit_profile.username_rejected'));
             return;
         }
 
@@ -149,9 +149,9 @@ export const NameEntryView: React.FC<NameEntryViewProps> = ({ onComplete }) => {
             ) {
                 // Server-side moderation or reserved-word rejection
                 setAvailability('invalid');
-                setStatusMsg(msg);
+                setStatusMsg(t('edit_profile.username_rejected'));
             } else if (code === 'functions/unauthenticated') {
-                setClaimError('Please sign in and try again.');
+                setClaimError(t('name_entry.error_signed_out'));
             } else {
                 // Genuinely unexpected — not a known business-rule rejection
                 // (those are already understood via the callable's own deliberate
