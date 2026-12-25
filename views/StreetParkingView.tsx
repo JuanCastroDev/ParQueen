@@ -161,7 +161,7 @@ export const MapView: React.FC<MapViewProps> = ({
     onOnboardingIntentHandled,
     suppressAutoTour = false,
 }) => {
-    useLang(); // re-render on language change
+    const lang = useLang(); // re-render on language change
     // MapView remains mounted while Messages overlays it. Count actual returns
     // to the visible map rather than re-renders, SDK starts, or background views.
     const mapWasVisibleRef = useRef(false);
@@ -1415,9 +1415,9 @@ export const MapView: React.FC<MapViewProps> = ({
         if (!savedSpot || !userLocation) return null;
         const km = getDistance(userLocation[1], userLocation[0], savedSpot.lat, savedSpot.lng);
         if (km < 0.02) return "You're here";
-        if (km < 0.5) return `${Math.round(km * 3280.84)} ft away`;
-        return `${(km * 0.621371).toFixed(1)} mi away`;
-    }, [userLocation, savedSpot]);
+        if (km < 0.5) return t('nearby_activity.distance_away', { dist: `${Math.round(km * 3280.84)} ft` });
+        return t('nearby_activity.distance_away', { dist: `${(km * 0.621371).toFixed(1)} mi` });
+    }, [userLocation, savedSpot, lang]);
 
     // What this driver could still take: the chip's count and the list it opens are the same Pings.
     const discoverablePings = useMemo(
@@ -2686,7 +2686,7 @@ export const MapView: React.FC<MapViewProps> = ({
             />
 
             {/* Spot details bottom sheet */}
-            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen} ariaLabel="Spot details" className={selectedItem && selectedItem.finderId === user?.id ? 'pq-ping' : undefined} locked={isDeletingPing} onClose={() => { setSelectedItem(null); setSpotDetailsBackStack(null); }} onNestedBack={() => {
+            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen} ariaLabel={t('finder.sheet_label')} className={selectedItem && selectedItem.finderId === user?.id ? 'pq-ping' : undefined} locked={isDeletingPing} onClose={() => { setSelectedItem(null); setSpotDetailsBackStack(null); }} onNestedBack={() => {
                 if (showDeleteConfirm && !isDeletingPing) {
                     setShowDeleteConfirm(false);
                     setDeletePingError(null);
@@ -2927,7 +2927,7 @@ export const MapView: React.FC<MapViewProps> = ({
             </BottomSheet>
 
             {/* Post-save offer — shown once after saveMySpot() succeeds */}
-            <BottomSheet isOpen={showPostSaveOffer} ariaLabel="Ping your spot" onClose={() => { setShowPostSaveOffer(false); setShowSessionSheet(true); }}>
+            <BottomSheet isOpen={showPostSaveOffer} ariaLabel={t('finder.post_save_label')} onClose={() => { setShowPostSaveOffer(false); setShowSessionSheet(true); }}>
                 {savedSpot && (
                     <div className="pq-postsave">
                         <div className="pq-postsave-hero" aria-hidden="true">

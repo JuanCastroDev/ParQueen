@@ -1419,6 +1419,7 @@ const en: Record<string, string> = {
     'finder.maps_body': "To {address}. Your claim stays active here.",
     'finder.maps_other': "Other apps",
     'finder.maps_failed': "Couldn't open that app. Try another one.",
+    'finder.post_save_label': "Ping your spot",
     'finder.outcome_label': "Parking outcome",
     'finder.arrival_confirmed': "Arrival confirmed",
     'finder.outcome_question': "Did you get the spot?",

@@ -1419,6 +1419,7 @@ const es: Record<string, string> = {
     'finder.maps_body': "A {address}. Tu reserva sigue activa aquí.",
     'finder.maps_other': "Otras apps",
     'finder.maps_failed': "No se pudo abrir esa app. Prueba otra.",
+    'finder.post_save_label': "Haz Ping de tu lugar",
     'finder.outcome_label': "Resultado",
     'finder.arrival_confirmed': "Llegada confirmada",
     'finder.outcome_question': "¿Conseguiste el lugar?",
