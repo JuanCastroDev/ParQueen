@@ -11,7 +11,7 @@ describe('shared modal accessibility wiring', () => {
     expect(bottomSheet).not.toMatch(/ariaLabel\?:\s*string/);
 
     for (const file of [
-      'views/street-parking/SpotModal.tsx',
+      'views/street-parking/ping/PingCreateSheet.tsx',
       'views/street-parking/ParkingActivitySheet.tsx',
       'views/StreetParkingView.tsx',
     ]) {
@@ -108,13 +108,17 @@ describe('shared modal accessibility wiring', () => {
     expect(bottomSheet).toContain('onNestedBack');
     expect(bottomSheet).toContain('dismissFromBack');
 
-    const ping = read('views/street-parking/SpotModal.tsx');
-    expect(ping).toContain('onNestedBack');
-    expect(ping).toContain("view !== 'timePicker'");
+    // The Ping sheet is one view: nothing nested to go back from, and Back waits while saving.
+    const ping = read('views/street-parking/ping/PingCreateSheet.tsx');
+    expect(ping).toContain('<BottomSheet isOpen className="pq-ping" locked={saving}');
+    expect(bottomSheet).toContain('if (lockedRef.current) return;');
+    expect(read('views/street-parking/SpotModal.tsx')).toContain('<PingCreateSheet');
 
     const map = read('views/StreetParkingView.tsx');
     expect(map).toContain('onNestedBack');
     expect(map).toContain('spotDetailsBackStack');
-    expect(map).toContain("myCarDepartureView !== 'timePicker'");
+    // Sharing the parked car uses the same sheet, and closing it returns to My Car.
+    expect(map).toMatch(/<PingCreateSheet\s+isOpen=\{showDepartureSheet && !!savedSpot\}/);
+    expect(map).toContain('onClose={() => { setShowDepartureSheet(false); setShowSessionSheet(true); }}');
   });
 });
