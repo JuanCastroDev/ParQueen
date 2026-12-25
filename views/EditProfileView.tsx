@@ -192,7 +192,7 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           <button
             onClick={handleBack}
             aria-label={t('edit_profile.back_aria')}
-            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0"
+            className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0"
           >
             <ChevronLeft size={20} />
           </button>

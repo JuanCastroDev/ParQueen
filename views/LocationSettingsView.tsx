@@ -46,11 +46,11 @@ export const LocationSettingsView: React.FC<LocationSettingsViewProps> = ({ onBa
 
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4">
-                    <button onClick={onBack} aria-label={t('settings.location_settings_back_aria')} className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
+                    <button onClick={onBack} aria-label={t('settings.location_settings_back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
                         <ChevronLeft size={20} />
                     </button>
-                    <h2 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{t('settings.location_settings_title')}</h2>
-                    <div className="w-10" />
+                    <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{t('settings.location_settings_title')}</h1>
+                    <div className="w-11" />
                 </div>
 
                 <div className="space-y-3">

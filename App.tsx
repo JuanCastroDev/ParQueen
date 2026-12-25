@@ -1616,6 +1616,8 @@ export default function App() {
                   value={reauthOtp}
                   onChange={e => setReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456"
+                  aria-label={t('settings.delete_reauth_code_label')}
+                  autoComplete="one-time-code"
                   className="w-full mb-3 px-4 py-3 rounded-xl border border-[var(--color-border)] bg-transparent text-[var(--color-text)] text-center tracking-widest text-xl placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:border-red-500"
                 />
                 <div className="flex gap-3 mb-3">

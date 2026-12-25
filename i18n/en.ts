@@ -1915,6 +1915,7 @@ const en: Record<string, string> = {
     'blocked_users.still_blocked': 'They’re still blocked. Try again.',
     'settings.push_this_phone': 'Push on this phone',
     'settings.push_this_phone_detail': 'Off stops ParQueen’s push notifications on this phone only. Reminders you set still sound.',
+    'settings.delete_reauth_code_label': '6-digit verification code',
 };
 
 export default en;

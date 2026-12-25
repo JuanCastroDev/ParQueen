@@ -40,31 +40,35 @@ export const LanguageSettingsView: React.FC<LanguageSettingsViewProps> = ({ onBa
 
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4">
-                    <button onClick={onBack} aria-label={t('settings.language_back_aria')} className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
+                    <button onClick={onBack} aria-label={t('settings.language_back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
                         <ChevronLeft size={20} />
                     </button>
-                    <h2 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{t('settings.language_title')}</h2>
-                    <div className="w-10" />
+                    <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{t('settings.language_title')}</h1>
+                    <div className="w-11" />
                 </div>
 
                 <div className="space-y-3">
                     <div className="bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl overflow-hidden">
-                        <div className="divide-y divide-[var(--color-border)]">
+                        <div role="radiogroup" aria-label={t('settings.language_title')} className="divide-y divide-[var(--color-border)]">
                             {LANGS.map(({ code, labelKey }) => (
                                 <button
                                     key={code}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={current === code}
+                                    lang={code}
                                     onClick={() => handleSelect(code)}
                                     disabled={saving}
                                     className="w-full p-4 flex items-center justify-between text-left hover:bg-white/5 active:bg-white/10 transition-colors disabled:opacity-40"
                                 >
                                     <span className="font-semibold text-[var(--color-text)] text-sm">{t(labelKey as any)}</span>
-                                    {current === code && <Check size={18} className="text-[var(--color-accent)] shrink-0" />}
+                                    {current === code && <Check size={18} className="text-[var(--color-accent)] shrink-0" aria-hidden="true" />}
                                 </button>
                             ))}
                         </div>
                     </div>
 
-                    {error && <p className="text-[var(--color-danger)] text-xs px-1">{error}</p>}
+                    {error && <p role="alert" className="text-[var(--color-danger)] text-xs px-1">{error}</p>}
                 </div>
             </div>
         </div>

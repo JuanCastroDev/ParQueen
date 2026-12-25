@@ -1915,6 +1915,7 @@ const es: Record<string, string> = {
     'blocked_users.still_blocked': 'Sigue bloqueado. Inténtalo de nuevo.',
     'settings.push_this_phone': 'Avisos en este teléfono',
     'settings.push_this_phone_detail': 'Si lo desactivas, ParQueen no envía avisos a este teléfono. Los recordatorios que configuraste siguen sonando.',
+    'settings.delete_reauth_code_label': 'Código de verificación de 6 dígitos',
 };
 
 export default es;
