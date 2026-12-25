@@ -16,20 +16,18 @@
 
 const { createRequire } = require('node:module');
 const path = require('node:path');
-
-const EXPECTED_PROJECT_ID = 'parkqueen-46475363-ccf36';
+const { assertMigrationProject } = require('./migrationTarget');
 
 async function main() {
-  if (process.env.GCLOUD_PROJECT !== EXPECTED_PROJECT_ID) {
-    throw new Error(`Set GCLOUD_PROJECT to ${EXPECTED_PROJECT_ID}`);
-  }
+  // Named to the SDK too: FIREBASE_CONFIG would otherwise choose the project.
+  const projectId = assertMigrationProject();
   const apply = process.argv.includes('--apply');
   const after = process.argv.find((arg) => arg.startsWith('--after='))?.slice('--after='.length) || null;
   const functionsRequire = createRequire(path.resolve(__dirname, '../functions/index.js'));
   const { initializeApp } = functionsRequire('firebase-admin/app');
   const { getFirestore } = functionsRequire('firebase-admin/firestore');
   const { backfillBlockRestrictions } = require('../functions/blockAuthority');
-  initializeApp();
+  initializeApp({ projectId });
 
   const counts = await backfillBlockRestrictions(getFirestore(), {
     apply, after, onPage: (cursor) => console.log(`resume with --after=${cursor}`),

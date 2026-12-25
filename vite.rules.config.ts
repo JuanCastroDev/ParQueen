@@ -30,6 +30,8 @@ export default defineConfig({
             'firestore.rules.test.interim-release.ts',
             // Offline index-baseline guard; runs whenever firestore.indexes.json changes.
             'firestore.indexes.production-baseline.test.ts',
+            // The data migration CLIs, against the emulator (no functions, so no triggers).
+            'scripts/migrations.emulator.test.mjs',
           ],
         },
       },

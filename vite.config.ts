@@ -95,6 +95,7 @@ export default defineConfig(({ command, mode }) => {
           'firestore.rules.finder-notice.31ag.test.ts',
           'firestore.rules.backend-contracts.test.ts',
           'firestore.rules.launch.test.ts',
+          'scripts/migrations.emulator.test.mjs',
           'firestore.rules.ping-delete.test.ts',
           'storage.rules.test.ts',
           'functions/*.integration.test.*',

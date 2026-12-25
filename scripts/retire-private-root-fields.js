@@ -17,14 +17,13 @@
 
 const { createRequire } = require('node:module');
 const path = require('node:path');
+const { assertMigrationProject } = require('./migrationTarget');
 
-const EXPECTED_PROJECT_ID = 'parkqueen-46475363-ccf36';
 const PAGE = 200;
 
 async function main() {
-  if (process.env.GCLOUD_PROJECT !== EXPECTED_PROJECT_ID) {
-    throw new Error(`Set GCLOUD_PROJECT to ${EXPECTED_PROJECT_ID}`);
-  }
+  // Named to the SDK too: FIREBASE_CONFIG would otherwise choose the project.
+  const projectId = assertMigrationProject();
   const apply = process.argv.includes('--apply');
   const verify = process.argv.includes('--verify');
   if (apply && verify) throw new Error('--apply and --verify are mutually exclusive');
@@ -32,7 +31,7 @@ async function main() {
   const { initializeApp } = functionsRequire('firebase-admin/app');
   const { getFirestore } = functionsRequire('firebase-admin/firestore');
   const { retirePrivateRootFields } = require('../functions/privateRootFields');
-  initializeApp();
+  initializeApp({ projectId });
   const db = getFirestore();
 
   const outcomes = {};
