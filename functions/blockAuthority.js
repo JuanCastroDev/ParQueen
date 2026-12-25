@@ -125,8 +125,31 @@ async function applyBlockChange(db, uid, before, after) {
   return { pairs: uids.length };
 }
 
+// Account deletion: takes the deleted account out of other drivers' block and
+// hidden lists. A pair is only ever listed on both sides, so the account's own
+// two records name everyone who can hold it. Block records go too, or a later
+// sync would list the account again. Run before the account's own tree is removed.
+async function forgetBlockedAccount(db, uid) {
+  if (!validUid(uid)) return;
+  const [social, restrictions] = await Promise.all([
+    privateRef(db, uid, 'social').get(), privateRef(db, uid, 'restrictions').get(),
+  ]);
+  const hidden = restrictions.exists ? (restrictions.data() || {}).hiddenUserIds : null;
+  const others = [...new Set([...blockedUsersOf(social), ...(Array.isArray(hidden) ? hidden.filter(validUid) : [])])]
+    .filter((other) => other !== uid);
+  const remove = (ref, field) => ref.update({ [field]: FieldValue.arrayRemove(uid) })
+    .catch((error) => { if (error.code !== 5) throw error; }); // 5: that driver has no such record.
+  for (let i = 0; i < others.length; i += PAIR_CONCURRENCY) {
+    await Promise.all(others.slice(i, i + PAIR_CONCURRENCY).flatMap((other) => [
+      remove(privateRef(db, other, 'social'), 'blockedUsers'),
+      remove(privateRef(db, other, 'restrictions'), 'hiddenUserIds'),
+    ]));
+  }
+}
+
 module.exports = {
   applyBlockChange,
+  forgetBlockedAccount,
   blockedUsersOf,
   pairIsBlocked,
   restrictConversations,

@@ -51,7 +51,7 @@ const { joinMutualSuccess } = require('./mutualSuccessJoin');
 const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSuccess');
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
-const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
+const { applyBlockChange, blockedUsersOf, withoutBlockedPairs, forgetBlockedAccount } = require('./blockAuthority');
 const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
@@ -3775,6 +3775,10 @@ async function deleteAccountHandler(request) {
         // What other drivers could read. Removed here too, not only by its trigger.
         await step('publicProfile', () => db.doc(`publicProfiles/${uid}`).delete());
 
+        // Other drivers' block and hidden lists. Before userDoc: this account's
+        // own records say who holds it.
+        await step('blockLists', () => forgetBlockedAccount(db, uid));
+
         // User document tree — recursiveDelete covers private/* and processedTrustEvents/*
         await step('userDoc', () => db.recursiveDelete(db.doc(`users/${uid}`)));
 
@@ -3848,6 +3852,16 @@ async function deleteAccountHandler(request) {
                 if (snap.size < 50) break;
                 cursor = snap.docs[snap.docs.length - 1];
             }
+            // A per-Ping conversation this account removed earlier no longer lists
+            // it in participants, but still holds its id and, for the other
+            // driver, its messages.
+            for (;;) {
+                const snap = await db.collection('chats').where('members', 'array-contains', uid).limit(50).get();
+                if (snap.empty) break;
+                for (const chatDoc of snap.docs) {
+                    await markChatDeletingAndRecursiveDelete(chatDoc.ref);
+                }
+            }
         });
 
         // Reports filed by user — anonymize reporter; retain doc for compliance
@@ -3857,6 +3871,16 @@ async function deleteAccountHandler(request) {
                 { reporterId: '[deleted]', reporterDeletedAt: Timestamp.now() }
             );
             await anonymizeReportEvidence(db, uid);
+        });
+
+        // Push delivery records: the send-once key stays, the account ids go.
+        await step('notificationDeliveries', async () => {
+            for (const field of ['actorUserId', 'recipientUserId']) {
+                await paginatedUpdate(
+                    db.collection('notificationDeliveries').where(field, '==', uid),
+                    { [field]: '[deleted]' }
+                );
+            }
         });
 
         // Moderation log — anonymize content; retain for safety review
