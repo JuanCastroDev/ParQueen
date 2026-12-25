@@ -58,7 +58,8 @@ vi.mock('../../utils/localReminders', () => {
 
 import { SignScannerView, type SignScannerAndroidBackHandle } from './SignScannerView';
 import { clearRecentScans, loadRecentScans, recordScan } from '../../utils/recentScans';
-import { forgetAllReminders, listScannerReminders } from '../../utils/scannerReminders';
+import { addScannerReminder, forgetAllReminders, listScannerReminders } from '../../utils/scannerReminders';
+import { SignReminderList } from './SignReminders';
 import type * as geminiService from '../../services/geminiService';
 import { setLang, t } from '../../i18n';
 import en from '../../i18n/en';
@@ -674,5 +675,45 @@ describe('Sign Scanner approved entry and uncertainty states', () => {
     await click(r, t('scanner.cta'));
     expect(inputClick).toHaveBeenCalledTimes(opens + 1);
     vi.unstubAllGlobals();
+  });
+});
+
+/* ── reminders after leaving the result (approved B4, F6) ─────────────────── */
+describe('Sign Scanner reminder list outside the scanner', () => {
+  const settle = async () => { for (let i = 0; i < 12; i++) await act(async () => { await flush(); }); };
+  const list = async (props: React.ComponentProps<typeof SignReminderList>) => {
+    let r!: R;
+    await act(async () => { r = TestRenderer.create(<SignReminderList {...props} />); });
+    await settle();
+    return r;
+  };
+  const add = (sessionId?: string) => addScannerReminder({ rule: 'street-cleaning', startsAt: Date.now() + 3 * 3600_000, endsAt: null, lead: 30, suspensionChecked: false, sessionId });
+
+  it('shows the empty Settings section in the app and nothing on the web', async () => {
+    mocks.native.value = true;
+    expect(textOf(await list({ lang: 'en', place: 'settings' }))).toContain('No Sign Scanner reminders.');
+    mocks.native.value = false;
+    expect((await list({ lang: 'en', place: 'settings' })).toJSON()).toBeNull();
+  });
+
+  it('reports a later suspension without claiming a cancellation, then cancels exactly that reminder', async () => {
+    mocks.native.value = true;
+    await add();
+    mocks.findSuspension.mockResolvedValue({ label: 'Snow' });
+    const r = await list({ lang: 'en', place: 'settings' });
+    expect(textOf(r)).toContain('now listed as suspended');
+    expect(textOf(r)).toContain('still scheduled on this phone');
+    await click(r, 'Cancel reminder');
+    await settle();
+    expect(listScannerReminders()).toHaveLength(0);
+    expect(textOf(r)).toContain('Reminder cancelled');
+  });
+
+  it('under a parking session lists only that session\'s reminders', async () => {
+    mocks.native.value = true;
+    await add('session-a');
+    await add();
+    const r = await list({ lang: 'en', place: 'session', sessionId: 'session-a' });
+    expect(r.root.findAllByType('li')).toHaveLength(1);
   });
 });

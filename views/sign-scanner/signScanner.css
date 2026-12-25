@@ -25,6 +25,9 @@
   color: var(--color-text);
   -webkit-tap-highlight-color: transparent;
 }
+/* The reminder list shown inside another screen: same tokens and rows, no page of its own. */
+.pq-scan.pq-scan--embed { flex: none; display: block; background: none; }
+.pq-scan--embed .pq-scan-recent { margin-top: 0; }
 .dark .pq-scan {
   --pq-scan-text-2: #c4d3e6;
   --pq-scan-text-3: #9fb3cc;

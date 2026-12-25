@@ -4,6 +4,7 @@ import { t, useLang } from '../i18n';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { NotificationEnableCard } from '../components/NotificationEnableCard';
+import { SignReminderList } from './sign-scanner/SignReminders';
 import { deriveNotificationPresentation } from '../utils/notificationPresentation';
 import { RADIUS_OPTIONS, DEFAULT_RADIUS } from '../utils/notificationRadius';
 import type { NotificationRuntimeState } from '../utils/notificationRegistration';
@@ -48,7 +49,7 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
     onEnableNotifications,
     onRecheckNotifications,
 }) => {
-    useLang();
+    const lang = useLang();
     const [enabled, setEnabled] = useState<boolean>(user?.notificationsEnabled ?? true);
     const [radius, setRadius] = useState<number>(user?.notificationRadius ?? DEFAULT_RADIUS);
     const [saving, setSaving] = useState(false);
@@ -181,6 +182,9 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
                     </div>
 
                     {error && <p className="text-[var(--color-danger)] text-xs px-1">{error}</p>}
+
+                    {/* Reminders set from a scanned sign live on this phone, whatever the push switches say. */}
+                    <div className="pq-scan pq-scan--embed"><SignReminderList lang={lang} place="settings" /></div>
                 </div>
             </div>
         </div>
