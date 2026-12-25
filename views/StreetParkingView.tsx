@@ -1547,7 +1547,7 @@ export const MapView: React.FC<MapViewProps> = ({
             if (cancelled || mapRef.current) return;
             const theme = currentMapTheme();
             setMapLoadError(false);
-            const map = new mapboxgl.Map({ container: mapContainerRef.current!, style: mapStyleUrl(theme), center, zoom: 16, attributionControl: false, interactive: true });
+            const map = new mapboxgl.Map({ container: mapContainerRef.current!, style: mapStyleUrl(theme), center, zoom: 16, attributionControl: false, interactive: true, locale: { 'Map.Title': t('nav.map') } });
             mapRef.current = map;
             setSearchCenter(center);
             stopFollowingTheme = followAppTheme(map, theme, () => restoreRoute(map));
