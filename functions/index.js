@@ -54,6 +54,7 @@ const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
 const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
+const { deletionStatus } = require('./deletionStatus');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -3469,7 +3470,7 @@ exports.exchangePhoneAuthSession = onCall({
 // Job document at accountDeletionJobs/{uid} tracks state: running → failed | completed.
 // A 'running' lease (< 10 min old) blocks concurrent callers. A stale lease or 'failed'
 // state allows retry. Completed steps are skipped on retry. Auth is deleted last.
-exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com' }, async (request) => {
+async function deleteAccountHandler(request) {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Must be signed in.');
     // Recovery path: a suspended or access-blocked user must still be able to
@@ -3657,6 +3658,7 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                 }
             }
             if (job) doneSteps = job.steps || {};
+            const { status, stepsDone } = deletionStatus(job);
             const now = Timestamp.now();
             if (!lifeSnap.exists) {
                 tx.set(lifecycleRef, {
@@ -3675,6 +3677,8 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                     lastError: null,
                     attemptNumber: 1,
                     steps: {},
+                    status,
+                    stepsDone,
                 });
             } else {
                 tx.update(jobRef, {
@@ -3683,6 +3687,8 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                     currentStep: null,
                     lastError: null,
                     attemptNumber: (job.attemptNumber || 0) + 1,
+                    status,
+                    stepsDone,
                 });
             }
         });
@@ -3740,7 +3746,12 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                 // Refresh lease timestamp on each step so long-running jobs don't expire
                 await jobRef.update({ currentStep: name, leaseAt: Timestamp.now() });
                 await fn();
-                await jobRef.update({ [`steps.${name}`]: 'done', currentStep: null });
+                await jobRef.update({
+                    [`steps.${name}`]: 'done',
+                    currentStep: null,
+                    status: 'partial',
+                    stepsDone: FieldValue.arrayUnion(name),
+                });
                 doneSteps[name] = 'done';
             } catch (err) {
                 // Strip PII from error payloads before writing to Firestore
@@ -3899,6 +3910,8 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                 completedAt: Timestamp.now(),
                 currentStep: null,
                 'steps.authUser': 'done',
+                status: 'complete',
+                stepsDone: FieldValue.arrayUnion('authUser'),
             });
         } catch (err) {
             if (err.code === 'auth/user-not-found') {
@@ -3908,6 +3921,8 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
                     completedAt: Timestamp.now(),
                     currentStep: null,
                     'steps.authUser': 'done',
+                    status: 'complete',
+                    stepsDone: FieldValue.arrayUnion('authUser'),
                 });
                 return { success: true };
             }
@@ -3931,6 +3946,24 @@ exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parquee
             if (snap.data().ownerOperationId !== deletionOperationId) return;
             tx.delete(lockRef);
         }).catch(() => {});
+    }
+}
+
+// BC-09: an error says how far the deletion got. A success result is unchanged:
+// it already means the account is gone.
+async function deletionProgress(uid) {
+    const snap = await db.doc(`accountDeletionJobs/${uid}`).get();
+    return deletionStatus(snap.exists ? snap.data() : null);
+}
+
+exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com' }, async (request) => {
+    const uid = request.auth?.uid;
+    try {
+        return await deleteAccountHandler(request);
+    } catch (error) {
+        if (!uid || !(error instanceof HttpsError)) throw error;
+        const progress = await deletionProgress(uid).catch(() => null);
+        throw progress ? new HttpsError(error.code, error.message, progress) : error;
     }
 });
 

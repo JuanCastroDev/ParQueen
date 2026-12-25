@@ -212,6 +212,7 @@ const ENFORCED_APP_CHECK_CALLABLES = [
     'finderCancelSpot',
     'completeHandoffSuccess',
     'sendMessage',
+    'submitReport',
 ];
 
 function expectReviewedAppCheckFleet(indexSrc) {
