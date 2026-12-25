@@ -54,20 +54,19 @@ async function boundedLookup(lookup, input, options, ownMs = CURB_RESOLUTION_POL
   });
 }
 
-async function loadCanonicalRules(identity, options = {}) {
+async function loadCanonicalRules(identity, callerOptions = {}) {
   if (!validIdentity(identity)) {
     return { state: 'unsupported', reason: 'canonical_identity_required' };
   }
-  const deadlineAt = answerDeadline(options.deadlineAt);
-  const sourceInput = { identity, signal: options.signal, deadlineAt };
-  const sourceOptions = { ...options, deadlineAt };
+  const options = { ...callerOptions, deadlineAt: answerDeadline(callerOptions.deadlineAt) };
+  const sourceInput = { identity, signal: options.signal, deadlineAt: options.deadlineAt };
   const dotLookup = options.dotLookup || runCanonicalDotLookup;
   const parkNycLookup = options.parkNycLookup || runCanonicalMeterLookup;
   const adminLookup = options.adminLookup || (async () => ({ state: 'complete', rules: [] }));
   const [dot, parkNyc, admin] = await Promise.all([
-    boundedLookup(dotLookup, sourceInput, sourceOptions),
-    boundedLookup(parkNycLookup, sourceInput, sourceOptions, CURB_RESOLUTION_POLICY.meterSourceDeadlineMs),
-    boundedLookup(adminLookup, sourceInput, sourceOptions),
+    boundedLookup(dotLookup, sourceInput, options),
+    boundedLookup(parkNycLookup, sourceInput, options, CURB_RESOLUTION_POLICY.meterSourceDeadlineMs),
+    boundedLookup(adminLookup, sourceInput, options),
   ]);
   const sources = { dot, parkNyc, admin };
   return { state: 'complete', sources, selected: selectRuleSet(sources) };
