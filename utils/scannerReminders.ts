@@ -118,6 +118,14 @@ async function cancel(id: number): Promise<boolean> {
 /** true only when both the phone's notification and the record are gone. */
 export const cancelScannerReminder = (id: number): Promise<boolean> => inReminderQueue(() => cancel(id));
 
+/** Upcoming reminders the driver tied to one parking session. */
+export const sessionScannerReminders = (sessionId: string): ScannerReminder[] =>
+  listScannerReminders().filter(r => r.sessionId === sessionId);
+/** Only when the driver ticked it at End parking. Independent reminders are never touched. */
+export const cancelSessionReminders = async (sessionId: string): Promise<void> => {
+  for (const r of sessionScannerReminders(sessionId)) await cancelScannerReminder(r.id);
+};
+
 /**
  * Compares the records with what the phone holds. Run at app start and when a list of reminders
  * opens. Passed reminders are dropped; a phone notification with no record is cancelled.

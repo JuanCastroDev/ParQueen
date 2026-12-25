@@ -6,7 +6,7 @@ import { findCleaningSuspension } from '../../services/cleaningSuspensions';
 import { toNYCDateKey } from '../../utils/streetIntelligence';
 import {
   addScannerReminder, availableLeads, cancelScannerReminder, checkScannerReminders, reminderTime, sameOccurrence,
-  subscribeScannerReminders, type ReminderLead, type ReminderRule, type ScannerReminder, type ScannerReminderStatus,
+  sessionScannerReminders, subscribeScannerReminders, type ReminderLead, type ReminderRule, type ScannerReminder, type ScannerReminderStatus,
 } from '../../utils/scannerReminders';
 import { formatClock, formatDate } from './signScannerPresentation';
 import './signScanner.css';
@@ -122,6 +122,17 @@ export const SignReminder = ({ rule, startsAt, endsAt, now, lang, sessionId, par
     </div>
   );
 };
+
+/** The reminders tied to a parking session, kept current while its sheet is open. */
+export function useSessionSignReminders(sessionId?: string): ScannerReminder[] {
+  const [list, setList] = useState<ScannerReminder[]>(() => (sessionId ? sessionScannerReminders(sessionId) : []));
+  useEffect(() => {
+    const load = () => setList(sessionId ? sessionScannerReminders(sessionId) : []);
+    load();
+    return subscribeScannerReminders(load);
+  }, [sessionId]);
+  return list;
+}
 
 interface SignReminderListProps {
   lang: Lang;
