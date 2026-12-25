@@ -76,7 +76,8 @@ import { useThemePreference } from './utils/themePreference';
 import { ChevronLeft, X } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import { checkScannerReminders, forgetAllReminders } from './utils/scannerReminders';
-import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion } from './database';
+import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion, checkAccountDeletion, finishAccountDeletion } from './database';
+import { deletionStatusFromError, type DeletionOutcome } from './utils/accountDeletionStatus';
 import { ConfirmationResult, RecaptchaVerifier, signOut } from 'firebase/auth';
 import { useInAppLegalNavigation } from './hooks/useInAppLegalNavigation';
 import { applyAndroidBackAction, useAndroidSystemBack } from './hooks/useAndroidSystemBack';
@@ -327,6 +328,8 @@ export default function App() {
   const prevTitleRef = useRef<string | null>(null);
   const privateEmailRef = useRef<string | undefined>(undefined);
   const [deletePhase, setDeletePhase] = useState<'idle' | 'confirming' | 'deleting' | 'failed' | 'reauth_entering_phone' | 'reauth_verifying_otp'>('idle');
+  const [deletionOutcome, setDeletionOutcome] = useState<DeletionOutcome>('not_started');
+  const [checkingDeletion, setCheckingDeletion] = useState(false);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   // phone stores canonical E.164 (e.g. "+15555551234", "+51987654321")
   const [phone, setPhone] = useState('');
@@ -950,7 +953,38 @@ export default function App() {
   };
 
   const handleDeleteAccount = () => {
+    setDeletionOutcome('not_started');
     setDeletePhase('confirming');
+  };
+
+  // The server confirmed a deletion whose first answer was lost or unfinished.
+  const completeConfirmedDeletion = async () => {
+    await finishAccountDeletion();
+    await forgetAllReminders();
+    clearLocalAccountState();
+    setDeletePhase('idle');
+  };
+
+  // The request failed or its answer was lost. Say only what the server can confirm.
+  const handleDeletionFailure = async (error: unknown) => {
+    const outcome = deletionStatusFromError(error) ?? await checkAccountDeletion();
+    if (outcome === 'complete') {
+      await completeConfirmedDeletion();
+      return;
+    }
+    setDeletionOutcome(outcome);
+    setDeletePhase('failed');
+  };
+
+  const handleCheckDeletion = async () => {
+    if (deletePhase === 'deleting') return;
+    setCheckingDeletion(true);
+    setDeletePhase('deleting');
+    try {
+      await handleDeletionFailure(null);
+    } finally {
+      setCheckingDeletion(false);
+    }
   };
 
   const startResendCooldown = () => {
@@ -1023,6 +1057,7 @@ export default function App() {
     const activeSession = confirmationResult;
     reauthVerifyingRef.current = true;
     setDeletePhase('deleting');
+    let deletionRequested = false;
     try {
       await activeSession.confirm(reauthOtp);
       if (sessionGen !== reauthSessionGenRef.current) return;
@@ -1030,6 +1065,7 @@ export default function App() {
       verifyUidUnchanged(auth.currentUser?.uid, originalUid);
       clearReauthState();
       await unlinkFcmTokenBeforeDeletion();
+      deletionRequested = true;
       await deleteUser();
       await forgetAllReminders();
       clearLocalAccountState();
@@ -1041,7 +1077,8 @@ export default function App() {
         try { await signOut(auth); } catch {}
       }
       clearReauthState();
-      setDeletePhase('failed');
+      if (deletionRequested) await handleDeletionFailure(e);
+      else setDeletePhase('failed');
     } finally {
       reauthVerifyingRef.current = false;
     }
@@ -1100,6 +1137,7 @@ export default function App() {
     try {
       await unlinkFcmTokenBeforeDeletion();
       await deleteUser();
+      await forgetAllReminders();
       clearLocalAccountState();
       setDeletePhase('idle');
     } catch (error: any) {
@@ -1108,7 +1146,7 @@ export default function App() {
         originalUidRef.current = auth.currentUser?.uid ?? null;
         setDeletePhase('reauth_entering_phone');
       } else {
-        setDeletePhase('failed');
+        await handleDeletionFailure(error);
       }
     }
   };
@@ -1321,7 +1359,7 @@ export default function App() {
       case AppView.PROFILE:
         return <ProfileView user={user} setView={navigatePrimary} onBack={() => setCurrentView(AppView.MAP)} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
       case AppView.SETTINGS:
-        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} theme={theme} toggleTheme={toggleTheme} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
+        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
@@ -1443,11 +1481,15 @@ export default function App() {
               </>
             )}
             {deletePhase === 'deleting' && (
-              <p className="text-center text-[var(--color-text)] py-4">{t('settings.delete_deleting')}</p>
+              <p role="status" className="text-center text-[var(--color-text)] py-4">{t(checkingDeletion ? 'settings.delete_checking' : 'settings.delete_deleting')}</p>
             )}
             {deletePhase === 'failed' && (
               <>
-                <p className="text-center text-red-500 mb-4">{t('settings.delete_failed')}</p>
+                <p role="alert" className="text-center text-red-500 mb-4">
+                  {t(deletionOutcome === 'partial' ? 'settings.delete_partial'
+                    : deletionOutcome === 'unknown' ? 'settings.delete_unknown'
+                    : 'settings.delete_failed')}
+                </p>
                 <div className="flex gap-3">
                   <button
                     ref={deleteCancelRef}
@@ -1457,10 +1499,10 @@ export default function App() {
                     {t('settings.delete_cancel')}
                   </button>
                   <button
-                    onClick={handleDeleteConfirm}
+                    onClick={deletionOutcome === 'unknown' ? handleCheckDeletion : handleDeleteConfirm}
                     className="flex-1 py-3 rounded-xl bg-red-600 text-white font-semibold"
                   >
-                    {t('settings.delete_retry')}
+                    {t(deletionOutcome === 'unknown' ? 'settings.delete_check_again' : 'settings.delete_retry')}
                   </button>
                 </div>
               </>

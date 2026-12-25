@@ -13,6 +13,7 @@ import { blockedUsersSummary } from '../utils/blockedUsersSummary';
 import type { LocationPermissionState } from '../utils/nearbyActivity';
 import type { NotificationRuntimeState } from '../utils/notificationRegistration';
 import { LEGAL_PATHS } from '../utils/legalRoutes';
+import type { ThemePreference } from '../utils/themePreference';
 import { isAndroidSharePlatform } from '../utils/sharePlatform';
 import { AnalyticsConsentSwitch } from './AnalyticsConsentSwitch';
 
@@ -24,8 +25,8 @@ interface SettingsViewProps {
     onDeleteAccount: () => void;
     onPreviewOnboarding?: () => void;
     onPreviewLocation?: () => void;
-    theme: string;
-    toggleTheme: () => void;
+    themePreference: ThemePreference;
+    onThemeChange: (preference: ThemePreference) => void;
     permissionState?: LocationPermissionState;
     notificationRuntime?: NotificationRuntimeState | null;
 }
@@ -35,6 +36,12 @@ const PARQUEEN_SHARE_URL = 'https://parqueen.app/';
 const isShareCancellation = (error: unknown) => (
     error instanceof Error && (error.name === 'AbortError' || error.message === 'Share canceled')
 );
+
+const THEME_OPTIONS = [
+    ['system', 'settings.appearance_system'],
+    ['light', 'settings.appearance_light'],
+    ['dark', 'settings.appearance_dark'],
+] as const;
 
 // One row language for the whole screen: icon, title, optional detail, and a
 // trailing chevron only when the row navigates somewhere.
@@ -57,7 +64,7 @@ const RowBody = ({ icon, title, detail, trailing, tone = 'primary' }: {
 
 const Chevron = () => <ChevronRight size={17} className="pq-row-chevron shrink-0" aria-hidden="true" />;
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, theme, toggleTheme, permissionState, notificationRuntime }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, themePreference, onThemeChange, permissionState, notificationRuntime }) => {
     useLang();
     const [emailStep, setEmailStep] = useState<'view' | 'input' | 'otp'>('view');
     const [emailDraft, setEmailDraft] = useState(user?.email || '');
@@ -165,7 +172,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
     const locSummary = permissionState
         ? getLocationSummaryState(permissionState, user?.sharePreciseLocation ?? true)
         : null;
-    const isDark = theme === 'dark';
     const blockedSummary = blockedUsersSummary(user?.blockedUsers?.length ?? 0);
 
     // Inset ring: grouped surfaces clip overflow, so an outer ring would lose its sides.
@@ -298,16 +304,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             />
                         </button>
 
-                        {/* The whole row is the switch — a 56px target with a real
-                            switch role, name and state. */}
-                        <button role="switch" aria-checked={isDark} aria-label={t('settings.dark_theme')} onClick={toggleTheme} className={rowClass}>
-                            <RowBody
-                                icon={<Moon size={17} />}
-                                title={t('settings.dark_theme')}
-                                detail={t('settings.dark_theme_subtitle')}
-                                trailing={<span className={`pq-switch${isDark ? ' pq-switch--on' : ''}`} aria-hidden="true"><span className="pq-switch-thumb" /></span>}
-                            />
-                        </button>
+                        <div className="pq-settings-row px-4 py-3">
+                            <div className="flex items-center gap-3.5">
+                                <RowBody
+                                    icon={<Moon size={17} />}
+                                    title={<span id="pq-set-appearance">{t('settings.appearance')}</span>}
+                                    detail={t(themePreference === 'system' ? 'settings.appearance_system_detail' : 'settings.appearance_fixed_detail')}
+                                />
+                            </div>
+                            <div role="radiogroup" aria-labelledby="pq-set-appearance" className="mt-3 flex gap-2">
+                                {THEME_OPTIONS.map(([value, labelKey]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={themePreference === value}
+                                        onClick={() => onThemeChange(value)}
+                                        className={`flex-1 min-h-[44px] px-2 rounded-xl border text-[13px] font-semibold ${themePreference === value ? 'border-[var(--color-brand)] bg-[var(--color-brand)] text-white' : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'} ${focusRing}`}
+                                    >
+                                        {t(labelKey)}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
                         <AnalyticsConsentSwitch
                             userId={user?.id ?? null}

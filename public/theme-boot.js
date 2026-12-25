@@ -16,7 +16,7 @@
 //    BOOT_TIMEOUT_MS. A slow load that finishes later still replaces it.
 (function () {
   var BOOT_TIMEOUT_MS = 15000;
-  var publicLegalPaths = ['/privacy', '/privacy-policy', '/terms', '/terms-conditions', '/delete-account'];
+  var publicLegalPaths = ['/privacy', '/privacy-policy', '/terms', '/terms-conditions'];
   var COPY = {
     en: { title: 'ParQueen couldn’t finish starting.', body: 'Check your connection and try again.', retry: 'Try Again' },
     es: { title: 'ParQueen no pudo terminar de iniciarse.', body: 'Revisa tu conexión e inténtalo de nuevo.', retry: 'Intentar de nuevo' }
