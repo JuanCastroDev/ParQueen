@@ -213,8 +213,8 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const num = (n: number) => n.toLocaleString(locale);
   const crownLabel = crowns === 1 ? t('profile.crowns_singular', { count: crowns }) : t('profile.crowns_plural', { count: num(crowns) });
   const displayName = user?.username?.startsWith('user_')
-    ? (user.fullName || t('profile.username_fallback'))
-    : (user?.username || user?.fullName || t('profile.username_fallback'));
+    ? (user.fullName || t('messages.anonymous'))
+    : (user?.username || user?.fullName || t('messages.anonymous'));
   const joined = (() => {
     const ts = user?.createdAt;
     if (!ts) return null;

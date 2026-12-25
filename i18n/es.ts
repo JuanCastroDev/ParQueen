@@ -751,7 +751,6 @@ const es: Record<string, string> = {
     'profile.upload_photo_aria': 'Subir foto',
     'profile.complete_profile': 'Completa tu perfil',
     'profile.newcomer': 'Novato',
-    'profile.username_fallback': 'Usuario',
     'profile.joined': 'Se unió en {date}',
     'profile.crowns_singular': '{count} corona',
     'profile.crowns_plural': '{count} coronas',
@@ -847,7 +846,6 @@ const es: Record<string, string> = {
     'blocked_users.unblock_aria': 'Desbloquear a {name}',
     'blocked_users.success': 'Usuario desbloqueado.',
     'blocked_users.error': 'No se pudo desbloquear. Inténtalo de nuevo.',
-    'blocked_users.fallback_name': 'Usuario bloqueado',
     'blocked_users.empty_title': 'No hay usuarios bloqueados',
     'blocked_users.empty_body': 'No has bloqueado a nadie.',
     'settings.email_address': 'Correo electrónico',
@@ -1907,6 +1905,14 @@ const es: Record<string, string> = {
     'activity.load_more_error': 'No se pudo cargar la actividad anterior.',
     'activity.retry': 'Reintentar',
     'activity.not_listed': 'Los Pings cancelados o vencidos sin entrega no aparecen.',
+    'blocked_users.confirm_title': '¿Desbloquear a {name}?',
+    'blocked_users.confirm_pings': 'Pueden volver a ver los Pings del otro y coincidir en una entrega.',
+    'blocked_users.confirm_conversation': 'Su conversación anterior sigue cerrada.',
+    'blocked_users.confirm_not_told': 'No se le avisa a {name}.',
+    'blocked_users.confirm_keep': 'Seguir bloqueando',
+    'blocked_users.unconfirmed': 'No pudimos confirmar que se desbloqueó a {name}. Revisa tu conexión.',
+    'blocked_users.check_again': 'Comprobar otra vez',
+    'blocked_users.still_blocked': 'Sigue bloqueado. Inténtalo de nuevo.',
 };
 
 export default es;

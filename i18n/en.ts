@@ -751,7 +751,6 @@ const en: Record<string, string> = {
     'profile.upload_photo_aria': 'Change profile photo',
     'profile.complete_profile': 'Complete your profile',
     'profile.newcomer': 'Newcomer',
-    'profile.username_fallback': 'User',
     'profile.joined': 'Joined {date}',
     'profile.crowns_singular': '{count} Crown',
     'profile.crowns_plural': '{count} Crowns',
@@ -847,7 +846,6 @@ const en: Record<string, string> = {
     'blocked_users.unblock_aria': 'Unblock {name}',
     'blocked_users.success': 'User unblocked.',
     'blocked_users.error': 'Failed to unblock. Try again.',
-    'blocked_users.fallback_name': 'Blocked user',
     'blocked_users.empty_title': 'No blocked users',
     'blocked_users.empty_body': "You haven't blocked anyone.",
     'settings.email_address': 'Email address',
@@ -1907,6 +1905,14 @@ const en: Record<string, string> = {
     'activity.load_more_error': 'Couldn’t load older activity.',
     'activity.retry': 'Try again',
     'activity.not_listed': 'Canceled or expired Pings without a handoff aren’t listed.',
+    'blocked_users.confirm_title': 'Unblock {name}?',
+    'blocked_users.confirm_pings': 'You may see each other’s Pings again, and could be matched.',
+    'blocked_users.confirm_conversation': 'Your old conversation stays closed.',
+    'blocked_users.confirm_not_told': '{name} isn’t told.',
+    'blocked_users.confirm_keep': 'Keep blocked',
+    'blocked_users.unconfirmed': 'We couldn’t confirm that {name} was unblocked. Check your connection.',
+    'blocked_users.check_again': 'Check again',
+    'blocked_users.still_blocked': 'They’re still blocked. Try again.',
 };
 
 export default en;
