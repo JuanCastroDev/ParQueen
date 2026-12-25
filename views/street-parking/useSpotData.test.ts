@@ -8,9 +8,11 @@ describe('useSpotData live Ping query', () => {
             'utf8',
         );
 
-        expect(source).toContain(
-            'where("status", "in", ["available", "interested"])',
-        );
+        expect(source).toContain('where("status", "==", "available")');
+        // PQ447-02: a claimed Ping is only ever queried by its own participants.
+        expect(source).not.toContain('where("status", "in"');
+        expect(source).toContain("['finderId', 'interestedUserId']");
+        expect(source).toContain("where(field, '==', userId), where('status', '==', 'interested')");
     });
 });
 
@@ -60,8 +62,8 @@ describe('useSpotData bounded spots query shape', () => {
     const effectEnd = source.indexOf('onData:', effectStart);
     const querySlice = source.slice(effectStart, effectEnd);
 
-    it('filters by status in [available, interested]', () => {
-        expect(querySlice).toMatch(/where\(\s*"status",\s*"in",\s*\["available",\s*"interested"\]\s*\)/);
+    it('filters the region feed to open Pings only', () => {
+        expect(querySlice).toMatch(/where\(\s*"status",\s*"==",\s*"available"\s*\)/);
     });
 
     it('filters by expiresAt greater than the per-subscription-set timestamp', () => {

@@ -492,7 +492,7 @@ describe('NotificationsView — expiration correctness', () => {
             expect(subs.length).toBeGreaterThan(0);
             subs.forEach(s => {
                 expect(s.constraints.some((c: any) =>
-                    c.field === 'status' && c.op === 'in' && JSON.stringify(c.value) === JSON.stringify(['available', 'interested']),
+                    c.field === 'status' && c.op === '==' && c.value === 'available',
                 )).toBe(true);
                 expect(s.constraints.some((c: any) => c.field === 'expiresAt' && c.op === '>')).toBe(true);
                 expect(s.constraints.some((c: any) => c.field === 'geohash' && c.op === '>=')).toBe(true);

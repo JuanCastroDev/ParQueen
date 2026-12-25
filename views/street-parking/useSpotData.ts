@@ -23,12 +23,56 @@ interface RegionMetadata {
     filterRadiusMiles: number;
 }
 
+function toMapItem(s: any): MapItem {
+    return {
+        id: s.id,
+        lat: s.lat,
+        lng: s.lng,
+        type: 'free' as const,
+        status: s.status || 'available',
+        title: s.address || '',
+        reportedAt: s.reportedAt,
+        expiresAt: s.expiresAt,
+        finderId: s.finderId,
+        finderName: s.finderName,
+        finderVehicleColor: s.finderVehicleColor || null,
+        finderVehicleType: s.finderVehicleType || null,
+        finderVehicleBrand: s.finderVehicleBrand || null,
+        interestedUserId: s.interestedUserId,
+        interestedUserName: s.interestedUserName,
+        interestedUserVehicleColor: s.interestedUserVehicleColor || null,
+        interestedUserVehicleType: s.interestedUserVehicleType || null,
+        interestedUserVehicleBrand: s.interestedUserVehicleBrand || null,
+        interestedUserTitle: s.interestedUserTitle || null,
+        etaMinutes: s.etaMinutes,
+        interestExpiresAt: s.interestExpiresAt,
+        address: s.address || '',
+        geohash: s.geohash || '',
+        originSpotId: s.originSpotId || null,
+        pingMode: s.pingMode || null,
+        claimState: s.claimState || null,
+        arrivedAt: s.arrivedAt ?? null,
+        claimStartedAt: s.claimStartedAt ?? null,
+        claimGenerationId: s.claimGenerationId ?? null,
+        ownerLeavingNow: s.ownerLeavingNow || null,
+        ownerLeavingNowAt: s.ownerLeavingNowAt || null,
+        claimReminderAt: s.claimReminderAt || null,
+        claimReminderSentAt: s.claimReminderSentAt || null,
+        claimAutoReleaseAt: s.claimAutoReleaseAt || null,
+        claimAutoReleasedAt: s.claimAutoReleasedAt || null,
+        rawSpot: s
+    };
+}
+
 export function useSpotData({ userId, blockedUsers, searchCenter, showFree, showPaid, filterRadiusMiles }: UseSpotDataOptions) {
     const [allFreeSpots, setFreeSpots] = useState<MapItem[]>([]);
     const [paidListings, setPaidListings] = useState<MapItem[]>([]);
     const [allActiveSpots, setActiveSpots] = useState<any[]>([]);
     // False until the first snapshot: "no active spots" must never be shown for a feed that has not answered.
     const [feedAnswered, setFeedAnswered] = useState(false);
+    // The latest region feed (open Pings) and the viewer's own claimed Pings, combined below.
+    const [regionSpots, setRegionSpots] = useState<any[]>([]);
+    const [claimedSpots, setClaimedSpots] = useState<any[]>([]);
     const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
         return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
     });
@@ -63,7 +107,8 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
             subscribeRange: (range, onSnapshotCb, onErrorCb) => {
                 const q = query(
                     collection(db, "spots"),
-                    where("status", "in", ["available", "interested"]),
+                    // Claimed Pings carry the claimer's identity; only their participants query them.
+                    where("status", "==", "available"),
                     where("expiresAt", ">", nowTimestampRef.current),
                     where("geohash", ">=", range.start),
                     where("geohash", "<=", range.end),
@@ -80,48 +125,8 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
                 const now = Date.now();
                 const rawSpots = Array.from(merged.values());
                 const spots = filterVisibleSpots(rawSpots, userIdRef.current, undefined, now);
-                setActiveSpots(spots);
+                setRegionSpots(rawSpots);
                 setFeedAnswered(true);
-
-                const mappedFree: MapItem[] = spots.map(s => ({
-                    id: s.id,
-                    lat: s.lat,
-                    lng: s.lng,
-                    type: 'free' as const,
-                    status: s.status || 'available',
-                    title: s.address || '',
-                    reportedAt: s.reportedAt,
-                    expiresAt: s.expiresAt,
-                    finderId: s.finderId,
-                    finderName: s.finderName,
-                    finderVehicleColor: s.finderVehicleColor || null,
-                    finderVehicleType: s.finderVehicleType || null,
-                    finderVehicleBrand: s.finderVehicleBrand || null,
-                    interestedUserId: s.interestedUserId,
-                    interestedUserName: s.interestedUserName,
-                    interestedUserVehicleColor: s.interestedUserVehicleColor || null,
-                    interestedUserVehicleType: s.interestedUserVehicleType || null,
-                    interestedUserVehicleBrand: s.interestedUserVehicleBrand || null,
-                    interestedUserTitle: s.interestedUserTitle || null,
-                    etaMinutes: s.etaMinutes,
-                    interestExpiresAt: s.interestExpiresAt,
-                    address: s.address || '',
-                    geohash: s.geohash || '',
-                    originSpotId: s.originSpotId || null,
-                    pingMode: s.pingMode || null,
-                    claimState: s.claimState || null,
-                    arrivedAt: s.arrivedAt ?? null,
-                    claimStartedAt: s.claimStartedAt ?? null,
-                    claimGenerationId: s.claimGenerationId ?? null,
-                    ownerLeavingNow: s.ownerLeavingNow || null,
-                    ownerLeavingNowAt: s.ownerLeavingNowAt || null,
-                    claimReminderAt: s.claimReminderAt || null,
-                    claimReminderSentAt: s.claimReminderSentAt || null,
-                    claimAutoReleaseAt: s.claimAutoReleaseAt || null,
-                    claimAutoReleasedAt: s.claimAutoReleasedAt || null,
-                    rawSpot: s
-                }));
-                setFreeSpots(mappedFree);
 
                 const lastViewedStr = localStorage.getItem('lastViewedNotifications');
                 const lastViewedTime = lastViewedStr ? parseInt(lastViewedStr, 10) : 0;
@@ -155,6 +160,29 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
             subscriptionRef.current = null;
         };
     }, [userId]);
+
+    // Claimed Pings the viewer takes part in: their own that a driver claimed, and the one they claimed.
+    useEffect(() => {
+        setClaimedSpots([]);
+        if (!db || !userId) return;
+        const found: Record<string, any[]> = {};
+        const unsubscribes = ['finderId', 'interestedUserId'].map(field => onSnapshot(
+            query(collection(db, 'spots'), where(field, '==', userId), where('status', '==', 'interested')),
+            (snapshot) => {
+                found[field] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                setClaimedSpots(Object.values(found).flat());
+            },
+            (err) => console.warn("Claimed spots listener error:", err),
+        ));
+        return () => unsubscribes.forEach(unsubscribe => unsubscribe());
+    }, [userId]);
+
+    useEffect(() => {
+        const byId = new Map<string, any>([...regionSpots, ...claimedSpots].map(spot => [spot.id, spot]));
+        const spots = filterVisibleSpots(Array.from(byId.values()), userId, undefined, Date.now());
+        setActiveSpots(spots);
+        setFreeSpots(spots.map(toMapItem));
+    }, [regionSpots, claimedSpots, userId]);
 
     // Recomputes the bounded region whenever the already-debounced
     // searchCenter/filterRadiusMiles change (StreetParkingView debounces

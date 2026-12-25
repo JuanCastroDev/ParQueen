@@ -302,3 +302,32 @@ describe('useSpotData two-way block list', () => {
         expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
     });
 });
+
+describe('useSpotData claimed Pings', () => {
+    beforeEach(() => {
+        listenersByRangeKey.clear();
+        localStorage.clear();
+    });
+
+    it('draws the Ping the viewer claimed from the participant queries, once', async () => {
+        const center: [number, number] = [-73.9840, 40.7549];
+        let latest: any = null;
+        function Harness() {
+            latest = useSpotData({ userId: 'me', blockedUsers: [], searchCenter: center, showFree: true, showPaid: false, filterRadiusMiles: 2 });
+            return null;
+        }
+        await act(async () => { TestRenderer.create(React.createElement(Harness)); });
+        await act(async () => {
+            buildGeoQueryRanges(center[1], center[0], 2).forEach(r => emit(`${r.start}:${r.end}`, []));
+        });
+        const claimed = fakeSpot('mineClaimed', center[1], center[0], 'dr5regy1');
+        const data = { ...claimed.data, status: 'interested', interestedUserId: 'me' };
+        // The participant queries carry no geohash bounds, so the mock keys them together.
+        await act(async () => { emit('undefined:undefined', [{ id: claimed.id, data }]); });
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['mineClaimed']);
+        expect(latest.activeSpots.map((it: any) => it.id)).toEqual(['mineClaimed']);
+
+        await act(async () => { emit('undefined:undefined', []); });
+        expect(latest.freeSpots).toEqual([]);
+    });
+});

@@ -89,7 +89,7 @@ export function AvailableDetails({
             <Person
                 name={spot.finderName}
                 sub={personSub(spot)}
-                onMessage={() => onMessageUser(spot.finderId, messageContext(spot))}
+                onMessage={() => onMessageUser(spot.finderId, messageContext(spot), spot.id)}
             />
 
             {error && <ErrorNote>{error}</ErrorNote>}

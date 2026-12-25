@@ -2,9 +2,10 @@
 
 // BC-01 against the Firestore and Functions emulators.
 const { initializeApp, getApps } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const { syncPublicProfile } = require('./publicProfile');
+const { RETIRED_FIELDS, retirePrivateRootFields } = require('./privateRootFields');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -46,5 +47,51 @@ describe('public profile', () => {
     await expect.poll(async () => (await profile(uid))?.displayName, poll).toBe('Second');
     await db.doc(`users/${uid}`).delete();
     await expect.poll(() => profile(uid), poll).toBeUndefined();
+  });
+});
+
+// PQ447-03.
+describe('retiring private root fields', () => {
+  const data = async (path) => (await db.doc(path).get()).data();
+
+  it('reports without writing, then moves each value once; a value already moved wins', async () => {
+    const uid = nextUid();
+    const seenAt = Timestamp.now();
+    const root = {
+      username: 'ada', crowns: 3, email: 'old@example.com', phone: '+15550000000', _placeholderPw: 'x',
+      dob: '1990-01-01', gender: 'f', fcmToken: 'token', lang: 'es', notificationRadius: 900,
+      blockedUsers: ['someone'], lastGeohash: 'dr5ru', lastGeohashUpdatedAt: seenAt,
+      reportCount: 0, moderationStatus: 'active',
+    };
+    await db.doc(`users/${uid}`).set(root);
+    await db.doc(`users/${uid}/private/account`).set({ email: 'new@example.com' });
+
+    expect((await retirePrivateRootFields(db, uid)).outcome).toBe('would-migrate');
+    expect(await data(`users/${uid}`)).toEqual(root);
+
+    expect((await retirePrivateRootFields(db, uid, { apply: true })).outcome).toBe('migrated');
+    expect(await data(`users/${uid}`)).toEqual({ username: 'ada', crowns: 3 });
+    expect(await data(`users/${uid}/private/account`)).toEqual({ email: 'new@example.com', reportCount: 0, moderationStatus: 'active' });
+    expect(await data(`users/${uid}/private/profile`)).toEqual({ dob: '1990-01-01', gender: 'f' });
+    // Out-of-range radius is dropped: the owner's next preferences write must still pass the rules.
+    expect(await data(`users/${uid}/private/preferences`)).toEqual({ fcmToken: 'token', lang: 'es' });
+    expect(await data(`users/${uid}/private/social`)).toEqual({ blockedUsers: ['someone'] });
+    expect(await data(`userLocations/${uid}`)).toEqual({ lastGeohash: 'dr5ru', lastGeohashUpdatedAt: seenAt });
+    expect((await retirePrivateRootFields(db, uid, { apply: true })).outcome).toBe('clean');
+    expect(RETIRED_FIELDS).toEqual(expect.arrayContaining(Object.keys(root).filter((key) => !['username', 'crowns'].includes(key))));
+  });
+
+  it('moves legacy suspension details as one set and leaves a fenced account alone', async () => {
+    const uid = nextUid();
+    await db.doc(`users/${uid}`).set({ status: 'Suspended', suspendedBy: 'admin', suspensionReason: 'reason' });
+    await retirePrivateRootFields(db, uid, { apply: true });
+    expect(await data(`users/${uid}`)).toEqual({ status: 'Suspended' });
+    expect(await data(`users/${uid}/private/moderation`)).toEqual({ suspendedBy: 'admin', suspensionReason: 'reason' });
+
+    const fenced = nextUid();
+    await db.doc(`users/${fenced}`).set({ email: 'x@example.com' });
+    await db.doc(`accountLifecycle/${fenced}`).set({ decision: 'delete' });
+    expect((await retirePrivateRootFields(db, fenced, { apply: true })).outcome).toBe('skipped');
+    expect(await data(`users/${fenced}/private/account`)).toBeUndefined();
   });
 });
