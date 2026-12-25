@@ -63,6 +63,7 @@ function orderedCurbs(confirmation: SideConfirmation): readonly [Curb, Curb] | n
   if (left && right) return [left, right];
   if (confirmation.orientation.axis === 'east-west') return pair(facing('North'), facing('South'));
   if (confirmation.orientation.axis === 'north-south') return pair(facing('West'), facing('East'));
+  if (confirmation.orientation.axis !== 'oblique') return null;
   const bearing = confirmation.orientation.bearingDegrees;
   const sides = sidesForBearing(bearing);
   if (!sides || confirmation.curbs.some(curb => !curbScreenPosition(bearing, curb.cardinal))) return null;

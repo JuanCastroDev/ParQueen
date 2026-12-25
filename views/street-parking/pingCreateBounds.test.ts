@@ -5,6 +5,7 @@ import {
     PING_SCHEDULE_HORIZON_MS,
     PingCreateRejected,
     advancePingRate,
+    departureProblem,
     isPingLifetimeWithinBounds,
     isReportedAtWithinHorizon,
 } from './pingCreateBounds';
@@ -79,4 +80,21 @@ describe('advancePingRate', () => {
         expect(state.spotIds).toHaveLength(5);
         expect(() => advancePingRate(state, 'another-origin', NOW + 50)).toThrow(PingCreateRejected);
     });
+});
+
+describe('departureProblem', () => {
+  const now = 1_800_000_000_000;
+  const later = (ms: number) => departureProblem({ mode: 'later', at: new Date(now + ms) }, now);
+
+  it('never reads a missing time as now', () => {
+    expect(departureProblem({ mode: 'now' }, now)).toBeNull();
+    expect(departureProblem({ mode: 'later', at: null }, now)).toBe('none');
+  });
+
+  it('rejects a passed time and one beyond 12 hours', () => {
+    expect(later(0)).toBe('past');
+    expect(later(60_000)).toBeNull();
+    expect(later(PING_SCHEDULE_HORIZON_MS)).toBeNull();
+    expect(later(PING_SCHEDULE_HORIZON_MS + 1)).toBe('horizon');
+  });
 });

@@ -110,8 +110,21 @@ export function pingView(ping: Record<string, any>, nowMs = Date.now()): PingVie
   };
 }
 
+/** A Ping's start time, when it is still ahead. Prefills an edit. */
+export function scheduledDeparture(ping: { reportedAt?: unknown }, nowMs = Date.now()): { mode: 'later'; at: Date } | null {
+  const startsAt = timestampToMillis(ping.reportedAt as Parameters<typeof timestampToMillis>[0]);
+  return startsAt > nowMs ? { mode: 'later', at: new Date(startsAt) } : null;
+}
+
 export function linkedPingView(linkedPingId: string | null | undefined, read: OwnPingRead, nowMs = Date.now()): PingView {
   if (!linkedPingId) return NO_PING;
   if (read.kind === 'found') return pingView(read.ping, nowMs);
   return { ...NO_PING, phase: read.kind === 'missing' ? 'ended' : 'unknown' };
+}
+
+/** What saving a new time does to the Ping this session has now. */
+export function changeEffectFor(view: PingView): 'keeps_until_saved' | 'cancels_claim' | 'ended' | 'none' {
+  if (view.phase === null) return 'none';
+  if (view.phase === 'claimed') return 'cancels_claim';
+  return view.phase === 'ended' ? 'ended' : 'keeps_until_saved';
 }

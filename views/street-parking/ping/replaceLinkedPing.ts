@@ -1,6 +1,6 @@
 import type { FinderCancelOutcome } from '../finderCancelSpot';
 import { PingCreateRejected } from '../pingCreateBounds';
-import { pingWasRemoved } from './pingCancelOutcome';
+import { cancelErrorCopyKey, cancelOutcomeCopyKey, pingWasRemoved } from './pingCancelOutcome';
 import { pingSharePhase, type OwnPing, type OwnPingRead } from './linkedPing';
 
 /**
@@ -100,5 +100,22 @@ export async function replaceLinkedPing(deps: ReplaceLinkedPingDeps): Promise<Re
       if (after?.kind === 'found' && pingSharePhase(after.ping, now()) === 'claimed') return { kind: 'claim_changed' };
     }
     return failed(error);
+  }
+}
+
+/** The message for a change that did not save. */
+export function replaceProblemCopy(
+  outcome: Exclude<ReplaceLinkedPingOutcome, { kind: 'replaced' }>,
+): { key: string; params?: Record<string, number> } {
+  switch (outcome.kind) {
+    case 'claim_changed': return { key: 'ping_flow.change_claimed_now' };
+    case 'rejected':
+      if (outcome.error.reason === 'rate') return { key: 'ping_errors.rate_limit', params: { min: outcome.error.minutesLeft ?? 1 } };
+      return { key: outcome.error.reason === 'horizon' ? 'ping_errors.horizon' : 'ping_flow.change_failed' };
+    case 'cancel_refused': return { key: cancelOutcomeCopyKey(outcome.outcome) ?? 'ping_flow.cancel_failed' };
+    case 'cancel_failed': return { key: cancelErrorCopyKey(outcome.error) };
+    case 'failed': return { key: 'ping_flow.change_failed' };
+    case 'unconfirmed': return { key: 'ping_flow.change_unknown' };
+    case 'removed_not_replaced': return { key: 'ping_flow.change_removed' };
   }
 }

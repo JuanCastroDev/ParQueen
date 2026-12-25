@@ -46,11 +46,12 @@ const cancelButton = (view: TestRenderer.ReactTestRenderer) => view.root.findByP
 const choicesIn = (view: TestRenderer.ReactTestRenderer) => view.root.findAll(node =>
   node.type === 'button' && node.props.role === 'radio');
 const mount = (props: Partial<React.ComponentProps<typeof CurbSideCrossSection>> = {}) => {
-  const all = { confirmation, onSelect: vi.fn(), onCancel: vi.fn(), loading: false, allowDiagonalCurbDrawing: true, ...props };
+  const onSelect = vi.fn<(candidateToken: string) => void>();
+  const all = { confirmation, onSelect, onCancel: vi.fn(), loading: false, allowDiagonalCurbDrawing: true, ...props };
   let view!: TestRenderer.ReactTestRenderer;
   act(() => { view = TestRenderer.create(<CurbSideCrossSection {...all} />); });
   return {
-    view, ...all,
+    view, ...all, onSelect,
     update: (next: Partial<React.ComponentProps<typeof CurbSideCrossSection>>) =>
       act(() => { view.update(<CurbSideCrossSection {...all} {...next} />); }),
   };

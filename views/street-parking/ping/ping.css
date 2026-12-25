@@ -394,8 +394,8 @@ html.dark .pq-ping .p2-ampm button[aria-checked="true"] { color: #0b1527; }
 }
 .pq-ping .p2-curb-btn > * { pointer-events: none; }
 .pq-ping .p2-street.is-horizontal .p2-curb-btn { left: 0; right: 0; height: calc(78 / 228 * 100%); }
-.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-top { top: 0; border-radius: 16px 16px 4px 4px; align-items: flex-start; padding-top: 7px; }
-.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-bottom { bottom: 0; border-radius: 4px 4px 16px 16px; align-items: flex-end; padding-bottom: 7px; }
+.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-top { top: 0; border-radius: 16px 16px 4px 4px; align-items: flex-start; padding-top: 5px; }
+.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-bottom { bottom: 0; border-radius: 4px 4px 16px 16px; align-items: flex-end; padding-bottom: 5px; }
 .pq-ping .p2-street.is-vertical .p2-curb-btn { top: 0; bottom: 0; width: calc(120 / 320 * 100%); align-items: center; }
 .pq-ping .p2-street.is-vertical .p2-curb-btn.is-left { left: 0; border-radius: 16px 4px 4px 16px; }
 .pq-ping .p2-street.is-vertical .p2-curb-btn.is-right { right: 0; border-radius: 4px 16px 16px 4px; }
@@ -431,6 +431,10 @@ html.dark .pq-ping .p2-ampm button[aria-checked="true"] { color: #0b1527; }
   background: var(--p2-sheet); border: 1.5px solid var(--p2-line-strong); box-shadow: 0 4px 12px -6px rgba(0, 0, 0, .4); z-index: 2;
 }
 .pq-ping .p2-curb-pin[aria-pressed="true"] { border-color: var(--p2-accent); }
+/* The pin is the chip here: a second frame inside it pushed near-vertical pairs off a 320px screen. */
+.pq-ping .p3-curb-pin { padding: 0 10px 0 8px; }
+.pq-ping .p3-curb-pin .p2-curb-chip, .pq-ping .p3-curb-pin .p2-curb-chip.is-selected {
+  min-height: 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
 
 .pq-ping .p2-notsure { display: flex; flex-direction: column; align-items: center; margin-top: 6px; }
 .pq-ping .p2-notsure .p2-fine { margin-top: -6px; text-align: center; }
