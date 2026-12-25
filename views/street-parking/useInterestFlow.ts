@@ -33,7 +33,7 @@ import {
 import { ALREADY_CLAIMED_MESSAGE, markClaimArrived } from './activeIncomingClaim';
 import { commitClaimToHeading } from './commitToHeading';
 import { reservedUntilMs } from './pingMarkerPlan';
-import { ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
+import { notifyOwnerLeaving, ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
 import { ft } from './finder/format';
 import type { EndedClaim } from './finder/DriverSheets';
 import { reportClaimFailure, reportClaimCancelFailure } from './claimFailureReporting';
@@ -1305,14 +1305,13 @@ export function useInterestFlow({
             }
             if (!spot.interestedUserId) return;
             // The Ping is updated. A lost notice must not read as a failed update.
-            await addDoc(collection(db, 'spotNotifications'), {
+            await notifyOwnerLeaving(db, {
                 spotId: spot.id,
                 senderId: user.id,
+                senderName: user.username || user.fullName,
                 targetUserId: spot.interestedUserId,
-                type: 'owner_leaving_now',
-                message: `${user.username || user.fullName || 'The driver'} is leaving now — time to head over`,
-                createdAt: Timestamp.now(),
-            }).catch((error) => captureClientException(error, { component: 'ownerLeaveNow' }));
+                onLost: (error) => captureClientException(error, { component: 'ownerLeaveNow' }),
+            });
         } finally {
             ownerLeaveRef.current = false;
         }

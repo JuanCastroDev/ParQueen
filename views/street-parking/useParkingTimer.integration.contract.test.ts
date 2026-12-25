@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 const map = readFileSync('views/StreetParkingView.tsx', 'utf8');
 const scanner = readFileSync('views/sign-scanner/SignScannerView.tsx', 'utf8');
+const reminders = readFileSync('views/street-parking/ping/ParkingReminders.tsx', 'utf8');
 
 describe('parking timer integration contract', () => {
   it('derives the timer chip from live hook state, so expiry restores the contextual chip', () => {
@@ -19,7 +20,8 @@ describe('parking timer integration contract', () => {
   });
 
   it('keeps the existing management actions and the Sign Scanner contract', () => {
-    expect(map).toContain('onClick={parkingTimer.clearTimer}');
+    expect(map).toContain('onClearTimer: parkingTimer.clearTimer');
+    expect(reminders).toContain('onClick={onClearTimer}');
     expect(map).toMatch(/parkingTimer\.startTimer\(/);
     // Scanner reminders are independent phone notifications and never take over the parking timer.
     expect(scanner).not.toContain('useParkingTimer');
@@ -48,6 +50,7 @@ describe('End Parking Session cancels the global reminder', () => {
     const body = map.slice(start, map.indexOf('\n    };', start));
     expect(body).toContain('parkingTimer.cancelCurrentReminder();');
     expect(body).not.toContain('parkingTimer.clearTimer');
-    expect(map).toContain('onClick={parkingTimer.clearTimer}');
+    expect(map).toContain('onClearTimer: parkingTimer.clearTimer');
+    expect(reminders).toContain('onClick={onClearTimer}');
   });
 });

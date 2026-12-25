@@ -1,4 +1,4 @@
-import { doc, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { decideOwnerLeaveNow, ownerLeaveReleaseMs, type OwnerLeaveNowDecision } from '../../utils/commitToHeadingDecision';
 
 export type OwnerLeaveNowResult = 'left' | Exclude<OwnerLeaveNowDecision, 'leave'>;
@@ -36,4 +36,22 @@ export async function ownerLeaveNow(
     });
     return 'left';
   });
+}
+
+/** Tells the claiming driver. The Ping is already updated, so a lost notice is reported, not thrown. */
+export async function notifyOwnerLeaving(db: any, input: {
+  spotId: string;
+  senderId: string;
+  senderName?: string | null;
+  targetUserId: string;
+  onLost: (error: unknown) => void;
+}): Promise<void> {
+  await addDoc(collection(db, 'spotNotifications'), {
+    spotId: input.spotId,
+    senderId: input.senderId,
+    targetUserId: input.targetUserId,
+    type: 'owner_leaving_now',
+    message: `${input.senderName || 'The driver'} is leaving now — time to head over`,
+    createdAt: Timestamp.now(),
+  }).catch(input.onLost);
 }

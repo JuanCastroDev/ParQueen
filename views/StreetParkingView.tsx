@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AppView } from '../types';
-import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2 } from 'lucide-react';
+import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { db } from '../firebase';
 import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, serverTimestamp, limit } from 'firebase/firestore';
 import { auth } from '../firebaseConfig';
@@ -84,7 +84,7 @@ import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
 import { ClaimEnded } from './street-parking/finder/DriverSheets';
 import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
-import { StreetIntelligenceCard, StreetIntelligenceUnavailableCard } from './street-parking/StreetIntelligenceCard';
+import { StreetIntelligenceCard } from './street-parking/StreetIntelligenceCard';
 import { VisualCurbSelector } from './street-parking/VisualCurbSelector';
 import { CurbSideCrossSection } from './street-parking/CurbSideCrossSection';
 import { QaCurbFieldTest } from './street-parking/QaCurbFieldTest';
@@ -97,10 +97,10 @@ import {
 } from '../utils/savedSpot';
 import { useSavedSpotSession } from '../hooks/useSavedSpotSession';
 import { publishMyCarPing } from './street-parking/myCarPingPublish';
-import { GlassDatePicker } from './street-parking/GlassDatePicker';
-import { localDateStr } from './street-parking/dateUtils';
+import { notifyOwnerLeaving, ownerLeaveNow } from './street-parking/ownerLeaveNow';
 import { PingCreateSheet } from './street-parking/ping/PingCreateSheet';
 import { PingCelebration } from './street-parking/ping/PingCelebration';
+import { ParkingSessionSheet } from './street-parking/ping/ParkingSessionSheet';
 import { changeEffectFor, linkedPingView, readOwnPing, useOwnPing } from './street-parking/ping/linkedPing';
 import { cancelErrorCopyKey, cancelOutcomeCopyKey, cancelOwnPing, confirmedPing } from './street-parking/ping/pingCancelOutcome';
 import { replaceLinkedPing, replaceProblemCopy, type ReplaceLinkedPingOutcome } from './street-parking/ping/replaceLinkedPing';
@@ -178,7 +178,6 @@ export const MapView: React.FC<MapViewProps> = ({
     const allowLocationTrackingRef = useRef(allowLocationTracking);
 
     const [selectedItem, setSelectedItem] = useState<any | null>(null);
-    const [selectedItemManageMode, setSelectedItemManageMode] = useState(false);
     const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
     // A new Ping uses one frozen foreground fix for both the displayed address and
     // the eventual spot write. Continuous GPS updates must not make the sheet
@@ -232,7 +231,6 @@ export const MapView: React.FC<MapViewProps> = ({
     const [deletePingError, setDeletePingError] = useState<string | null>(null);
     const deletePingInFlightRef = useRef(false);
     const deletePingTargetRef = useRef<any | null>(null);
-    const deletePingCancelRef = useRef<HTMLButtonElement>(null);
     const unverifiedTitleRef = useRef<HTMLParagraphElement>(null);
     const [isSpotModalOpen, setSpotModalOpen] = useState(false);
     const [spotAddress, setSpotAddress] = useState<string>(() => t('my_car.resolving_address'));
@@ -332,7 +330,6 @@ export const MapView: React.FC<MapViewProps> = ({
     useEffect(() => {
         if (selectedItem && derivePingLifecycle(selectedItem, nowMs, user?.id).expired) {
             setSelectedItem(null);
-            setSelectedItemManageMode(false);
             setSpotDetailsBackStack(null);
         }
         setStackGroup(current => {
@@ -436,20 +433,6 @@ export const MapView: React.FC<MapViewProps> = ({
         if (savedSpot) setShowSessionSheet(true);
     }, [pendingMyCarOpen, savedSpot, onPendingMyCarConsumed]);
     const [parkedDuration, setParkedDuration] = useState('');
-    const [showCustomReminder, setShowCustomReminder] = useState(false);
-    const [showRemindPanel, setShowRemindPanel] = useState(false);
-    const [reminderAmPm, setReminderAmPm] = useState<'AM' | 'PM'>(new Date().getHours() < 12 ? 'AM' : 'PM');
-    const [reminderHour, setReminderHour] = useState('');
-    const [reminderMinute, setReminderMinute] = useState('');
-    const [reminderDate, setReminderDate] = useState(() => localDateStr());
-    const reminderMinuteRef = useRef<HTMLInputElement>(null);
-    const reminderSlots = useMemo(() => {
-        const now = new Date();
-        const start = new Date(now);
-        const rem = start.getMinutes() % 30;
-        start.setMinutes(start.getMinutes() + (rem === 0 ? 30 : 30 - rem), 0, 0);
-        return Array.from({ length: 10 }, (_, i) => new Date(start.getTime() + i * 30 * 60000));
-    }, [showCustomReminder]); // recalculate each time picker opens
     const parkedSheetSetterRef = useRef<(() => void) | null>(null);
     parkedSheetSetterRef.current = () => setShowSessionSheet(true);
     // Tracks whether SpotModal was opened from the departure flow —
@@ -468,7 +451,7 @@ export const MapView: React.FC<MapViewProps> = ({
     // Post-save offer: shown after saveMySpot() succeeds
     const [showPostSaveOffer, setShowPostSaveOffer] = useState(false);
     // Where the departure sheet was opened from: sharing the parked car, or a new time for its Ping.
-    const [departureSheetOrigin, setDepartureSheetOrigin] = useState<'session' | 'post_save' | 'change_time'>('session');
+    const [departureSheetOrigin, setDepartureSheetOrigin] = useState<'session' | 'post_save' | 'change_time' | 'share_again'>('session');
     const changeInFlightRef = useRef(false);
     // A replacement whose commit was not confirmed. A retry looks for it before writing another.
     const unconfirmedReplacementRef = useRef<string | null>(null);
@@ -1367,10 +1350,6 @@ export const MapView: React.FC<MapViewProps> = ({
         parkingTimer.cancelCurrentReminder();
         setShowSessionSheet(false);
         setShowDepartureSheet(false);
-        setShowCustomReminder(false);
-        setReminderHour('');
-        setReminderMinute('');
-        setReminderAmPm(new Date().getHours() < 12 ? 'AM' : 'PM');
         if (lastParkedMarkerRef.current) {
             lastParkedMarkerRef.current.remove();
             lastParkedMarkerRef.current = null;
@@ -1452,6 +1431,13 @@ export const MapView: React.FC<MapViewProps> = ({
     }, [discoverablePings, userLocation, nowMs]);
 
 
+
+    // A Stop sharing question never carries over to another Ping or a reopened sheet.
+    useEffect(() => {
+        if (deletePingInFlightRef.current) return;
+        setShowDeleteConfirm(false);
+        setDeletePingError(null);
+    }, [selectedItem?.id]);
 
     // Reset remove-car confirmation state whenever the session sheet closes
     useEffect(() => {
@@ -1802,8 +1788,8 @@ export const MapView: React.FC<MapViewProps> = ({
         unconfirmedReplacementRef.current = null;
     }, [showDepartureSheet]);
 
-    // The linked Ping's own state, read only while a new time is being chosen for it.
-    const ownPing = useOwnPing(db, user?.id, showDepartureSheet ? savedSpot?.linkedPingId : null);
+    // The linked Ping's own state, read only while the session or its departure sheet shows it.
+    const ownPing = useOwnPing(db, user?.id, showSessionSheet || showDepartureSheet ? savedSpot?.linkedPingId : null);
 
     // --- Handlers ---
 
@@ -2350,7 +2336,7 @@ export const MapView: React.FC<MapViewProps> = ({
         endSession();
     };
 
-    const openDepartureSheet = (origin: 'session' | 'post_save' | 'change_time') => {
+    const openDepartureSheet = (origin: 'session' | 'post_save' | 'change_time' | 'share_again') => {
         setLinkedPingError(null);
         setDepartureSheetOrigin(origin);
         setShowSessionSheet(false);
@@ -2511,11 +2497,21 @@ export const MapView: React.FC<MapViewProps> = ({
             }
             const data = snap.data() || {};
             if (data.status === 'interested' || data.status === 'occupied' || data.interestedUserId) {
-                await updateDoc(doc(db, 'spots', pingId), {
-                    ownerLeavingNow: true,
-                    ownerLeavingNowAt: Timestamp.now(),
-                    claimAutoReleaseAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
-                });
+                const claim = { claimerUid: data.interestedUserId, claimGenerationId: data.claimGenerationId };
+                const result = await ownerLeaveNow(db, { spotId: pingId, ...claim, ownerUid: user.id });
+                if (result === 'rejected') {
+                    setLinkedPingError(t('my_car.update_error'));
+                    return;
+                }
+                if (result === 'left' && data.interestedUserId) {
+                    await notifyOwnerLeaving(db, {
+                        spotId: pingId,
+                        senderId: user.id,
+                        senderName: user.username || user.fullName,
+                        targetUserId: data.interestedUserId,
+                        onLost: (error) => console.warn('Leaving now notice failed:', (error as { code?: string })?.code ?? 'unknown'),
+                    });
+                }
                 return;
             }
             const reportedAt = Timestamp.now();
@@ -2565,7 +2561,6 @@ export const MapView: React.FC<MapViewProps> = ({
         }
         if (myPing) {
             setSelectedItem(myPing);
-            setSelectedItemManageMode(myPing.status !== 'interested');
             return;
         }
         if (savedSpot) {
@@ -2639,7 +2634,13 @@ export const MapView: React.FC<MapViewProps> = ({
             />
 
             {/* Spot details bottom sheet */}
-            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen} ariaLabel="Spot details" onClose={() => { setSelectedItem(null); setSelectedItemManageMode(false); setSpotDetailsBackStack(null); }} onNestedBack={() => {
+            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen} ariaLabel="Spot details" className={selectedItem && selectedItem.finderId === user?.id ? 'pq-ping' : undefined} locked={isDeletingPing} onClose={() => { setSelectedItem(null); setSpotDetailsBackStack(null); }} onNestedBack={() => {
+                if (showDeleteConfirm && !isDeletingPing) {
+                    setShowDeleteConfirm(false);
+                    setDeletePingError(null);
+                    deletePingTargetRef.current = null;
+                    return true;
+                }
                 if (!spotDetailsBackStack) return false;
                 setSelectedItem(null);
                 setStackGroup(spotDetailsBackStack);
@@ -2663,6 +2664,13 @@ export const MapView: React.FC<MapViewProps> = ({
                     onOwnerLeaveNow={() => interestFlow.handleOwnerLeaveNow()}
                     onEditSpot={(spot) => { setSelectedItem(spot); setSpotModalOpen(true); }}
                     onDeletePing={handleDeletePing}
+                    ownStop={{
+                        open: showDeleteConfirm,
+                        busy: isDeletingPing,
+                        error: deletePingError,
+                        onKeep: () => { setShowDeleteConfirm(false); setDeletePingError(null); deletePingTargetRef.current = null; },
+                        onConfirm: () => { void doDeletePing(); },
+                    }}
                     onArrival={interestFlow.handleArrival}
                     onCancelByFinder={interestFlow.handleCancelByFinder}
                     onCancelByClaimer={interestFlow.handleCancelByClaimer}
@@ -2677,7 +2685,6 @@ export const MapView: React.FC<MapViewProps> = ({
                     onRetryArrivalLocation={() => { void retryArrivalLocation(); }}
                     arrivalLocationRetrying={arrivalLocationRetrying}
                     maxEtaMinutes={interestFlow.MAX_ETA_MINUTES}
-                    manageMode={selectedItemManageMode}
                     nowMs={nowMs}
                 />
             </BottomSheet>
@@ -2690,59 +2697,44 @@ export const MapView: React.FC<MapViewProps> = ({
             </BottomSheet>
 
             {/* Active Ping, or a private saved location that has no Ping yet. */}
-            <BottomSheet isOpen={showSessionSheet} ariaLabel={savedSpot?.linkedPingId ? t('active_ping.sheet_label') : t('active_ping.legacy_sheet_label')} onClose={() => { setShowSessionSheet(false); setShowCustomReminder(false); setShowRemindPanel(false); }}>
+            <BottomSheet isOpen={showSessionSheet} className="pq-ping" locked={removeCarLoading} ariaLabel={savedSpot?.linkedPingId ? t('active_ping.sheet_label') : t('active_ping.legacy_sheet_label')} onClose={() => setShowSessionSheet(false)} onNestedBack={() => {
+                if (!showRemoveCarConfirm) return false;
+                setShowRemoveCarConfirm(false);
+                setLinkedPingError(null);
+                return true;
+            }}>
                 {savedSpot && (
-                    <div className="pq-mycar" data-parking-session={savedSpot.linkedPingId ? 'active-ping' : 'legacy'}>
-                        <section className="pq-mycar-hero" aria-label={savedSpot.linkedPingId ? t('active_ping.sheet_label') : t('active_ping.legacy_sheet_label')}>
-                            <div className="pq-mycar-hero-icon">
-                                <VehicleIcon type={user?.vehicleType} color={user?.vehicleColor} size={22} />
-                            </div>
-                            <div className="pq-mycar-hero-body">
-                                <p className="pq-mycar-hero-kicker">{savedSpot.linkedPingId ? t('active_ping.kicker') : t('active_ping.saved_parking')}</p>
-                                {savedSpot.address && (
-                                    <p className="pq-mycar-hero-address">{savedSpot.address}</p>
-                                )}
-                                {parkedIdentity?.street && (
-                                    <p className="pq-mycar-hero-address">{t('active_ping.street')}: {parkedIdentity.street}</p>
-                                )}
-                                {parkedIdentity?.curbSide && (
-                                    <p className="pq-mycar-hero-status">{t('active_ping.curb_side')}: {parkedIdentity.curbSide}</p>
-                                )}
-                                <p className="pq-mycar-hero-status">{parkedDuration || t('my_car.just_parked')}</p>
-                                {isNearSavedSpot && (
-                                    <p className="pq-mycar-hero-status">{t('my_car.youve_arrived')}</p>
-                                )}
-                            </div>
-                            <button
-                                onClick={() => {
-                                    if (!mapRef.current || !userLocation) return;
-                                    const dest: [number, number] = [savedSpot.lng, savedSpot.lat];
-                                    activeRouteDestinationRef.current = dest;
-                                    drawRoute(mapRef.current, userLocation, dest, { profile: 'walking' });
-                                    mapRef.current.flyTo({ center: dest, zoom: 16 });
-                                    setShowSessionSheet(false);
-                                }}
-                                aria-label={t('my_car.navigate')}
-                                className="pq-mycar-nav"
-                            >
-                                <Navigation size={14} />
-                                <span>{t('ping_flow.navigate')}</span>
-                            </button>
-                        </section>
-
-                        {!savedSpot.linkedPingId && (
-                            <p className="pq-mycar-ping-hint" style={{ order: 1 }}>{t('active_ping.legacy_note')}</p>
-                        )}
-
-                        {/* Street intelligence stays inside the Ping and never covers the actions above it. */}
-                        <section className="pq-mycar-safety" style={{ order: 3 }} aria-label="Street intelligence" aria-busy={savedSpot.curbResolutionStatus === 'resolving'}>
-                        {savedSpot.curbResolutionStatus === 'resolving' ? (
-                            <div className="pq-mycar-intel-unavailable" role="status" aria-live="polite">
-                                <p className="pq-mycar-intel-reason">{t(streetIntelClientFeatures
-                                    ? (curbLookupStage === 'location' ? 'street_intel.getting_location' : 'street_intel.identifying_curb')
-                                    : 'street_intel.verifying_curb')}</p>
-                            </div>
-                        ) : savedSpot.curbResolutionStatus === 'side_confirmation_required' && savedSpot.curbSideConfirmation ? (
+                    <ParkingSessionSheet
+                        key={`${savedSpot.sessionId}|${savedSpot.linkedPingId ?? ''}`}
+                        vehicleType={user?.vehicleType}
+                        vehicleColor={user?.vehicleColor}
+                        address={savedSpot.address}
+                        street={parkedIdentity?.street ?? null}
+                        curbSide={parkedIdentity?.curbSide ?? null}
+                        parkedFor={parkedDuration}
+                        arrived={isNearSavedSpot}
+                        onNavigate={() => {
+                            if (!mapRef.current || !userLocation) return;
+                            const dest: [number, number] = [savedSpot.lng, savedSpot.lat];
+                            activeRouteDestinationRef.current = dest;
+                            drawRoute(mapRef.current, userLocation, dest, { profile: 'walking' });
+                            mapRef.current.flyTo({ center: dest, zoom: 16 });
+                            setShowSessionSheet(false);
+                        }}
+                        linkedPingId={savedSpot.linkedPingId}
+                        ownPing={ownPing}
+                        share={{
+                            leaving: leavingNowLoading,
+                            error: showRemoveCarConfirm ? null : linkedPingError,
+                            onShareNow: () => { void transitionLinkedPingToLeavingNow(); },
+                            onLeaveNow: () => { void transitionLinkedPingToLeavingNow(); },
+                            onChangeTime: () => openDepartureSheet('change_time'),
+                            onShare: () => openDepartureSheet('session'),
+                            onShareAgain: () => openDepartureSheet('share_again'),
+                        }}
+                        taskPrompt={savedSpot.curbResolutionStatus === 'side_confirmation_required' && savedSpot.curbSideConfirmation ? 'side'
+                            : savedSpot.curbResolutionStatus === 'ambiguous' && savedSpot.curbSelector ? 'street' : null}
+                        task={savedSpot.curbResolutionStatus === 'side_confirmation_required' && savedSpot.curbSideConfirmation ? (
                             <>
                                 {curbSelectionLoading && (
                                     <p className="pq-mycar-intel-reason" role="status" aria-live="polite">
@@ -2775,361 +2767,106 @@ export const MapView: React.FC<MapViewProps> = ({
                                 loading={curbSelectionLoading}
                             />
                             </>
-                        ) : savedSpot.segmentId && savedSpot.segmentStreetName ? (
+                        ) : null}
+                        rulesBusy={savedSpot.curbResolutionStatus === 'resolving' || retryingStreetIntel}
+                        rules={(savedSpot.curbResolutionStatus === 'side_confirmation_required' && savedSpot.curbSideConfirmation)
+                            || (savedSpot.curbResolutionStatus === 'ambiguous' && savedSpot.curbSelector) ? null : (
                             <>
-                            <StreetIntelligenceCard
-                                key={savedSpot.sessionId}
-                                segmentId={savedSpot.segmentId}
-                                parkingSide={savedSpot.parkingSide}
-                                streetName={savedSpot.segmentStreetName}
-                                sideConfidence={savedSpot.sideConfidence ?? 'unknown'}
-                                confirmedParkingSide={savedSpot.confirmedParkingSide ?? null}
-                                drivingSide={savedSpot.drivingSide ?? null}
-                                resolvedPublicRules={savedSpot.publicRules ?? null}
-                                resolvedRegulationStatus={savedSpot.regulationStatus ?? null}
-                                meterAvailability={savedSpot.meterAvailability ?? null}
-                                onConfirmSide={handleConfirmSide}
-                                onResult={r => {
-                                    setCleaningAvailable(r.cleaningAvailable);
-                                    setNextCleaningAt(r.nextCleaningAt);
-                                    if (r.cleaningAvailable && r.nextCleaningAt) {
-                                        writeCleaningReminder(r.nextCleaningAt, reminderEnabled, savedSpot.segmentStreetName);
-                                    } else {
-                                        deactivateCleaningReminder();
-                                    }
-                                }}
-                            />
-                            <button
-                                type="button"
-                                onClick={handleRetryStreetIntel}
-                                disabled={retryingStreetIntel}
-                                className="pq-mycar-intel-retry"
-                            >
-                                {retryingStreetIntel ? t('street_intel.trying') : t('street_intel.check_again')}
-                            </button>
-                            </>
-                        ) : savedSpot.streetIntelStatus === 'unavailable' || savedSpot.streetIntelStatus === 'failed' ? (
-                            <div className="pq-mycar-intel-unavailable">
-                                <p className="pq-mycar-intel-reason" style={{ marginBottom: 0 }}>
-                                    {t('street_intel.could_not_verify')}
-                                </p>
-                                <button
-                                    onClick={handleRetryStreetIntel}
-                                    disabled={retryingStreetIntel}
-                                    className="pq-mycar-intel-retry"
-                                >
-                                    {retryingStreetIntel
-                                        ? t('street_intel.trying')
-                                        : savedSpot.streetIntelStatus === 'failed'
-                                        ? t('street_intel.try_again')
-                                        : t('street_intel.check_again')}
-                                </button>
-                            </div>
-                        ) : (
-                            <StreetIntelligenceUnavailableCard />
-                        )}
-                        {parkedRefreshNotice && (
-                            <p className="pq-mycar-intel-reason" role="status">{t('active_ping.fresh_location_required')}</p>
-                        )}
-                        </section>
-
-                        {/* 3 — Reminders */}
-                        <section className="pq-mycar-reminders" style={{ order: 4 }} aria-label={t('my_car.section_reminders')}>
-                        <div className="pq-mycar-section-label">
-                            <span>{t('my_car.section_reminders')}</span>
-                        </div>
-                        <div className="pq-mycar-remind-grid">
-                            <button
-                                onClick={() => {
-                                    if (!cleaningAvailable || !nextCleaningAt) return;
-                                    const next = !reminderEnabled;
-                                    setReminderEnabled(next);
-                                    localStorage.setItem('streetCleaningReminder', String(next));
-                                    if (next) {
-                                        writeCleaningReminder(nextCleaningAt, true, savedSpot.segmentStreetName);
-                                    } else {
-                                        deactivateCleaningReminder();
-                                    }
-                                }}
-                                disabled={!cleaningAvailable || !nextCleaningAt}
-                                aria-pressed={cleaningAvailable && reminderEnabled}
-                                className={`pq-mycar-remind-tile${cleaningAvailable && reminderEnabled ? ' is-on' : ''}`}
-                            >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
-                                <div className="pq-mycar-remind-tile-icon">
-                                    <Bell size={16} />
-                                </div>
-                                <span className="pq-mycar-remind-tile-label">{t('my_car.tile_cleaning')}</span>
-                            </button>
-                            <button
-                                onClick={() => setShowRemindPanel(v => !v)}
-                                aria-expanded={showRemindPanel || !!parkingTimer.timer}
-                                className={`pq-mycar-remind-tile${parkingTimer.timer || showRemindPanel ? ' is-on' : ''}`}
-                            >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
-                                <div className="pq-mycar-remind-tile-icon">
-                                    <Clock size={16} />
-                                </div>
-                                <span className="pq-mycar-remind-tile-label">
-                                    {parkingTimer.timer ? t('my_car.tile_minutes_left', { min: parkingTimer.minutesRemaining }) : t('my_car.tile_move')}
-                                </span>
-                            </button>
-                        </div>
-
-                        {cleaningAvailable && nextCleaningAt && reminderEnabled && (
-                            <p className="pq-mycar-remind-note">
-                                {t('my_car.cleaning_reminder_note')}
-                            </p>
-                        )}
-
-                        {(showRemindPanel || !!parkingTimer.timer) && (
-                            <div className="pq-mycar-remind-panel">
-                                {parkingTimer.timer ? (
-                                    <div className="flex items-center gap-2.5 px-4 py-3">
-                                        <Clock size={14} className="text-[var(--color-info)] shrink-0" />
-                                        <p className="text-xs font-semibold text-[var(--color-info)] flex-1">{t('my_car.min_remaining', { min: parkingTimer.minutesRemaining })}</p>
-                                        <button onClick={parkingTimer.clearTimer} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors">
-                                            <X size={13} />
-                                        </button>
+                                {savedSpot.curbResolutionStatus === 'resolving' ? (
+                                    <div className="p2-rule is-pending" role="status" aria-live="polite">
+                                        <span className="p2-rule-icon"><span className="p2-spinner" aria-hidden="true" /></span>
+                                        <span className="p2-rule-text"><span className="p2-rule-main">{t(streetIntelClientFeatures
+                                            ? (curbLookupStage === 'location' ? 'street_intel.getting_location' : 'street_intel.identifying_curb')
+                                            : 'street_intel.verifying_curb')}</span></span>
                                     </div>
-                                ) : showCustomReminder ? (
-                                    <div>
-                                        <div className="px-4 pt-3 pb-2">
-                                            <p className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-widest mb-1.5">{t('ping_modal.date')}</p>
-                                            <GlassDatePicker
-                                                id="pq-reminder-date"
-                                                value={reminderDate}
-                                                min={localDateStr()}
-                                                onChange={setReminderDate}
-                                            />
-                                        </div>
-                                        <div className="px-4 pb-3">
-                                            <p className="text-[10px] font-bold text-[var(--color-text-secondary)] uppercase tracking-widest mb-1.5">{t('ping_modal.time')}</p>
-                                            <div className="flex items-center gap-2">
-                                                <div className="flex items-center gap-0.5 flex-1 min-w-0">
-                                                    <input
-                                                        type="text"
-                                                        inputMode="numeric"
-                                                        placeholder="12"
-                                                        value={reminderHour}
-                                                        maxLength={2}
-                                                        autoFocus
-                                                        className="w-7 bg-transparent text-sm font-semibold text-[var(--color-text)] text-center focus:outline-none"
-                                                        onFocus={(e) => e.target.select()}
-                                                        onChange={(e) => {
-                                                            const raw = e.target.value.replace(/\D/g, '');
-                                                            if (!raw) { setReminderHour(''); return; }
-                                                            const n = parseInt(raw);
-                                                            if (n > 12) { setReminderHour('12'); reminderMinuteRef.current?.focus(); return; }
-                                                            if (n === 0) { setReminderHour('1'); return; }
-                                                            setReminderHour(raw);
-                                                            if (raw.length === 2 || (raw.length === 1 && n >= 2)) {
-                                                                reminderMinuteRef.current?.focus();
-                                                            }
-                                                        }}
-                                                    />
-                                                    <span className="text-sm font-bold text-[var(--color-text-secondary)] select-none">:</span>
-                                                    <input
-                                                        ref={reminderMinuteRef}
-                                                        type="text"
-                                                        inputMode="numeric"
-                                                        placeholder="00"
-                                                        value={reminderMinute}
-                                                        maxLength={2}
-                                                        className="w-7 bg-transparent text-sm font-semibold text-[var(--color-text)] text-center focus:outline-none"
-                                                        onFocus={(e) => e.target.select()}
-                                                        onChange={(e) => {
-                                                            const raw = e.target.value.replace(/\D/g, '');
-                                                            if (!raw) { setReminderMinute(''); return; }
-                                                            const n = parseInt(raw);
-                                                            if (n > 59) { setReminderMinute('59'); return; }
-                                                            setReminderMinute(raw);
-                                                        }}
-                                                    />
-                                                </div>
-                                                <div className="flex rounded-lg overflow-hidden border border-[var(--color-border)] shrink-0">
-                                                    {(['AM', 'PM'] as const).map(period => (
-                                                        <button key={period} type="button"
-                                                            onClick={() => setReminderAmPm(period)}
-                                                            className={`px-2.5 py-1 text-xs font-bold transition-colors ${
-                                                                reminderAmPm === period
-                                                                    ? 'bg-[var(--color-brand)] text-white'
-                                                                    : 'bg-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]'
-                                                            }`}>
-                                                            {period}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        </div>
-                                        <div className="h-px bg-[var(--color-border)]" />
-                                        <div className="flex divide-x divide-[var(--color-border)]">
-                                            <button onClick={() => setShowCustomReminder(false)}
-                                                className="flex-1 py-3 text-xs font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-colors">
-                                                {t('my_car.cancel')}
-                                            </button>
-                                            <button
-                                                onClick={() => {
-                                                    const hRaw = parseInt(reminderHour) || 12;
-                                                    const m = parseInt(reminderMinute) || 0;
-                                                    let h = hRaw % 12;
-                                                    if (reminderAmPm === 'PM') h += 12;
-                                                    const dateStr = reminderDate || localDateStr();
-                                                    const target = new Date(`${dateStr}T${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`);
-                                                    const minutes = Math.round((target.getTime() - Date.now()) / 60000);
-                                                    if (minutes > 0) {
-                                                        parkingTimer.startTimer(minutes, savedSpot!.address || '', () => setShowSessionSheet(true));
-                                                        setShowCustomReminder(false);
-                                                        setShowRemindPanel(false);
-                                                    }
-                                                }}
-                                                className="flex-1 py-3 text-xs font-bold text-[var(--color-info)] hover:text-[var(--color-accent)] transition-colors">
-                                                {t('my_car.set_reminder')}
+                                ) : savedSpot.segmentId && savedSpot.segmentStreetName ? (
+                                    <>
+                                        <StreetIntelligenceCard
+                                            key={savedSpot.sessionId}
+                                            segmentId={savedSpot.segmentId}
+                                            parkingSide={savedSpot.parkingSide}
+                                            streetName={savedSpot.segmentStreetName}
+                                            sideConfidence={savedSpot.sideConfidence ?? 'unknown'}
+                                            confirmedParkingSide={savedSpot.confirmedParkingSide ?? null}
+                                            drivingSide={savedSpot.drivingSide ?? null}
+                                            resolvedPublicRules={savedSpot.publicRules ?? null}
+                                            resolvedRegulationStatus={savedSpot.regulationStatus ?? null}
+                                            meterAvailability={savedSpot.meterAvailability ?? null}
+                                            onConfirmSide={handleConfirmSide}
+                                            onResult={r => {
+                                                setCleaningAvailable(r.cleaningAvailable);
+                                                setNextCleaningAt(r.nextCleaningAt);
+                                                if (r.cleaningAvailable && r.nextCleaningAt) {
+                                                    writeCleaningReminder(r.nextCleaningAt, reminderEnabled, savedSpot.segmentStreetName);
+                                                } else {
+                                                    deactivateCleaningReminder();
+                                                }
+                                            }}
+                                        />
+                                        <div className="p2-rule-actions">
+                                            <button type="button" className="p2-link" onClick={handleRetryStreetIntel} disabled={retryingStreetIntel}>
+                                                {retryingStreetIntel ? t('street_intel.trying') : t('street_intel.check_again')}
                                             </button>
                                         </div>
-                                    </div>
+                                    </>
                                 ) : (
-                                    <div className="grid grid-cols-4 divide-x divide-[var(--color-border)]">
-                                        {[{ label: '15m', minutes: 15 }, { label: '30m', minutes: 30 }, { label: '1 hr', minutes: 60 }, { label: 'Custom', minutes: -1 }].map(opt => (
-                                            <button key={opt.minutes}
-                                                onClick={() => {
-                                                    if (opt.minutes === -1) { setReminderHour(''); setReminderMinute(''); setReminderDate(localDateStr()); setShowCustomReminder(true); return; }
-                                                    parkingTimer.startTimer(opt.minutes, savedSpot.address || '', () => setShowSessionSheet(true));
-                                                    setShowRemindPanel(false);
-                                                }}
-                                                className="py-3 text-xs font-bold text-[var(--color-text)] hover:bg-white/5 transition-colors text-center">
-                                                {opt.label}
-                                            </button>
-                                        ))}
-                                    </div>
+                                    <>
+                                        <div className="p2-rule is-warn" role="status">
+                                            <span className="p2-rule-icon"><AlertTriangle size={19} strokeWidth={2.3} aria-hidden="true" /></span>
+                                            <span className="p2-rule-text">
+                                                <span className="p2-rule-main">{t('ping_flow.rules_unverified')}</span>
+                                                <span className="p2-rule-sub">{t('street_intel.could_not_verify')}</span>
+                                                <span className="p2-rule-sub">{t('ping_flow.rules_check_signs')}</span>
+                                            </span>
+                                        </div>
+                                        {(savedSpot.streetIntelStatus === 'unavailable' || savedSpot.streetIntelStatus === 'failed') && (
+                                            <div className="p2-rule-actions">
+                                                <button type="button" className="p2-secondary is-compact" onClick={handleRetryStreetIntel} disabled={retryingStreetIntel}>
+                                                    {retryingStreetIntel
+                                                        ? t('street_intel.trying')
+                                                        : savedSpot.streetIntelStatus === 'failed'
+                                                        ? t('street_intel.try_again')
+                                                        : t('street_intel.check_again')}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </>
                                 )}
-                            </div>
-                        )}
-                        </section>
-
-                        {/* 4 — Community + danger zone */}
-                        <section className="pq-mycar-community" style={{ order: 2 }} aria-label={savedSpot.linkedPingId ? t('active_ping.sheet_label') : t('my_car.section_community')}>
-                        <div className="pq-mycar-section-label">
-                            <span>{savedSpot.linkedPingId ? t('active_ping.kicker') : t('my_car.section_community')}</span>
-                        </div>
-                        {savedSpot.linkedPingId ? (() => {
-                            const linkedSpot = spotData.activeSpots.find(s => s.id === savedSpot.linkedPingId);
-                            const depTime = linkedSpot?.reportedAt
-                                ? (typeof linkedSpot.reportedAt.toDate === 'function'
-                                    ? linkedSpot.reportedAt.toDate()
-                                    : new Date(linkedSpot.reportedAt.seconds * 1000))
-                                : null;
-                            const depText = (() => {
-                                if (!depTime || depTime.getTime() <= Date.now() + 60_000)
-                                    return t('my_car.drivers_see_now');
-                                const now = new Date();
-                                const time = depTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                if (depTime.toDateString() === now.toDateString())
-                                    return t('my_car.drivers_see_at', { time });
-                                const tom = new Date(now); tom.setDate(now.getDate() + 1);
-                                if (depTime.toDateString() === tom.toDateString())
-                                    return t('my_car.drivers_see_tomorrow', { time });
-                                return t('my_car.drivers_see_date', { date: depTime.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }), time });
-                            })();
-                            return (
-                                <div className="pq-mycar-ping-active">
-                                    <div className="flex items-center gap-2 mb-1">
-                                        <div className="w-2 h-2 rounded-full bg-[#38bdf8] shrink-0" />
-                                        <p className="text-sm font-bold text-[var(--color-text)]">
-                                            {depTime && depTime.getTime() > Date.now() + 60_000
-                                                ? t('my_car.sharing_at', { time: depTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })
-                                                : t('my_car.spot_shared')}
-                                        </p>
-                                    </div>
-                                    <p className="text-xs text-[var(--color-text-secondary)]">{depText}</p>
-                                    <div className="pq-mycar-ping-actions" data-testid="active-ping-actions">
-                                        <button
-                                            onClick={() => openDepartureSheet('change_time')}
-                                            className="pq-mycar-btn-ghost">
-                                            {t('my_car.change_time')}
-                                        </button>
-                                        <button
-                                            onClick={() => { void transitionLinkedPingToLeavingNow(); }}
-                                            disabled={leavingNowLoading}
-                                            className="pq-mycar-btn-ghost">
-                                            {leavingNowLoading ? t('active_ping.leaving_now_working') : t('ping_modal.leaving_now')}
-                                        </button>
-                                        <button
-                                            onClick={cancelLinkedPing}
-                                            className="pq-mycar-btn-danger">
-                                            {t('my_car.stop_sharing')}
-                                        </button>
-                                    </div>
-                                    {linkedPingError && (
-                                        <p className="mt-2 text-xs text-[var(--color-danger)] font-semibold text-center">{linkedPingError}</p>
-                                    )}
-                                </div>
-                            );
-                        })() : (
-                            <>
-                                <button
-                                    onClick={() => {
-                                        openDepartureSheet('session');
-                                    }}
-                                    className="pq-mycar-ping-cta">
-                                    <Clock size={14} />
-                                    <span className="pq-mycar-ping-cta-label">{t('my_car.ping_when_leaving')}</span>
-                                    <ChevronRight size={14} className="pq-mycar-ping-cta-chevron" aria-hidden="true" />
-                                </button>
-                                <p className="pq-mycar-ping-hint">{t('my_car.community_hint')}</p>
+                                {parkedRefreshNotice && (
+                                    <p className="p2-coverage" role="status">{t('active_ping.fresh_location_required')}</p>
+                                )}
                             </>
                         )}
-                        </section>
-
-                        <section className="pq-mycar-danger" style={{ order: 5 }} aria-label={t('active_ping.end_parking')}>
-                            {!showRemoveCarConfirm ? (
-                                <button
-                                    onClick={() => setShowRemoveCarConfirm(true)}
-                                    className="pq-mycar-danger-trigger">
-                                    {t('active_ping.end_parking')}
-                                </button>
-                            ) : savedSpot?.linkedPingId ? (
-                                <div className="pq-mycar-danger-confirm">
-                                    <p>{t('active_ping.end_parking_body')}</p>
-                                    {linkedPingError && <p className="text-xs text-[var(--color-danger)] text-center font-semibold">{linkedPingError}</p>}
-                                    <div className="pq-mycar-ping-actions">
-                                        <button
-                                            onClick={() => { setShowRemoveCarConfirm(false); setLinkedPingError(null); }}
-                                            className="pq-mycar-btn-ghost">
-                                            {t('my_car.keep_it')}
-                                        </button>
-                                        <button
-                                            onClick={endSession}
-                                            className="pq-mycar-btn-danger">
-                                            {t('active_ping.end_parking')}
-                                        </button>
-                                        <button
-                                            onClick={handleRemoveCar}
-                                            disabled={removeCarLoading}
-                                            className="pq-mycar-btn-ghost">
-                                            {removeCarLoading ? t('my_car.removing') : t('active_ping.end_and_stop')}
-                                        </button>
-                                    </div>
-                                </div>
-                            ) : (
-                                <div className="pq-mycar-danger-confirm">
-                                    <p>{t('my_car.remove_confirm')}</p>
-                                    <div className="pq-mycar-ping-actions">
-                                        <button
-                                            onClick={() => setShowRemoveCarConfirm(false)}
-                                            className="pq-mycar-btn-ghost">
-                                            {t('my_car.keep_it')}
-                                        </button>
-                                        <button
-                                            onClick={endSession}
-                                            className="pq-mycar-btn-danger">
-                                            {t('my_car.remove')}
-                                        </button>
-                                    </div>
-                                </div>
-                            )}
-                        </section>
-                    </div>
+                        reminders={{
+                            cleaningAvailable,
+                            nextCleaningAt,
+                            reminderEnabled,
+                            onToggleCleaning: () => {
+                                if (!cleaningAvailable || !nextCleaningAt) return;
+                                const next = !reminderEnabled;
+                                setReminderEnabled(next);
+                                localStorage.setItem('streetCleaningReminder', String(next));
+                                if (next) {
+                                    writeCleaningReminder(nextCleaningAt, true, savedSpot.segmentStreetName);
+                                } else {
+                                    deactivateCleaningReminder();
+                                }
+                            },
+                            timer: parkingTimer.timer
+                                ? { expiresAt: parkingTimer.timer.expiresAt, minutesRemaining: parkingTimer.minutesRemaining ?? 0 }
+                                : null,
+                            onStartTimer: minutes => parkingTimer.startTimer(minutes, savedSpot.address || '', () => setShowSessionSheet(true)),
+                            onClearTimer: parkingTimer.clearTimer,
+                        }}
+                        onStopSharing={cancelLinkedPing}
+                        stopError={linkedPingError}
+                        endOpen={showRemoveCarConfirm}
+                        removing={removeCarLoading}
+                        onEndOpen={() => { setLinkedPingError(null); setShowRemoveCarConfirm(true); }}
+                        onEndClose={() => { setShowRemoveCarConfirm(false); setLinkedPingError(null); }}
+                        onEnd={endSession}
+                        onEndAndRemove={() => { void handleRemoveCar(); }}
+                    />
                 )}
             </BottomSheet>
 
@@ -3180,7 +2917,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 done={myCarPingSuccess === 'leaving_now' ? { mode: 'now' }
                     : myCarPingSuccess === 'leaving_later' ? { mode: 'later', at: myCarDepartureTime } : null}
                 onSubmit={departure => {
-                    if (departureSheetOrigin === 'change_time') void changeLinkedPingTime(departure);
+                    if (departureSheetOrigin === 'change_time' || departureSheetOrigin === 'share_again') void changeLinkedPingTime(departure);
                     else void handleMyCarPing(departure.mode === 'later' ? departure.at : null);
                 }}
                 onEdit={() => { setMyCarDepartureError(null); setMyCarPingSuccess(null); }}
@@ -3343,7 +3080,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 const initial = name.charAt(0).toUpperCase();
                 return (
                     <button
-                        onClick={() => { setSelectedItem(interestedSpot); setSelectedItemManageMode(false); }}
+                        onClick={() => { setSelectedItem(interestedSpot); }}
                         className="absolute top-24 left-1/2 -translate-x-1/2 w-[90%] max-w-[360px] z-50 backdrop-blur-xl rounded-2xl shadow-2xl pointer-events-auto overflow-hidden active:scale-[0.98] transition-transform text-left"
                         style={{ background: 'rgba(5,13,28,0.82)', border: '1px solid rgba(30,117,255,0.3)' }}
                     >
@@ -3403,29 +3140,6 @@ export const MapView: React.FC<MapViewProps> = ({
                 </div>
             )}
 
-            {showDeleteConfirm && (
-                <AccessibleModal
-                    ariaLabel={t('map.delete_confirm_title')}
-                    initialFocusRef={deletePingCancelRef}
-                    onDismiss={() => { if (!isDeletingPing) { deletePingTargetRef.current = null; setShowDeleteConfirm(false); } }}
-                    overlayClassName="absolute inset-0 z-[200] flex items-end justify-center pb-10 bg-black/50 backdrop-blur-sm"
-                    panelClassName="bg-[var(--color-card)] border border-[var(--color-border)] rounded-3xl p-6 mx-4 w-full max-w-sm shadow-2xl"
-                >
-                        <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('map.delete_confirm_title')}</p>
-                        <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t('map.delete_confirm_body')}</p>
-                        {deletePingError && (
-                            <p role="alert" className="mb-3 text-sm text-center text-[var(--color-danger)]">{deletePingError}</p>
-                        )}
-                        <div className="flex gap-3">
-                            <button ref={deletePingCancelRef} disabled={isDeletingPing} onClick={() => { deletePingTargetRef.current = null; setShowDeleteConfirm(false); }} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm disabled:opacity-50">
-                                {t('map.delete_cancel')}
-                            </button>
-                            <button disabled={isDeletingPing} onClick={doDeletePing} className="flex-1 py-3 rounded-2xl bg-red-500/20 border border-red-500/40 text-[var(--color-danger)] font-bold text-sm disabled:opacity-50">
-                                {isDeletingPing ? t('map.delete_deleting') : t('map.delete_confirm_btn')}
-                            </button>
-                        </div>
-                </AccessibleModal>
-            )}
 
             {savedSpotSession.unverifiedPromptVisible && (
                 // A spot saved before ownership was recorded. Nothing about it (not even

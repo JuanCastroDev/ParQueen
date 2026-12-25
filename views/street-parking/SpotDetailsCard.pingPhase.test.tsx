@@ -208,9 +208,12 @@ describe('open scheduled Ping card transition', () => {
 
         const before = renderOwner(scheduledAt - 1);
         const live = renderOwner(scheduledAt);
-        expect(before).toContain('Scheduled');
-        expect(live).toContain('Available now');
-        expect(live).toContain('Leaving now');
+        // Approved owner sheet: its own status wording, never the driver's badges.
+        expect(before).toContain('Ping scheduled');
+        expect(before).not.toContain('Ping live');
+        expect(live).toContain('Ping live');
+        expect(live).toContain('Sharing until');
+        expect(live).not.toContain('Ping scheduled');
         expect(before).not.toContain('Claim for');
         expect(live).not.toContain("I&#x27;m heading there");
     });
