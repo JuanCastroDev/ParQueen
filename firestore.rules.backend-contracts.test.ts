@@ -294,9 +294,9 @@ describe('PR447 corrections: how far a claimer can move their own hold', () => {
   });
 
   it('allows the current client to keep a promised hold longer than the drive window', async () => {
-    const data = scheduled(90);
-    await seed('spots/hold', data);
-    await assertSucceeds(heading(data.claimAutoReleaseAt as Timestamp));
+    const promised = minutes(90);
+    await seed('spots/hold', { ...scheduled(90), claimAutoReleaseAt: promised });
+    await assertSucceeds(heading(promised));
   });
 
   it('refuses a deadline past both the drive window and the promise, or none at all', async () => {

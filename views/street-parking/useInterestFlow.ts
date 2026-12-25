@@ -32,6 +32,7 @@ import {
 } from './recoverActiveClaim';
 import { ALREADY_CLAIMED_MESSAGE, markClaimArrived } from './activeIncomingClaim';
 import { commitClaimToHeading } from './commitToHeading';
+import { reservedUntilMs } from './pingMarkerPlan';
 import { ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
 import { ft } from './finder/format';
 import type { EndedClaim } from './finder/DriverSheets';
@@ -407,11 +408,9 @@ export function useInterestFlow({
         if (expiryWarnTimerRef.current) clearTimeout(expiryWarnTimerRef.current);
         if (!trackedItemId) return;
         const spot = freeSpots.find(s => s.id === trackedItemId);
-        if (!spot?.interestExpiresAt) return;
-
-        const expiresMs = typeof spot.interestExpiresAt.toMillis === 'function'
-            ? spot.interestExpiresAt.toMillis()
-            : new Date(spot.interestExpiresAt).getTime();
+        // A scheduled hold ends at its auto-release, not at the Ping's expiry.
+        const expiresMs = spot ? reservedUntilMs(spot, Date.now()) : null;
+        if (!expiresMs) return;
 
         const delay = expiresMs - 2 * 60 * 1000 - Date.now();
         if (delay <= 0) return;
