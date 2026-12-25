@@ -10,10 +10,11 @@ const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const { screenClientChat } = require('./chatShellScreen');
 const { submitReportHandler } = require('./submitReport');
 
+// index.js initializes the default app itself, so it is loaded first.
+const indexModule = require('./index.js');
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
 const db = getFirestore();
-const indexModule = require('./index.js');
 
 let sequence = 0;
 /** Exactly what the client-side create may write (firestore.rules, chats create). */
@@ -29,7 +30,7 @@ async function shell(title = 'call me on 555-0100 or else') {
   return { me, them, chatId, ref: db.doc(`chats/${chatId}`) };
 }
 const send = (uid, chatId, text = 'hello') => indexModule._sendMessageHandler(
-  { auth: { uid }, data: { chatId, text, messageId: randomUUID().replace(/-/g, '') } });
+  { auth: { uid }, data: { chatId, text, clientRequestId: randomUUID().replace(/-/g, '') } });
 
 describe('legacy pair chat creation is not a way around messaging or reporting limits', () => {
   it('carries no message until a live Ping connects the two drivers', async () => {
