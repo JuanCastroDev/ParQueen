@@ -1,7 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildGeoQueryRanges } from './street-parking/geoQuery';
 
 // usePingPhaseClock listens for focus/visibilitychange to resume its clock
 // after a suspended tab; this environment has no DOM globals at all.
@@ -15,7 +14,10 @@ vi.hoisted(() => {
         },
         removeEventListener: (type: string, listener: () => void) => listeners.get(type)?.delete(listener),
     };
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: eventTarget });
+    Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { ...eventTarget, dispatch: (type: string) => listeners.get(type)?.forEach(listener => listener()) },
+    });
     Object.defineProperty(globalThis, 'document', { configurable: true, value: { ...eventTarget, visibilityState: 'visible' } });
 
     // Default geolocation resolves synchronously to a fixed point matching
@@ -45,30 +47,41 @@ vi.hoisted(() => {
 
 vi.mock('../firebase', () => ({ db: {} }));
 
-interface FakeSub {
-    constraints: any[];
-    onNext: (snap: any) => void;
-    onError: (err: any) => void;
-    unsubscribed: boolean;
+// The discoverPings callable. Each request waits until the test answers it.
+interface FakeCall {
+    area: { lat: number; lng: number; radiusMiles: number };
+    settled: boolean;
+    resolve: (docs: any[]) => void;
+    reject: (err: unknown) => void;
 }
-let subs: FakeSub[] = [];
+let calls: FakeCall[] = [];
 let radiusWrites: Array<{ path: string; data: any }> = [];
 let radiusWriteImpl: () => Promise<void> = () => Promise.resolve();
-let onSnapshotCallCount = 0;
-let unsubscribeCallCount = 0;
+
+vi.mock('firebase/app', () => ({ getApp: () => ({}) }));
+vi.mock('firebase/functions', () => ({
+    getFunctions: () => ({}),
+    httpsCallable: (_functions: unknown, name: string) => (area: any) => new Promise((resolve, reject) => {
+        if (name !== 'discoverPings') throw new Error(`unexpected callable ${name}`);
+        const call: FakeCall = {
+            area,
+            settled: false,
+            // The server sends times as epoch milliseconds.
+            resolve: docs => {
+                call.settled = true;
+                resolve({ data: { pings: docs.map(d => {
+                    const data = d.data();
+                    return { ...data, id: d.id, reportedAt: data.reportedAt.toMillis(), expiresAt: data.expiresAt.toMillis() };
+                }) } });
+            },
+            reject: err => { call.settled = true; reject(err); },
+        };
+        calls.push(call);
+    }),
+}));
 
 vi.mock('firebase/firestore', () => ({
-    collection: (_db: any, name: string) => ({ __name: name }),
-    query: (base: any, ...constraints: any[]) => ({ __name: base.__name, __constraints: constraints }),
-    where: (field: string, op: string, value: any) => ({ __kind: 'where', field, op, value }),
-    orderBy: (field: string) => ({ __kind: 'orderBy', field }),
-    onSnapshot: (q: any, onNext: any, onError: any) => {
-        onSnapshotCallCount++;
-        const sub: FakeSub = { constraints: q.__constraints, onNext, onError, unsubscribed: false };
-        subs.push(sub);
-        return () => { sub.unsubscribed = true; unsubscribeCallCount++; };
-    },
-    Timestamp: { now: () => ({ toMillis: () => Date.now() }) },
+    Timestamp: { fromMillis: (ms: number) => ({ toMillis: () => ms }) },
     // The radius pill writes the notificationRadius preference through the
     // same path NotificationsSettingsView uses.
     doc: (_db: any, ...path: string[]) => ({ __path: path.join('/') }),
@@ -127,15 +140,19 @@ async function renderNotifications(props: Partial<React.ComponentProps<typeof No
     return renderer!;
 }
 
-// Broadcasts the same doc set to every currently-active fake range
-// subscription — a stand-in for "every geohash range's Firestore listener
-// delivered a snapshot containing these docs". A doc appearing in a range
-// whose true geohash envelope wouldn't actually contain it is exactly the
-// false-positive-geohash-match scenario the exact-distance filter (proven by
-// the distance-unit tests below) must still exclude.
-function emit(docs: any[]) {
-    act(() => {
-        subs.filter(s => !s.unsubscribed).forEach(s => s.onNext({ docs }));
+// The server's answer: resolves the waiting request, asking again first (as a
+// reconnect does) when none is waiting. A doc outside the exact radius is the
+// geohash-cell false positive the client's distance filter must still exclude.
+async function emit(docs: any[]) {
+    await act(async () => {
+        if (!calls.some(call => !call.settled)) (window as any).dispatch('online');
+        calls.filter(call => !call.settled).forEach(call => call.resolve(docs));
+    });
+}
+
+async function fail() {
+    await act(async () => {
+        calls.filter(call => !call.settled).forEach(call => call.reject(new Error('offline')));
     });
 }
 
@@ -247,9 +264,7 @@ describe('NotificationsView — expiration correctness', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
-        subs = [];
-        onSnapshotCallCount = 0;
-        unsubscribeCallCount = 0;
+        calls = [];
     });
     afterEach(() => {
         vi.useRealTimers();
@@ -257,7 +272,7 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('hides a Ping from a driver in the server-derived hidden list', async () => {
         const renderer = await renderNotifications({ user: { id: 'me', hiddenUserIds: ['blocker'] } as any });
-        emit([
+        await emit([
             spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 }),
             spotDoc('b', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000, finderId: 'blocker' }),
         ]);
@@ -267,54 +282,54 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('1: unexpired spot remains visible', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
         expect(addresses(renderer)).toEqual(['addr-a']);
         act(() => renderer.unmount());
     });
 
     it('2: spot disappears exactly after expiresAt passes, with zero Firestore callback', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 1_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 1_000 })]);
         expect(addresses(renderer)).toEqual(['addr-a']);
 
-        const callsBefore = onSnapshotCallCount;
+        const callsBefore = calls.length;
         act(() => { vi.advanceTimersByTime(1_000); });
         expect(addresses(renderer)).toEqual([]);
-        expect(onSnapshotCallCount).toBe(callsBefore); // no resubscription
+        expect(calls.length).toBe(callsBefore); // no new request
         act(() => renderer.unmount());
     });
 
     it('3: an already-expired spot is excluded immediately, even on first emit', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0 - 60_000, expiresAtMs: T0 - 1_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0 - 60_000, expiresAtMs: T0 - 1_000 })]);
         expect(addresses(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
 
     it('4: an expired spot is never labeled "Expiring soon" — it is simply absent', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0 - 60_000, expiresAtMs: T0 - 1_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0 - 60_000, expiresAtMs: T0 - 1_000 })]);
         expect(badges(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
 
     it('5: a spot inside its final 5 minutes but still unexpired shows "Expiring soon"', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 4 * 60_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 4 * 60_000 })]);
         expect(badges(renderer)).toEqual(['Expiring soon']);
         act(() => renderer.unmount());
     });
 
     it('a spot well outside 5 minutes shows "Available now"', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
         expect(badges(renderer)).toEqual(['Available now']);
         act(() => renderer.unmount());
     });
 
     it('6: multiple spots with different expirations advance correctly as the clock crosses each boundary', async () => {
         const renderer = await renderNotifications();
-        emit([
+        await emit([
             spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 1_000 }),
             spotDoc('b', { reportedAtMs: T0, expiresAtMs: T0 + 3_000 }),
         ]);
@@ -330,16 +345,16 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('7: no Firestore resubscription is required merely because time advanced', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 5_000 })]);
-        const callsAfterFirstEmit = onSnapshotCallCount;
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 5_000 })]);
+        const callsAfterFirstEmit = calls.length;
         act(() => { vi.advanceTimersByTime(5_000); });
-        expect(onSnapshotCallCount).toBe(callsAfterFirstEmit);
+        expect(calls.length).toBe(callsAfterFirstEmit);
         act(() => renderer.unmount());
     });
 
     it('8: current self-filter preserved — own spot excluded', async () => {
         const renderer = await renderNotifications({ user: { id: 'me' } });
-        emit([
+        await emit([
             spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, finderId: 'me' }),
             spotDoc('b', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, finderId: 'other' }),
         ]);
@@ -349,7 +364,7 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('9: distance filter still excludes a spot far outside any reasonable radius', async () => {
         const renderer = await renderNotifications();
-        emit([
+        await emit([
             spotDoc('near', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: 40.01, lng: -74.0 }),
             spotDoc('far', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: 40.2, lng: -74.0 }),
         ]);
@@ -359,7 +374,7 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('distance-unit 1: a spot at 1.0 mile is included', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(1.0), lng: CENTER_LNG })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(1.0), lng: CENTER_LNG })]);
         expect(addresses(renderer)).toEqual(['addr-a']);
         act(() => renderer.unmount());
     });
@@ -368,14 +383,14 @@ describe('NotificationsView — expiration correctness', () => {
         // Radius is now the user's notificationRadius preference, so the test
         // states the radius it exercises rather than assuming a built-in 2 mi.
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 2 } });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(1.8), lng: CENTER_LNG })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(1.8), lng: CENTER_LNG })]);
         expect(addresses(renderer)).toEqual(['addr-a']);
         act(() => renderer.unmount());
     });
 
     it('distance-unit 3: a spot just outside 2.0 miles (2.2mi) is excluded — proves the exact-distance filter still rejects a geohash false-positive', async () => {
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 2 } });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(2.2), lng: CENTER_LNG })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(2.2), lng: CENTER_LNG })]);
         expect(addresses(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
@@ -384,14 +399,14 @@ describe('NotificationsView — expiration correctness', () => {
         // Radius is now the user's notificationRadius preference, so the test
         // states the radius it exercises rather than assuming a built-in 2 mi.
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 2 } });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForKm(2.5), lng: CENTER_LNG })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForKm(2.5), lng: CENTER_LNG })]);
         expect(addresses(renderer)).toEqual(['addr-a']);
         act(() => renderer.unmount());
     });
 
     it('distance-unit 5: a spot beyond 3.218688km (2 miles, at 3.3km / ~2.05mi) is excluded — geohash false-positive rejected', async () => {
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 2 } });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForKm(3.3), lng: CENTER_LNG })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForKm(3.3), lng: CENTER_LNG })]);
         expect(addresses(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
@@ -407,7 +422,7 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('10: current sort order (reportedAt desc) preserved', async () => {
         const renderer = await renderNotifications();
-        emit([
+        await emit([
             spotDoc('older', { reportedAtMs: T0 - 2_000, expiresAtMs: T0 + 60_000 }),
             spotDoc('newer', { reportedAtMs: T0 - 1_000, expiresAtMs: T0 + 60_000 }),
         ]);
@@ -419,7 +434,7 @@ describe('NotificationsView — expiration correctness', () => {
         const renderer = await renderNotifications();
         const docs = Array.from({ length: 12 }, (_, i) =>
             spotDoc(`s${i}`, { reportedAtMs: T0 - i * 1000, expiresAtMs: T0 + 60_000 }));
-        emit(docs);
+        await emit(docs);
         expect(addresses(renderer)).toHaveLength(10);
         act(() => renderer.unmount());
     });
@@ -448,89 +463,86 @@ describe('NotificationsView — expiration correctness', () => {
 
     it('13: unmounting clears the clock — no post-unmount state updates', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 1_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 1_000 })]);
         act(() => renderer.unmount());
         expect(() => { vi.advanceTimersByTime(10_000); }).not.toThrow();
     });
 
-    it('14: unmount releases every geo-range Firestore listener', async () => {
+    it('14: unmount stops the feed', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
-        const rangeCount = subs.length;
-        expect(rangeCount).toBeGreaterThan(0);
-        expect(unsubscribeCallCount).toBe(0);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
+        const before = calls.length;
         act(() => renderer.unmount());
-        expect(unsubscribeCallCount).toBe(rangeCount);
+        await act(async () => { vi.advanceTimersByTime(120_000); (window as any).dispatch('online'); });
+        expect(calls.length).toBe(before);
     });
 
-    it('source contract: geo-bounding infrastructure is imported and reused for this PR', () => {
+    it('source contract: discovery comes from the server feed, never a direct spots query', () => {
         const fs = require('fs');
         const source = fs.readFileSync(new URL('./NotificationsView.tsx', import.meta.url), 'utf8');
-        expect(source).toMatch(/buildGeoQueryRanges/);
-        expect(source).toMatch(/GeoRegionSubscription/);
+        expect(source).toMatch(/createPingDiscoveryFeed/);
+        expect(source).not.toMatch(/collection\(db, 'spots'\)/);
     });
 
-    describe('geo-bound listener architecture', () => {
-        it('establishes one Firestore range subscription per geohash range from buildGeoQueryRanges(lat, lng, radius) for the resolved location', async () => {
-            // Ranges are derived from the user's own radius now, so the
-            // expectation is computed from the same preference the view reads.
-            const expectedRanges = [...buildGeoQueryRanges(40.0, -74.0, 2)].sort((a, b) => a.start.localeCompare(b.start));
+    // The query shape (status, expiresAt, geohash bounds) is the server's now:
+    // functions/discoverPings.integration.test.js.
+    describe('server discovery feed', () => {
+        it('asks for the resolved location and the chosen radius, once', async () => {
             const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 2 } });
-
-            expect(subs.length).toBe(expectedRanges.length);
-            const actualRanges = subs.map(s => {
-                const gte = s.constraints.find((c: any) => c.field === 'geohash' && c.op === '>=');
-                const lte = s.constraints.find((c: any) => c.field === 'geohash' && c.op === '<=');
-                return { start: gte.value, end: lte.value };
-            }).sort((a, b) => a.start.localeCompare(b.start));
-            expect(actualRanges).toEqual(expectedRanges);
+            expect(calls.map(call => call.area)).toEqual([{ lat: 40.0, lng: -74.0, radiusMiles: 2 }]);
             act(() => renderer.unmount());
         });
 
-        it('each per-range query preserves status/expiresAt filters and adds geohash bounds + orderBy(geohash), with no limit', async () => {
+        it('asks again on the poll interval, keeping the list on screen', async () => {
             const renderer = await renderNotifications();
-            expect(subs.length).toBeGreaterThan(0);
-            subs.forEach(s => {
-                expect(s.constraints.some((c: any) =>
-                    c.field === 'status' && c.op === '==' && c.value === 'available',
-                )).toBe(true);
-                expect(s.constraints.some((c: any) => c.field === 'expiresAt' && c.op === '>')).toBe(true);
-                expect(s.constraints.some((c: any) => c.field === 'geohash' && c.op === '>=')).toBe(true);
-                expect(s.constraints.some((c: any) => c.field === 'geohash' && c.op === '<=')).toBe(true);
-                expect(s.constraints.some((c: any) => c.__kind === 'orderBy' && c.field === 'geohash')).toBe(true);
-                expect(s.constraints.some((c: any) => c.__kind === 'limit')).toBe(false);
-            });
+            await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
+            await act(async () => { vi.advanceTimersByTime(30_000); });
+            expect(calls).toHaveLength(2);
+            expect(addresses(renderer)).toEqual(['addr-a']);
+            await emit([]);
+            expect(addresses(renderer)).toEqual([]);
             act(() => renderer.unmount());
         });
 
-        it('all ranges in one subscription generation share the exact same expiresAt Timestamp — not recomputed per range', async () => {
+        it('a failed first answer shows the error state, and its retry asks again', async () => {
             const renderer = await renderNotifications();
-            const timestamps = subs.map(s => s.constraints.find((c: any) => c.field === 'expiresAt')?.value);
-            expect(timestamps.length).toBeGreaterThan(0);
-            expect(new Set(timestamps).size).toBe(1);
+            await fail();
+            const retry = renderer.root.find(n => n.type === 'button' && n.props.children === en['nearby_activity.query_error_retry']);
+            await act(async () => { retry.props.onClick(); });
+            expect(calls).toHaveLength(2);
+            await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
+            expect(addresses(renderer)).toEqual(['addr-a']);
             act(() => renderer.unmount());
         });
 
-        it('no valid location (permission not yet determined): zero spot Firestore reads', async () => {
+        it('a lost connection after an answer keeps that answer', async () => {
+            const renderer = await renderNotifications();
+            await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);
+            await act(async () => { vi.advanceTimersByTime(30_000); });
+            await fail();
+            expect(addresses(renderer)).toEqual(['addr-a']);
+            act(() => renderer.unmount());
+        });
+
+        it('no valid location (permission not yet determined): no discovery request', async () => {
             const renderer = await renderNotifications({ permissionState: 'not_determined' });
-            expect(onSnapshotCallCount).toBe(0);
-            expect(subs.length).toBe(0);
+            expect(calls).toHaveLength(0);
             act(() => renderer.unmount());
         });
 
-        it('no valid location (permission denied): zero spot Firestore reads', async () => {
+        it('no valid location (permission denied): no discovery request', async () => {
             const renderer = await renderNotifications({ permissionState: 'denied_requestable' });
-            expect(onSnapshotCallCount).toBe(0);
+            expect(calls).toHaveLength(0);
             act(() => renderer.unmount());
         });
 
-        it('no valid location (geolocation errors even though permission granted): zero spot Firestore reads', async () => {
+        it('no valid location (geolocation errors even though permission granted): no discovery request', async () => {
             Object.defineProperty(globalThis, 'navigator', {
                 configurable: true,
                 value: { geolocation: { getCurrentPosition: (_success: any, error: any) => { error({ code: 1 }); } } },
             });
             const renderer = await renderNotifications();
-            expect(onSnapshotCallCount).toBe(0);
+            expect(calls).toHaveLength(0);
             act(() => renderer.unmount());
             Object.defineProperty(globalThis, 'navigator', {
                 configurable: true,
@@ -538,12 +550,11 @@ describe('NotificationsView — expiration correctness', () => {
             });
         });
 
-        it('valid → lost location: disposes active geo listeners and clears stale results — no bare fallback listener', async () => {
+        it('valid → lost location: stops the feed and clears stale results — no bare fallback query', async () => {
             const renderer = await renderNotifications({ permissionState: 'granted' });
-            emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
+            await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
             expect(addresses(renderer)).toEqual(['addr-a']);
-            const activeBefore = subs.filter(s => !s.unsubscribed).length;
-            expect(activeBefore).toBeGreaterThan(0);
+            const before = calls.length;
 
             await act(async () => {
                 renderer.update(React.createElement(NotificationsView, {
@@ -554,10 +565,10 @@ describe('NotificationsView — expiration correctness', () => {
                     callbacks: noopCallbacks,
                 }));
             });
+            await act(async () => { vi.advanceTimersByTime(60_000); (window as any).dispatch('online'); });
 
             expect(addresses(renderer)).toEqual([]);
-            expect(subs.filter(s => !s.unsubscribed).length).toBe(0);
-            expect(onSnapshotCallCount).toBe(activeBefore); // no new listener established after loss
+            expect(calls.length).toBe(before);
             act(() => renderer.unmount());
         });
     });
@@ -569,34 +580,29 @@ describe('NotificationsView — radius comes from the alert preference', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
-        subs = [];
+        calls = [];
         radiusWrites = [];
         radiusWriteImpl = () => Promise.resolve();
-        onSnapshotCallCount = 0;
-        unsubscribeCallCount = 0;
         setLang('en');
     });
     afterEach(() => { setLang('en'); vi.useRealTimers(); });
 
     it('queries the radius the user actually chose, not a built-in constant', async () => {
         for (const radius of [1, 2, 3, 5]) {
-            subs = [];
-            const expected = buildGeoQueryRanges(40.0, -74.0, radius).length;
+            calls = [];
             const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: radius } });
-            expect(subs.length).toBe(expected);
+            expect(calls.map(call => call.area.radiusMiles)).toEqual([radius]);
             act(() => renderer.unmount());
         }
     });
 
     it('falls back to the documented default for an unsupported stored value', async () => {
-        subs = [];
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 4 } });
-        expect(subs.length).toBe(buildGeoQueryRanges(40.0, -74.0, 1).length);
+        expect(calls.map(call => call.area.radiusMiles)).toEqual([1]);
         act(() => renderer.unmount());
     });
 
-    it('rebuilds the subscription when the radius changes', async () => {
-        subs = [];
+    it('asks for the new area when the radius changes', async () => {
         let renderer: TestRenderer.ReactTestRenderer;
         await act(async () => {
             renderer = TestRenderer.create(React.createElement(NotificationsView, {
@@ -605,8 +611,7 @@ describe('NotificationsView — radius comes from the alert preference', () => {
                 permissionState: 'granted' as const, callbacks: noopCallbacks,
             }));
         });
-        const before = subs.filter(x => !x.unsubscribed).length;
-        expect(before).toBe(buildGeoQueryRanges(40.0, -74.0, 1).length);
+        expect(calls.map(call => call.area.radiusMiles)).toEqual([1]);
 
         // The live preferences snapshot pushes a new radius into the same view.
         await act(async () => {
@@ -616,14 +621,13 @@ describe('NotificationsView — radius comes from the alert preference', () => {
                 permissionState: 'granted' as const, callbacks: noopCallbacks,
             }));
         });
-        const after = subs.filter(x => !x.unsubscribed).length;
-        expect(after).toBe(buildGeoQueryRanges(40.0, -74.0, 5).length);
+        expect(calls.map(call => call.area.radiusMiles)).toEqual([1, 5]);
         act(() => renderer!.unmount());
     });
 
     it('shows the same radius it filtered on', async () => {
         const renderer = await renderNotifications({ user: { id: 'me', notificationRadius: 3 } });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
         const pill = renderer.root.findAll(
             n => n.type === 'button' && typeof n.props['aria-label'] === 'string'
                 && n.props['aria-label'].startsWith('Search radius'),
@@ -725,7 +729,7 @@ describe('NotificationsView — radius comes from the alert preference', () => {
             );
             await act(async () => { await option.props.onClick(); });
         };
-        const listenersBefore = onSnapshotCallCount;
+        const requestsBefore = calls.length;
 
         await chooseFiveMiles();
         expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(1);
@@ -738,7 +742,7 @@ describe('NotificationsView — radius comes from the alert preference', () => {
         });
         expect(renderer.root.findAllByProps({ role: 'alert' })).toHaveLength(0);
         expect(pill().props['aria-label']).toContain('1 mi');
-        expect(onSnapshotCallCount).toBe(listenersBefore);
+        expect(calls.length).toBe(requestsBefore);
 
         await act(async () => {
             renderer.update(React.createElement(NotificationsView, {
@@ -801,9 +805,7 @@ describe('NotificationsView — primary-tab presentation', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.setSystemTime(T0);
-        subs = [];
-        onSnapshotCallCount = 0;
-        unsubscribeCallCount = 0;
+        calls = [];
     });
     afterEach(() => { vi.useRealTimers(); });
 
@@ -822,7 +824,7 @@ describe('NotificationsView — primary-tab presentation', () => {
             user: { id: 'me', notificationRadius: 1, notificationsEnabled: true },
             notificationRuntime: { capability: 'supported', permission: 'granted', registration: 'registered' } as any,
         });
-        emit([]);
+        await emit([]);
         const text = (n: any): string => typeof n === 'string' ? n : (n.children ?? []).map(text).join('');
         const body = text(renderer.toJSON());
         expect(body).toContain('No live Pings nearby');
@@ -845,7 +847,7 @@ describe('NotificationsView — primary-tab presentation', () => {
         const onSelectSpot = vi.fn();
         const onBack = vi.fn();
         const renderer = await renderNotifications({ onSelectSpot, onBack });
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
         const card = renderer.root.find(
             n => n.type === 'button' && typeof n.props.className === 'string'
                 && n.props.className.includes('pq-ping-card'),
@@ -859,7 +861,7 @@ describe('NotificationsView — primary-tab presentation', () => {
 
     it('names each card by the parking decision, not by the contributor', async () => {
         const renderer = await renderNotifications();
-        emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, address: '1712 Melville Street' })]);
+        await emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, address: '1712 Melville Street' })]);
         const card = renderer.root.find(
             n => n.type === 'button' && typeof n.props.className === 'string'
                 && n.props.className.includes('pq-ping-card'),

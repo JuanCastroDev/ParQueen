@@ -1,6 +1,7 @@
 {
   "status": "PROPOSAL - not read by any guard. Add to scripts/ci/functions-deploy-fleet.json in a reviewed PR only after the functions exist in production; the baseline must equal what is deployed.",
   "cloudFunctions": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/discoverPings",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/notifyNewMessage",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/openConversation",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/pushHandoffNotice",
@@ -13,6 +14,7 @@
     "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/syncPublicProfile"
   ],
   "cloudRunServices": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/discoverpings",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/notifynewmessage",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/openconversation",
     "projects/parkqueen-46475363-ccf36/locations/us-central1/services/pushhandoffnotice",

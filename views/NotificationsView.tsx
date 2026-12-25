@@ -4,13 +4,11 @@ import { t, useLang } from '../i18n';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { MapPin, Bell, BellOff, LocateFixed, WifiOff, ChevronRight, Check, Clock, Zap } from 'lucide-react';
 import { db } from '../firebase';
-import { collection, query, where, onSnapshot, orderBy, Timestamp } from 'firebase/firestore';
 import { deriveNearbyState, resolveBlockedCTA, type LocationPermissionState, type LocationCallbacks } from '../utils/nearbyActivity';
 import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
 import { isPingDiscoverable } from '../utils/pingDiscovery';
 import { combineHiddenUserIds } from '../utils/hiddenUsers';
-import { buildGeoQueryRanges } from './street-parking/geoQuery';
-import { GeoRegionSubscription } from './street-parking/geoRegionSubscription';
+import { createPingDiscoveryFeed, type PingDiscoveryFeed } from '../utils/pingDiscoveryFeed';
 import { NotificationEnableCard } from '../components/NotificationEnableCard';
 import { SectionLoader } from '../components/LoadingScreen';
 import type { NotificationRuntimeState } from '../utils/notificationRegistration';
@@ -141,76 +139,52 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         onBack();
     }, [onSelectSpot, onBack]);
 
-    const subscriptionRef = useRef<GeoRegionSubscription<any, undefined> | null>(null);
+    const feedRef = useRef<PingDiscoveryFeed<null> | null>(null);
     const hasUsableLocation = permissionState === 'granted' && !!userLocation && !locationError;
 
-    // Geo-bound spots listener: one Firestore range subscription per geohash
-    // range covering the user's chosen alert radius around the resolved location,
-    // reusing the same GeoRegionSubscription/buildGeoQueryRanges
-    // infrastructure the map already relies on (see street-parking/useSpotData.ts).
-    // Without a usable location there is no bare/citywide fallback — the
-    // subscription is disposed (zero listeners, zero reads) instead.
+    // Open Pings within the user's chosen alert radius, from the same server
+    // feed the map uses (utils/pingDiscoveryFeed.ts), so a blocked pair never
+    // receives each other's Pings. Without a usable location there is no
+    // citywide fallback: no feed, no requests, no reads.
     useEffect(() => {
         if (!db) return;
 
         if (!hasUsableLocation) {
-            if (subscriptionRef.current) {
-                subscriptionRef.current.dispose();
-                subscriptionRef.current = null;
-            }
             setSpots([]);
             return;
         }
 
         const [lat, lng] = userLocation!;
-        // Fixed once per subscription generation — every range in this
-        // generation shares this exact Timestamp rather than each computing
-        // its own `Timestamp.now()`, matching the PR #75 expiration contract.
-        const subscriptionTimestamp = Timestamp.now();
-        const ranges = buildGeoQueryRanges(lat, lng, radiusMiles);
-
-        const subscription = new GeoRegionSubscription<any, undefined>({
-            subscribeRange: (range, onSnapshotCb, onErrorCb) => {
-                const q = query(
-                    collection(db, 'spots'),
-                    where('status', '==', 'available'),
-                    where('expiresAt', '>', subscriptionTimestamp),
-                    where('geohash', '>=', range.start),
-                    where('geohash', '<=', range.end),
-                    orderBy('geohash'),
-                );
-                return onSnapshot(
-                    q,
-                    snap => onSnapshotCb(snap.docs.map(d => ({ id: d.id, data: { id: d.id, ...d.data() } as any }))),
-                    err => onErrorCb(err),
-                );
-            },
-            onData: merged => {
-                const all = Array.from(merged.values())
-                    .filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id }, Date.now()));
+        // A failed poll after an answer keeps that answer on screen.
+        let answered = false;
+        const feed = createPingDiscoveryFeed<null>({
+            onPings: pings => {
+                answered = true;
+                const all = pings.filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id }, Date.now()));
                 all.sort((a: any, b: any) => (b.reportedAt?.toMillis() || 0) - (a.reportedAt?.toMillis() || 0));
                 setSpots(all);
                 setSpotsLoading(false);
+                setSpotsError(false);
             },
-            onActiveListenerError: () => { setSpotsLoading(false); setSpotsError(true); },
-            onPendingListenerError: () => { setSpotsLoading(false); setSpotsError(true); },
+            onError: () => {
+                if (answered) return;
+                setSpotsLoading(false);
+                setSpotsError(true);
+            },
         });
 
-        subscriptionRef.current = subscription;
-        subscription.setRegion(ranges);
+        feedRef.current = feed;
+        feed.setArea({ lat, lng, radiusMiles }, null);
 
         return () => {
-            subscription.dispose();
-            if (subscriptionRef.current === subscription) subscriptionRef.current = null;
+            feed.dispose();
+            if (feedRef.current === feed) feedRef.current = null;
         };
     }, [user?.id, hasUsableLocation, userLocation, radiusMiles]);
 
     // Reuses the same self-rescheduling clock the map already uses
     // (usePingPhaseClock/pingDiscovery) so a spot disappears at its
-    // real expiresAt boundary even with zero further Firestore activity —
-    // the query's `expiresAt > Timestamp.now()` bound is only evaluated once,
-    // at subscription-creation time, and Firestore listeners don't re-fire
-    // on wall-clock advancement alone.
+    // real expiresAt boundary even with no further answer from the server.
     const nowMs = usePingPhaseClock(spots);
     const unexpiredSpots = spots.filter(s => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: combineHiddenUserIds(user?.blockedUsers, user?.hiddenUserIds) }, nowMs));
 
@@ -488,7 +462,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         </p>
                         <button
                             type="button"
-                            onClick={() => { setSpotsError(false); setSpotsLoading(true); }}
+                            onClick={() => { setSpotsError(false); setSpotsLoading(true); feedRef.current?.refresh(); }}
                             className="pq-cta mt-6 px-8 h-[44px] rounded-2xl font-bold text-[14px] text-white focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
                         >
                             {t('nearby_activity.query_error_retry')}

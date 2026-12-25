@@ -19,6 +19,7 @@ const ENFORCED_CALLABLES = [
   'openConversation',
   'startRequest',
   'submitReport',
+  'discoverPings',
 ];
 
 describe('Android Phase 2E App Check contracts', () => {

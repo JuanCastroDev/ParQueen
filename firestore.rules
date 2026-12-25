@@ -791,6 +791,15 @@ service cloud.firestore {
       return true;
     }
 
+    // PQ447-02 / SG-03, two-step release. STEP 1 is `true`: installed clients
+    // list every available Ping with their own query. Rules cannot filter a
+    // query, so while this is true a blocked pair can still list each other's
+    // open Ping. STEP 2 returns false: the current client reads discovery from
+    // the discoverPings callable, which leaves blocked pairs out.
+    function legacyOpenPingListAllowed() {
+      return true;
+    }
+
     // A claimer moves the hold deadline once, when a scheduled claim starts
     // heading: to a drive window (15 minutes at most, plus 10 for device clock
     // skew) or to the auto-release already promised. Without this a claimer
@@ -824,11 +833,10 @@ service cloud.firestore {
       // -gated adminReadView('pingsList') callable, so a stale admin token no
       // longer retains this capability directly.
       // BC-04: a direct read of an open Ping is refused for a pair blocked with
-      // the finder or the claimer. This is NOT true of queries: Rules cannot
-      // filter them, so an 'available' Ping of a blocked driver can still be
-      // listed with all its fields. The client hiding it is presentation, not
-      // authorization. The finder, the claimer and the hold claimer always keep
-      // their own Ping, blocked or not.
+      // the finder or the claimer. Queries cannot be filtered by Rules, so open
+      // Pings are listable only while legacyOpenPingListAllowed() (STEP 1); the
+      // current client uses the discoverPings callable. The finder, the claimer
+      // and the hold claimer always keep their own Ping, blocked or not.
       allow get: if actorMayUseProduct() && (
         resource.data.finderId == request.auth.uid
         || resource.data.get('interestedUserId', null) == request.auth.uid
@@ -838,7 +846,7 @@ service cloud.firestore {
           && !spotPeopleBlocked(resource.data))
       );
       allow list: if actorMayUseProduct() && (
-        resource.data.status == 'available'
+        (legacyOpenPingListAllowed() && resource.data.status == 'available')
         || (legacyClaimedPingListAllowed() && resource.data.status == 'interested')
         || resource.data.finderId == request.auth.uid
         || resource.data.get('interestedUserId', null) == request.auth.uid

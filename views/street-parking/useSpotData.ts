@@ -1,10 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { db } from '../../firebase';
-import { collection, onSnapshot, query, where, orderBy, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { MapItem } from './types';
 import { getDistance, NYC_CENTER } from './utils';
-import { buildGeoQueryRanges } from './geoQuery';
-import { GeoRegionSubscription } from './geoRegionSubscription';
+import { createPingDiscoveryFeed, type PingDiscoveryFeed } from '../../utils/pingDiscoveryFeed';
 import { filterVisibleSpots } from './filterVisibleSpots';
 import { isPingDiscoverable } from '../../utils/pingDiscovery';
 import { parsePersistedCount } from '../../utils/persistedCount';
@@ -70,15 +69,15 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
     const [allActiveSpots, setActiveSpots] = useState<any[]>([]);
     // False until the first snapshot: "no active spots" must never be shown for a feed that has not answered.
     const [feedAnswered, setFeedAnswered] = useState(false);
-    // The latest region feed (open Pings) and the viewer's own claimed Pings, combined below.
+    // Other drivers' open Pings (from the server) and the viewer's own or claimed Pings, combined below.
     const [regionSpots, setRegionSpots] = useState<any[]>([]);
-    const [claimedSpots, setClaimedSpots] = useState<any[]>([]);
+    const [participantSpots, setParticipantSpots] = useState<any[]>([]);
     const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
         return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
     });
     // The center/radius that freeSpots was actually filtered against — only
     // ever updated atomically with the dataset it describes (see
-    // geoRegionSubscription.ts's metadata contract), so radiusFilteredItems
+    // pingDiscoveryFeed.ts's metadata contract), so radiusFilteredItems
     // never filters a stale (still-active) dataset against a not-yet-active
     // desired region during a pending transition.
     const [activeRegion, setActiveRegion] = useState<RegionMetadata>({
@@ -86,45 +85,26 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
         filterRadiusMiles: filterRadiusMiles ?? 2.0,
     });
 
-    const subscriptionRef = useRef<GeoRegionSubscription<any, RegionMetadata> | null>(null);
-    const nowTimestampRef = useRef<Timestamp>(Timestamp.now());
-    // Mirrors the latest userId/blockedUsers so the onData callback (bound
-    // once per subscription, not recreated per render) always filters
-    // against current values.
+    const feedRef = useRef<PingDiscoveryFeed<RegionMetadata> | null>(null);
+    // Mirrors the latest userId/blockedUsers so the feed callback (bound
+    // once per feed, not recreated per render) always filters against
+    // current values.
     const userIdRef = useRef(userId);
     const blockedUsersRef = useRef(blockedUsers);
     userIdRef.current = userId;
     blockedUsersRef.current = blockedUsers;
 
-    // Firestore free spots listener — bounded to geohash ranges around
-    // searchCenter/filterRadiusMiles (see geoRegionSubscription.ts for the
-    // active/pending transition contract) instead of a single citywide
-    // subscription.
+    // Open Pings around searchCenter/filterRadiusMiles. They come from the
+    // discoverPings callable, not from a query, so that a blocked pair never
+    // receives each other's Pings (see utils/pingDiscoveryFeed.ts).
     useEffect(() => {
         if (!db || !userId) return;
 
-        const subscription = new GeoRegionSubscription<any, RegionMetadata>({
-            subscribeRange: (range, onSnapshotCb, onErrorCb) => {
-                const q = query(
-                    collection(db, "spots"),
-                    // Claimed Pings carry the claimer's identity; only their participants query them.
-                    where("status", "==", "available"),
-                    where("expiresAt", ">", nowTimestampRef.current),
-                    where("geohash", ">=", range.start),
-                    where("geohash", "<=", range.end),
-                    orderBy("geohash"),
-                );
-                return onSnapshot(
-                    q,
-                    (snapshot) => onSnapshotCb(snapshot.docs.map(d => ({ id: d.id, data: { id: d.id, ...d.data() } as any }))),
-                    (err) => onErrorCb(err),
-                );
-            },
-            onData: (merged, metadata) => {
+        const feed = createPingDiscoveryFeed<RegionMetadata>({
+            onPings: (rawSpots, metadata) => {
                 setActiveRegion(metadata);
                 const now = Date.now();
-                const rawSpots = Array.from(merged.values());
-                const spots = filterVisibleSpots(rawSpots, userIdRef.current, undefined, now);
+                const spots = filterVisibleSpots(rawSpots as any[], userIdRef.current, undefined, now);
                 setRegionSpots(rawSpots);
                 setFeedAnswered(true);
 
@@ -150,51 +130,57 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
                     }
                 }
             },
-            onActiveListenerError: (err) => console.warn("Spots snapshot listener error:", err),
-            onPendingListenerError: (err) => console.warn("Spots snapshot listener error:", err),
+            onError: (err) => console.warn("Ping discovery error:", (err as { code?: string })?.code ?? err),
         });
-        subscriptionRef.current = subscription;
+        feedRef.current = feed;
 
         return () => {
-            subscription.dispose();
-            subscriptionRef.current = null;
+            feed.dispose();
+            feedRef.current = null;
         };
     }, [userId]);
 
-    // Claimed Pings the viewer takes part in: their own that a driver claimed, and the one they claimed.
+    // Pings the viewer takes part in, live: the ones they shared and the one they claimed.
     useEffect(() => {
-        setClaimedSpots([]);
+        setParticipantSpots([]);
         if (!db || !userId) return;
         const found: Record<string, any[]> = {};
-        const unsubscribes = ['finderId', 'interestedUserId'].map(field => onSnapshot(
-            query(collection(db, 'spots'), where(field, '==', userId), where('status', '==', 'interested')),
+        const unsubscribes = ([
+            ['finderId', where('status', 'in', ['available', 'interested'])],
+            ['interestedUserId', where('status', '==', 'interested')],
+        ] as const).map(([field, status]) => onSnapshot(
+            query(collection(db, 'spots'), where(field, '==', userId), status),
             (snapshot) => {
-                found[field] = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                setClaimedSpots(Object.values(found).flat());
+                const next = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                const dropped = (found[field] ?? []).filter(old => !next.some(spot => spot.id === old.id));
+                found[field] = next;
+                setParticipantSpots(Object.values(found).flat());
+                if (dropped.length === 0) return;
+                // Cancelled, deleted or released: the server's last answer is out of date.
+                setRegionSpots(spots => spots.filter(spot => !dropped.some(old => old.id === spot.id)));
+                feedRef.current?.refresh();
             },
-            (err) => console.warn("Claimed spots listener error:", err),
+            (err) => console.warn("Own and claimed spots listener error:", err),
         ));
         return () => unsubscribes.forEach(unsubscribe => unsubscribe());
     }, [userId]);
 
     useEffect(() => {
-        const byId = new Map<string, any>([...regionSpots, ...claimedSpots].map(spot => [spot.id, spot]));
+        const byId = new Map<string, any>([...regionSpots, ...participantSpots].map(spot => [spot.id, spot]));
         const spots = filterVisibleSpots(Array.from(byId.values()), userId, undefined, Date.now());
         setActiveSpots(spots);
         setFreeSpots(spots.map(toMapItem));
-    }, [regionSpots, claimedSpots, userId]);
+    }, [regionSpots, participantSpots, userId]);
 
-    // Recomputes the bounded region whenever the already-debounced
-    // searchCenter/filterRadiusMiles change (StreetParkingView debounces
-    // map moveend by 400ms before updating either — no per-frame querying
-    // here). setRegion() itself is a no-op when the resulting geohash range
-    // set is identical to what's already active, so panning within the same
-    // cells never tears down and rebuilds listeners.
+    // Moves the feed when the already-debounced searchCenter/filterRadiusMiles
+    // change (StreetParkingView debounces map moveend by 400ms before updating
+    // either — no per-frame requests here). The feed only asks the server again
+    // when the area covers different geohash cells.
     useEffect(() => {
-        if (!subscriptionRef.current) return;
-        nowTimestampRef.current = Timestamp.now();
-        const ranges = buildGeoQueryRanges(searchCenter[1], searchCenter[0], filterRadiusMiles ?? 2.0);
-        subscriptionRef.current.setRegion(ranges, { center: searchCenter, filterRadiusMiles: filterRadiusMiles ?? 2.0 });
+        feedRef.current?.setArea(
+            { lat: searchCenter[1], lng: searchCenter[0], radiusMiles: filterRadiusMiles ?? 2.0 },
+            { center: searchCenter, filterRadiusMiles: filterRadiusMiles ?? 2.0 },
+        );
     }, [userId, searchCenter, filterRadiusMiles]);
 
     // Firestore paid listings listener
@@ -244,7 +230,7 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
             });
 
         const visibleItems: MapItem[] = [];
-        // freeSpots is bounded by the geohash-range listener migration — it
+        // freeSpots is bounded to the area the server answered for — it
         // must be filtered against activeRegion (the center/radius the data
         // was actually queried for), not the raw, possibly-ahead-of-the-data
         // searchCenter/filterRadiusMiles props, or a pending region change

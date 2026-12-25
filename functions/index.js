@@ -55,6 +55,7 @@ const { applyBlockChange, blockedUsersOf, withoutBlockedPairs, forgetBlockedAcco
 const { submitReportHandler, anonymizeReporter, screenClientReport } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
+const { discoverPingsHandler } = require('./discoverPings');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
@@ -7082,6 +7083,12 @@ exports.syncPublicProfile = onDocumentWritten(
 exports.submitReport = onCall(
   { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   (request) => submitReportHandler(request, { db }),
+);
+
+// PQ447-02: the open Pings around a driver, without blocked pairs (functions/discoverPings.js).
+exports.discoverPings = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => discoverPingsHandler(request, { db, now: () => Timestamp.now() }),
 );
 
 // PQ447-04: marks a report an installed client wrote itself, and limits how many.

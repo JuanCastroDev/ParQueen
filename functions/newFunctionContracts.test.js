@@ -19,6 +19,7 @@ const callable = (identity) => ({ kind: 'callable', identity });
 const event = (type, document, retry, identity) => ({ kind: type, document, retry, identity });
 
 const NEW_FUNCTIONS = {
+  discoverPings: callable('user'),
   openConversation: callable('user'),
   startRequest: callable('user'),
   submitReport: callable('user'),
