@@ -3966,6 +3966,8 @@ async function readOwnerFcmToken(uid) {
   return typeof token === 'string' && token.length > 0 && token.length <= 4096 ? token : null;
 }
 
+const { cleaningReminderBody, isCleaningSuspended } = require('./cleaningReminderMessage');
+
 async function runCleaningReminders(nowMs = Date.now()) {
   const counts = { due: 0, sent: 0, failed: 0, skippedNoToken: 0, invalid: 0 };
   try {
@@ -3997,6 +3999,9 @@ async function runCleaningReminders(nowMs = Date.now()) {
 
         const savedAtGeneration = isFirestoreTimestamp(data.savedAt) ? data.savedAt.toMillis() : 'legacy';
         const deliveryId = `cleaning_${stableId(d.id, savedAtGeneration, ra.toMillis())}`;
+        const nextCleaningMs = isFirestoreTimestamp(data.nextCleaningAt) ? data.nextCleaningAt.toMillis() : null;
+        // A failed calendar read must not cost the driver their reminder.
+        const suspended = await isCleaningSuspended(db, nextCleaningMs).catch(() => false);
         const token = await readOwnerFcmToken(d.id);
         // Token lookup is asynchronous. A full replacement, reschedule or
         // deactivation must not be delivered from the older query snapshot.
@@ -4005,18 +4010,20 @@ async function runCleaningReminders(nowMs = Date.now()) {
         const latest = current.data() || {};
         if (latest.active !== true || latest.reminderEnabled !== true || latest.reminderSent !== false
           || !isFirestoreTimestamp(latest.reminderAt) || latest.reminderAt.toMillis() > nowMs) return;
+        const body = suspended ? null : cleaningReminderBody({
+          street: sanitizeReminderStreetName(data.streetName),
+          nextCleaningMs,
+          nowMs,
+          fallbackMinutes: coerceReminderMinutes(data.reminderMinutesBefore),
+        });
         if (!token) {
           counts.skippedNoToken++;
-        } else {
-          const street = sanitizeReminderStreetName(data.streetName);
-          const minutes = coerceReminderMinutes(data.reminderMinutesBefore);
+        } else if (body) {
           const push = {
             token,
             notification: {
               title: 'Move Your Car',
-              body: street
-                ? `Street cleaning on ${street} starts in ${minutes} minutes`
-                : `Street cleaning starts in ${minutes} minutes`,
+              body,
             },
             data: {
               navigationVersion: '1',

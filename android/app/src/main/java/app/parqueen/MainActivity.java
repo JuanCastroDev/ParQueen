@@ -59,6 +59,7 @@ public class MainActivity extends BridgeActivity {
 
         registerPlugin(PhoneAuthPlugin.class);
         registerPlugin(AppCheckBridgePlugin.class);
+        registerPlugin(DeviceSettingsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 

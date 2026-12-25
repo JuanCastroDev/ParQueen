@@ -7,6 +7,21 @@ sign, then read ParQueen's interpretation of it. Approved design reference:
 
 Status: implemented on `feat/sign-scanner-20261123`. Not committed, merged, or deployed.
 
+## Update: partial implementation of the Final design (2026-12-24)
+
+The sections below describe the first build. Where they differ, this section applies.
+
+- analyzeSign v1 is unchanged. The client now keeps a failure reason and shows a recovery screen per reason.
+- The photo is resized and redrawn as JPEG on the phone, which drops camera metadata.
+- Results use a status card (red, amber, blue, neutral; never green), re-checked while open.
+- Reminders are independent local notifications (15, 30, 60 minutes, or 8 PM the evening before),
+  replacing the in-app parking timer. Cancel them on the result or the scanner home.
+- Recent scans is kept.
+
+Not built from the approved design: first-use sheet, direct-to-camera entry, sign-by-sign detail, arrows,
+multiple signs or photos, the parking-time question, parked-car comparison, Settings access, End parking
+offer, Street Intelligence duplicate prompt, emergency suspension states.
+
 ## Architecture
 
 ### Before
