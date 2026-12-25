@@ -272,6 +272,48 @@ describe('PR447 corrections: step 1', () => {
   });
 });
 
+describe('PR447 corrections: how far a claimer can move their own hold', () => {
+  beforeAll(() => start(RULES));
+  beforeEach(seedPeople);
+  afterAll(() => env.cleanup());
+
+  const minutes = (n: number) => Timestamp.fromMillis(Date.now() + n * 60_000);
+  const scheduled = (releaseInMinutes: number) => spot(NEUTRAL, {
+    status: 'interested', interestedUserId: ME, claimState: 'committed',
+    expiresAt: minutes(180), interestExpiresAt: minutes(180), claimAutoReleaseAt: minutes(releaseInMinutes),
+  });
+  // The write installed and current clients make when a scheduled claim starts heading.
+  const heading = (deadline: Timestamp | null, extra: Record<string, unknown> = {}) => updateDoc(doc(as(ME), 'spots/hold'), {
+    claimState: 'heading', ownerLeavingNow: null, ownerLeavingNowAt: null, etaMinutes: 10,
+    interestExpiresAt: deadline, claimReminderAt: null, claimReminderSentAt: null, claimAutoReleaseAt: null, ...extra,
+  });
+
+  it('allows the drive window installed clients write, with a fast device clock', async () => {
+    await seed('spots/hold', scheduled(90));
+    await assertSucceeds(heading(minutes(24)));
+  });
+
+  it('allows the current client to keep a promised hold longer than the drive window', async () => {
+    const data = scheduled(90);
+    await seed('spots/hold', data);
+    await assertSucceeds(heading(data.claimAutoReleaseAt as Timestamp));
+  });
+
+  it('refuses a deadline past both the drive window and the promise, or none at all', async () => {
+    await seed('spots/hold', scheduled(40));
+    await assertFails(heading(minutes(60)));
+    await assertFails(heading(minutes(179)));
+    await assertFails(heading(null));
+  });
+
+  it('refuses a raised auto-release, and a second move of the deadline once heading', async () => {
+    await seed('spots/hold', scheduled(40));
+    await assertFails(heading(minutes(15), { claimAutoReleaseAt: minutes(170) }));
+    await assertSucceeds(heading(minutes(15)));
+    await assertFails(heading(minutes(20)));
+  });
+});
+
 describe('PR447 corrections: step 2 (after old clients are retired)', () => {
   beforeAll(() => start(withSwitchOff('legacyClientChatCreateAllowed')
     .replace(/(function legacyClaimedPingListAllowed\(\) \{\s*return )true;/, '$1false;')));

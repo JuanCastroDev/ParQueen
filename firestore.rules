@@ -791,6 +791,23 @@ service cloud.firestore {
       return true;
     }
 
+    // A claimer moves the hold deadline once, when a scheduled claim starts
+    // heading: to a drive window (15 minutes at most, plus 10 for device clock
+    // skew) or to the auto-release already promised. Without this a claimer
+    // could hold a Ping for as long as it lives. The auto-release can only be
+    // cleared, so it cannot be raised first and then used as that promise.
+    function headingKeepsHoldBounds() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return (!changed.hasAny(['claimAutoReleaseAt'])
+          || request.resource.data.get('claimAutoReleaseAt', null) == null)
+        && (!changed.hasAny(['interestExpiresAt'])
+          || (resource.data.get('claimState', null) == 'committed'
+            && request.resource.data.interestExpiresAt is timestamp
+            && (request.resource.data.interestExpiresAt <= request.time + duration.value(25, 'm')
+              || (resource.data.get('claimAutoReleaseAt', null) is timestamp
+                && request.resource.data.interestExpiresAt <= resource.data.claimAutoReleaseAt))));
+    }
+
     // A block in either direction with the finder or with the claimer.
     function spotPeopleBlocked(data) {
       let claimer = data.get('interestedUserId', null);
@@ -889,7 +906,8 @@ service cloud.firestore {
           && resource.data.get('claimState', null) != 'arrived_pending_outcome'
           && onlyChanges(['claimState', 'ownerLeavingNow', 'ownerLeavingNowAt',
                           'etaMinutes', 'interestExpiresAt',
-                          'claimReminderAt', 'claimReminderSentAt', 'claimAutoReleaseAt']))
+                          'claimReminderAt', 'claimReminderSentAt', 'claimAutoReleaseAt'])
+          && headingKeepsHoldBounds())
 
         // Arm 4: Claimer marks arrived. The same commit must set status
         // occupied, claimState arrived_pending_outcome, and arrivedAt, and

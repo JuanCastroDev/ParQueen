@@ -321,6 +321,25 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         expect(resp.error?.status).toBe('PERMISSION_DENIED');
     });
 
+    it('PQ447-03: admin views show an email that moved to private/account', async () => {
+        const idToken = await adminIdToken(uid);
+        const targetId = testUid('target');
+        cleanupUserIds.push(targetId);
+        await db.doc(`users/${targetId}`).set({ username: 'migrated' });
+        await db.doc(`users/${targetId}/private/account`).set({ email: 'moved@example.test' });
+
+        let found = null;
+        let cursor = null, done = false, guard = 0;
+        while (!done && !found && guard++ < 20) {
+            const resp = await callView(idToken, 'usersList', { cursor, limit: 200 });
+            expect(resp.error).toBeUndefined();
+            found = resp.result.users.find(u => u.id === targetId);
+            cursor = resp.result.nextCursor;
+            done = resp.result.done;
+        }
+        expect(found.email).toBe('moved@example.test');
+    });
+
     it('AR-7: usersList returns only intended fields (data minimization)', async () => {
         const idToken = await adminIdToken(uid);
         const targetId = testUid('target');
