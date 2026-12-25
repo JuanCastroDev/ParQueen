@@ -433,6 +433,14 @@ html.dark .pq-ping .p2-ampm button[aria-checked="true"] { color: #0b1527; }
 .pq-ping .p2-curb-pin[aria-pressed="true"] { border-color: var(--p2-accent); }
 /* The pin is the chip here: a second frame inside it pushed near-vertical pairs off a 320px screen. */
 .pq-ping .p3-curb-pin { padding: 0 10px 0 8px; }
+/* A wider font or larger text must not push a pin off the street. Unchanged while it fits;
+   otherwise it stops at the edge. Older engines ignore this and keep the centred transform. */
+.pq-ping .p3-street.is-oblique { container-type: inline-size; }
+.pq-ping .p3-curb-pin {
+  transform: translate(
+    min(max(-50%, calc(var(--pin-x) * -1cqw)), calc((100 - var(--pin-x)) * 1cqw - 100%)),
+    -50%);
+}
 .pq-ping .p3-curb-pin .p2-curb-chip, .pq-ping .p3-curb-pin .p2-curb-chip.is-selected {
   min-height: 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
 

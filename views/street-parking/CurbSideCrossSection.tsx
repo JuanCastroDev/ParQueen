@@ -126,7 +126,7 @@ const SideStep: React.FC<Props> = ({
         className={`pq-curb-side-choice ${oblique ? `p2-curb-pin p3-curb-pin${isChosen ? ' is-selected' : ''}` : `p2-curb-btn p3-curb-btn is-${place}`}`}
         {...(traffic ? { 'data-driving-side': curb.drivingSide } : { 'data-cardinal': curb.cardinal })}
         data-place={place}
-        style={position ? { left: `${position.x}%`, top: `${position.y}%` } : undefined}
+        style={position ? { left: `${position.x}%`, top: `${position.y}%`, '--pin-x': position.x } as React.CSSProperties : undefined}
         disabled={loading}
         onClick={() => { if (!loading) setSelected(curb.token); }}
       >
