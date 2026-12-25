@@ -1251,8 +1251,6 @@ const en: Record<string, string> = {
     'scanner.read_cta': "Read this sign",
     'scanner.reading_eyebrow': "One moment",
     'scanner.reading_title': "Reading the sign…",
-    'scanner.reading_step_1': "Checking the days and hours…",
-    'scanner.reading_step_2': "Reading the posted times…",
     'scanner.cancel': "Cancel",
     'scanner.result_eyebrow': "What the sign appears to say",
     'scanner.verdict_yes': "Parking appears allowed",
@@ -1699,6 +1697,9 @@ const en: Record<string, string> = {
     'ping_flow.street_map_hint': 'You can also tap a street on the map.',
     'ping_flow.street_unclear': 'ParQueen could not verify two distinct curbs here.',
     // ── end Ping flow ──
+    'scanner.safety_line': "Only photograph a sign when you're safely stopped, never while driving.",
+    'scanner.eyebrow_unchecked': "Suspension not checked",
+    'scanner.suspended_scope': "This applies to street cleaning only. Check for posted notices; other posted rules still apply.",
     'scanner.tomorrow': "Tomorrow",
     'scanner.today': "Today",
     'scanner.open_settings': "Open Settings",

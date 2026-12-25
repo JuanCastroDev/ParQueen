@@ -1251,8 +1251,6 @@ const es: Record<string, string> = {
     'scanner.read_cta': "Leer esta señal",
     'scanner.reading_eyebrow': "Un momento",
     'scanner.reading_title': "Leyendo la señal…",
-    'scanner.reading_step_1': "Revisando los días y horarios…",
-    'scanner.reading_step_2': "Leyendo los horarios publicados…",
     'scanner.cancel': "Cancelar",
     'scanner.result_eyebrow': "Lo que parece decir la señal",
     'scanner.verdict_yes': "Parece que se permite parquear",
@@ -1699,6 +1697,9 @@ const es: Record<string, string> = {
     'ping_flow.street_map_hint': 'También puedes tocar una calle en el mapa.',
     'ping_flow.street_unclear': 'ParQueen no pudo verificar dos calles distintas aquí.',
     // ── end Ping flow ──
+    'scanner.safety_line': "Fotografía un letrero solo cuando estés detenido en un lugar seguro, nunca al manejar.",
+    'scanner.eyebrow_unchecked': "Suspensión sin comprobar",
+    'scanner.suspended_scope': "Esto aplica solo a la limpieza de la calle. Revisa si hay avisos; las demás reglas publicadas siguen vigentes.",
     'scanner.tomorrow': "Mañana",
     'scanner.today': "Hoy",
     'scanner.open_settings': "Abrir Ajustes",

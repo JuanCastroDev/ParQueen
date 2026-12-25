@@ -39,7 +39,6 @@ interface SignScannerViewProps {
  * `change` event before deciding nothing came back.
  */
 const CAMERA_RETURN_GRACE_MS = 1200;
-const READING_STEP_MS = 1600;
 const UNDO_MS = 5000;
 /** How often an open result is re-checked against the clock. */
 const RESULT_REFRESH_MS = 30_000;
@@ -91,7 +90,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   const [recent, setRecent] = useState<RecentScan[]>(() => loadRecentScans());
   const [newScanId, setNewScanId] = useState<string | null>(null);
   const [cameraMissed, setCameraMissed] = useState(false);
-  const [readingStep, setReadingStep] = useState(0);
   const [undoScans, setUndoScans] = useState<RecentScan[] | null>(null);
   /** The first-use question about Google's AI service is open. */
   const [askingConsent, setAskingConsent] = useState(false);
@@ -122,14 +120,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   useEffect(() => {
     focusRef.current?.focus?.({ preventScroll: true });
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [phase]);
-
-  /* Rotate the reading sub-line while waiting. */
-  useEffect(() => {
-    if (phase !== 'reading') return;
-    setReadingStep(0);
-    const id = setInterval(() => setReadingStep(s => s + 1), READING_STEP_MS);
-    return () => clearInterval(id);
   }, [phase]);
 
   useEffect(() => {
@@ -197,6 +187,18 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     node.addEventListener('cancel', onCancel);
     return () => node.removeEventListener('cancel', onCancel);
   }, [noteCameraReturnedEmpty]);
+
+  /* A returning driver's Scan tap goes on to the camera. Only while the phone still counts that tap:
+     otherwise the picker is refused and this screen, with its own button, is what they see. No
+     in-flight flag, so a refused launch never disables that button. */
+  const autoOpenedRef = useRef(false);
+  useEffect(() => {
+    if (autoOpenedRef.current) return;
+    autoOpenedRef.current = true;
+    if (typeof navigator === 'undefined' || !navigator.userActivation?.isActive) return;
+    if (!canPhotographSigns() || !hasAiPhotoConsent()) return;
+    fileInputRef.current?.click?.();
+  }, []);
 
   const openCamera = () => {
     if (captureInFlightRef.current) return;
@@ -395,6 +397,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
                 <Lock size={14} strokeWidth={2} aria-hidden />
                 {t('scanner.camera_note')}
               </p>
+              <p className="pq-scan-micro">{t('scanner.safety_line')}</p>
             </>
           ) : (
             <p className="pq-scan-hint pq-scan-hint--plain" role="status">
@@ -494,7 +497,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
       </>
     );
   } else if (phase === 'reading') {
-    const steps = [t('scanner.reading_step_1'), t('scanner.reading_step_2')];
     body = (
       <>
         <p className="pq-scan-eyebrow">{t('scanner.reading_eyebrow')}</p>
@@ -504,7 +506,6 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
         {photoFrame(true)}
         <div className="pq-scan-progress">
           <div className="pq-scan-bar" aria-hidden="true" />
-          <p className="pq-scan-sub" aria-hidden="true">{steps[readingStep % steps.length]}</p>
         </div>
       </>
     );
@@ -518,6 +519,8 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     const stale = status.case === 'ended' || status.case === 'cleaning-suspended';
     const verdict = stale ? t(`scanner.case.${status.case}`)
       : t(result.status === 'YES' ? 'scanner.verdict_yes' : result.status === 'NO' ? 'scanner.verdict_no' : 'scanner.verdict_conditional');
+    // Street cleaning can be suspended, and no list proves it is not.
+    const unchecked = facts.rule === 'street-cleaning' && !suspended && !stale;
     const holiday = majorLegalHoliday(toNYCDateKey(new Date(facts.startsAt ?? now)));
     const time = status.time;
     const timeValue = !time ? '' : time.label === 'until' ? formatClock(time.to!, lang)
@@ -528,7 +531,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
       <>
         <div role="status" aria-live="polite">
           <div className={`pq-scan-card pq-scan-card--${status.tone}`}>
-            <p className="pq-scan-eyebrow">{t('scanner.result_eyebrow')}</p>
+            <p className="pq-scan-eyebrow">{t(unchecked ? 'scanner.eyebrow_unchecked' : 'scanner.result_eyebrow')}</p>
             <h2 ref={focusRef} tabIndex={-1} className="pq-scan-card-h">{toneIcon(status.tone, { ...SMALL, size: 18 })}{verdict}</h2>
             {time && (
               <p className="pq-scan-card-time">
@@ -537,6 +540,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
               </p>
             )}
             {!stale && <p className="pq-scan-card-note">{t(`scanner.case.${status.case}`)}</p>}
+            {status.case === 'cleaning-suspended' && <p className="pq-scan-card-note">{t('scanner.suspended_scope')}</p>}
           </div>
           <p className="pq-scan-res-h">{result.explanation}</p>
           {result.actionableAdvice && <p className="pq-scan-res-body">{result.actionableAdvice}</p>}

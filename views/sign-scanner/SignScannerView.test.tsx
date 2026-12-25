@@ -632,3 +632,47 @@ describe('Sign Scanner AI permission', () => {
     expect(textOf(r)).toContain('No parking.');
   });
 });
+
+/* ── approved states closed in phase 3 ───────────────────────────────────── */
+describe('Sign Scanner approved entry and uncertainty states', () => {
+  const cleaning = () => ({ status: 'CONDITIONAL', explanation: 'Street cleaning.', restrictionStartsAt: nyLocal(Date.now() + 90 * 60_000) });
+
+  it('heads an unconfirmed cleaning reading "Suspension not checked", and scopes a listed one', async () => {
+    const eyebrow = (r: R) => collectText(r.root.findAll(n => n.type === 'p' && n.props.className === 'pq-scan-eyebrow')[0]);
+    const r = await mount();
+    await scanWith(r, cleaning());
+    expect(eyebrow(r)).toBe('Suspension not checked');
+    mocks.findSuspension.mockResolvedValue({ label: 'Holiday' });
+    const r2 = await mount();
+    await scanWith(r2, cleaning());
+    expect(textOf(r2)).toContain('street cleaning only');
+  });
+
+  it('carries the driving-safety line and names no reading stage it cannot observe', async () => {
+    const r = await mount();
+    expect(textOf(r)).toContain('never while driving');
+    analyzeParkingSign.mockReturnValue(new Promise(() => {}));
+    await click(r, t('scanner.cta'));
+    await takePhoto(r);
+    await click(r, t('scanner.read_cta'));
+    expect(textOf(r)).toContain('Reading the sign');
+    expect(textOf(r)).not.toContain('Checking the days');
+  });
+
+  it.each([
+    ['a returning driver whose tap still counts', true, true, 1],
+    ['a first-time driver', true, false, 0],
+    ['a mount with no tap behind it', false, true, 0],
+  ])('goes to the camera only for %s', async (_name, active, consented, opens) => {
+    vi.stubGlobal('navigator', { userActivation: { isActive: active }, onLine: true });
+    mocks.native.value = true;
+    mocks.consent.value = consented;
+    const inputClick = vi.fn();
+    const r = await mount({}, inputClick);
+    expect(inputClick).toHaveBeenCalledTimes(opens);
+    // A refused launch must never leave the button dead.
+    await click(r, t('scanner.cta'));
+    expect(inputClick).toHaveBeenCalledTimes(opens + 1);
+    vi.unstubAllGlobals();
+  });
+});
