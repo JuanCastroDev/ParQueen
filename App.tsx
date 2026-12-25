@@ -1333,7 +1333,7 @@ export default function App() {
                   setCurrentView(AppView.MAP);
                 }}
               />
-              <ClaimBar className="is-top" state={myClaim} onOpen={(id) => {
+              <ClaimBar className="is-over-nav" state={myClaim} onOpen={(id) => {
                 myClaim.markOpened();
                 setActiveChatContext(null);
                 setChatReturnSpotId(null);

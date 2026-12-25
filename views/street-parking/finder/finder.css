@@ -252,7 +252,8 @@ html.dark .pqf-parked { background: linear-gradient(180deg, transparent 0%, rgba
 .pqf .pqf-claimbar-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--f-accent); transform-origin: 0 50%; }
 /* Over Nearby and Messages, which have no map column to sit in. */
 .pqf.pqf-claimbar-wrap.is-over-nav { position: fixed; left: 0; right: 0; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 44; padding: 0 16px; }
-.pqf.pqf-claimbar-wrap.is-top { position: fixed; left: 0; right: 0; top: calc(64px + env(safe-area-inset-top)); z-index: 44; padding: 0 16px; }
+/* A conversation has its own claim card under the header; the bar would cover it. */
+div:has(.pq-chat-header) > .pqf.pqf-claimbar-wrap { display: none; }
 /* On the map it sits just above the navigation, and the other floating controls move up. */
 .mobile-map-controls .pqf.pqf-claimbar-wrap.map-bottom-claim { position: fixed; left: 0; right: 0; bottom: calc(var(--mobile-primary-nav-space, 88px) + 12px); z-index: 35; width: auto; padding: 0 16px; }
 .mobile-map-controls:has(.map-bottom-claim) .map-secondary-controls.map-secondary-controls { bottom: calc(var(--mobile-primary-nav-space, 88px) + 88px); }
