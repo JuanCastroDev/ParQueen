@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import { THEME_KEY } from './deviceStatePolicy';
 
 /**
@@ -39,6 +40,10 @@ export function useThemePreference(): [ThemePreference, (next: ThemePreference) 
       const root = window.document.documentElement;
       if (dark) root.classList.add('dark');
       else root.classList.remove('dark');
+      // The system bars follow the app's appearance, not the phone's, or their icons disappear into the map.
+      if (Capacitor.isNativePlatform()) {
+        void SystemBars.setStyle({ style: dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light }).catch(() => {});
+      }
     };
     apply();
     if (preference !== 'system' || !scheme) return undefined;
