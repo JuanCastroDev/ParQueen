@@ -30,6 +30,9 @@ const PUSH_COPY = Object.freeze({
   handoff_success_title: { en: 'Handoff complete', es: 'Entrega completada' },
   handoff_success_body: { en: 'Open ParQueen to see the result.', es: 'Abre ParQueen para ver el resultado.' },
 
+  claim_reminder_title: { en: '🅿️ Spot opening soon', es: '🅿️ Lugar abriéndose pronto' },
+  claim_reminder_body: { en: 'The scheduled Ping you claimed opens soon. Time to head over?', es: 'El Ping programado que reclamaste se libera pronto. ¿Vas para allá?' },
+
   message_new_title: { en: 'New parking message', es: 'Nuevo mensaje de estacionamiento' },
   message_new_body: { en: 'Open ParQueen to view.', es: 'Abre ParQueen para verlo.' },
 });

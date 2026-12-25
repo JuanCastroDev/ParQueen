@@ -278,6 +278,8 @@ describe('Ping notification/privacy Function contract', () => {
 
         expect(sent).toHaveLength(1);
         expect(sent[0].notification.title).toBe('🅿️ Lugar abriéndose pronto');
+        expect(sent[0].notification.body).toBe('El Ping programado que reclamaste se libera pronto. ¿Vas para allá?');
+        expect(JSON.stringify(sent[0].notification)).not.toContain('Owner');
         const notifications = await db.collection('spotNotifications').where('spotId', '==', spotId).get();
         expect(notifications.docs).toHaveLength(1);
         const internalClaimId = notifications.docs[0].data().claimId;
