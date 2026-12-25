@@ -8,9 +8,6 @@ const PUSH_COPY = Object.freeze({
   nearby_body: { en: 'A driver shared a Ping ~{miles} mi away.', es: 'Un conductor compartió un Ping a ~{miles} mi.' },
   nearby_close_body: { en: 'A driver shared a Ping close to you.', es: 'Un conductor compartió un Ping muy cerca de ti.' },
 
-  reminder_title: { en: '🅿️ Spot opening soon', es: '🅿️ Lugar abriéndose pronto' },
-  reminder_body: { en: 'Your scheduled Ping opens soon. Open ParQueen to confirm you are heading over.', es: 'Tu Ping programado se abre pronto. Abre ParQueen y confirma que vas para allá.' },
-
   claimed_title: { en: 'Your Ping was claimed', es: 'Reclamaron tu Ping' },
   claimed_heading_body: { en: 'A driver is heading over.', es: 'Un conductor va en camino.' },
   claimed_scheduled_body: { en: 'A driver claimed it for the time you set.', es: 'Un conductor lo reclamó para la hora que indicaste.' },
@@ -32,12 +29,6 @@ const PUSH_COPY = Object.freeze({
   delayed_body: { en: 'Open the Ping you claimed for details.', es: 'Abre el Ping que reclamaste para ver los detalles.' },
   handoff_success_title: { en: 'Handoff complete', es: 'Entrega completada' },
   handoff_success_body: { en: 'Open ParQueen to see the result.', es: 'Abre ParQueen para ver el resultado.' },
-
-  message_title: { en: 'New message', es: 'Mensaje nuevo' },
-  message_body: { en: 'Open ParQueen to read it.', es: 'Abre ParQueen para leerlo.' },
-
-  cleaning_title: { en: 'Move Your Car', es: 'Mueve tu auto' },
-  cleaning_body: { en: 'Street cleaning starts in {minutes} minutes', es: 'La limpieza de la calle empieza en {minutes} minutos' },
 });
 
 function pushCopy(key, lang, params = {}) {

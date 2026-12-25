@@ -57,6 +57,7 @@ export default defineConfig({
       'functions/blockAuthority.integration.test.js',
       'functions/submitReport.integration.test.js',
       'functions/publicProfile.integration.test.js',
+      'functions/pushDelivery.integration.test.js',
     ],
     testTimeout: 120000,
     hookTimeout: 120000,

@@ -1,6 +1,6 @@
 'use strict';
 
-// Handoff and message pushes, driven by documents other code already commits.
+// Handoff pushes, driven by documents other code already commits.
 // The push is a side effect: it never writes claim, handoff or chat state.
 //
 // A trigger may run twice or late. Each push is reserved once in
@@ -125,32 +125,6 @@ async function pushHandoffNotice(event, deps) {
   );
 }
 
-async function pushNewMessage(event, deps) {
-  const { chatId, messageId } = event.params || {};
-  const senderId = event.data?.data?.()?.senderId;
-  if (!chatId || !messageId || typeof senderId !== 'string' || !eventIsFresh(event, deps.now())) {
-    return { status: 'skipped', reason: 'event' };
-  }
-  const chat = await deps.db.doc(`chats/${chatId}`).get();
-  const participants = chat.exists && !chat.data().deleting ? chat.data().participants : null;
-  if (!Array.isArray(participants) || !participants.includes(senderId)) return { status: 'skipped', reason: 'event' };
-  const recipient = participants.find((uid) => typeof uid === 'string' && uid !== senderId);
-  if (!recipient) return { status: 'skipped', reason: 'event' };
-  return sendOnce(
-    deliveryIdOf('message', chatId, messageId, recipient),
-    { functionName: 'pushNewMessage', spotId: null, actorUserId: senderId, recipientUserId: recipient },
-    {
-      category: 'messages',
-      titleKey: 'message_title',
-      bodyKey: 'message_body',
-      data: { navigationVersion: '1', navigationType: 'notifications' },
-      // One lock-screen entry per conversation, not one per message.
-      collapseKey: deliveryIdOf('chat', chatId).slice(0, 45),
-    },
-    deps,
-  );
-}
-
 module.exports = {
-  MAX_EVENT_AGE_MS, NOTICE_COPY, handoffStep, pushHandoffNotice, pushHandoffProgress, pushNewMessage,
+  MAX_EVENT_AGE_MS, NOTICE_COPY, handoffStep, pushHandoffNotice, pushHandoffProgress,
 };

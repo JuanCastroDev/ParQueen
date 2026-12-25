@@ -7,7 +7,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, Timestamp, updateDoc, where,
+  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
 } from 'firebase/firestore';
 
 const PROJECT_ID = 'demo-parkqueen-rules-test';
@@ -92,6 +92,26 @@ describe('backend contract rules: step 1 (deployed before new clients)', () => {
     await assertSucceeds(getDoc(doc(as(ME), `users/${NEUTRAL}`)));
     await assertFails(getDoc(doc(as(ME), `users/${BLOCKER}`)));
     await assertSucceeds(getDoc(doc(as(BLOCKER), `users/${ME}`)));
+  });
+
+  it('lets only the owner register, pause and remove a push installation', async () => {
+    const path = `users/${ME}/devices/device_0001`;
+    const device = { token: 't', paused: false, platform: 'ios', lang: 'es', updatedAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(as(ME), path), device));
+    await assertSucceeds(setDoc(doc(as(ME), path), { ...device, paused: true }));
+    await assertFails(getDoc(doc(as(NEUTRAL), path)));
+    await assertFails(setDoc(doc(as(NEUTRAL), path), device));
+    await assertFails(setDoc(doc(as(ME), path), { ...device, extra: 1 }));
+    await assertFails(setDoc(doc(as(ME), path), { ...device, platform: 'x' }));
+    await assertSucceeds(deleteDoc(doc(as(ME), path)));
+  });
+
+  it('accepts known push categories and keeps the installed preference write', async () => {
+    const path = `users/${ME}/private/preferences`;
+    await assertSucceeds(setDoc(doc(as(ME), path), { fcmToken: 't', lang: 'en' }));
+    await assertSucceeds(setDoc(doc(as(ME), path), { pushCategories: { messages: false } }));
+    await assertFails(setDoc(doc(as(ME), path), { pushCategories: { other: true } }));
+    await assertFails(setDoc(doc(as(ME), path), { pushCategories: { nearby: 'yes' } }));
   });
 
   it('keeps sealed evidence and server reports unreadable and unwritable', async () => {

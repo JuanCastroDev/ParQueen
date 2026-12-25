@@ -616,6 +616,9 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         // cancelClaim, claimSpot, prepareClaimIntent, revokeClaimIntent, and
         // finderCancelSpot each declare the same parqueen-cancel identity.
         // The address must appear on those five exports and nowhere else.
+        // syncBlockAuthority and syncPublicProfile (parqueen-system-events),
+        // submitReport (parqueen-user), and one shared options object for the
+        // two handoff push triggers (parqueen-messaging) moved it from 51 to 55.
         const allServiceAccountMatches = indexSrc.match(/serviceAccount:\s*'[^']+'/g) || [];
         const cancelSa = 'parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com';
         for (const name of ['cancelClaim', 'claimSpot', 'prepareClaimIntent', 'revokeClaimIntent', 'finderCancelSpot']) {
@@ -628,7 +631,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
             expect(slice).not.toMatch(/serviceAccount:\s*'(?!parqueen-cancel@)/);
         }
         expect(indexSrc.match(/parqueen-cancel@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com/g) || []).toHaveLength(5);
-        expect(allServiceAccountMatches).toHaveLength(51);
+        expect(allServiceAccountMatches).toHaveLength(55);
     });
 
     it("AR-29: Runtime-IAM canary config-contract — moderateAvatarUpload's serviceAccount is the dedicated avatar-moderator identity, Storage-trigger config unaffected", () => {

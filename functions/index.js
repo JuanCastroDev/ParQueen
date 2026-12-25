@@ -1,5 +1,5 @@
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { onDocumentCreated, onDocumentDeleted, onDocumentWritten } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentDeleted, onDocumentUpdated, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onObjectFinalized } = require("firebase-functions/v2/storage");
 const { onInit } = require('firebase-functions/core');
@@ -55,6 +55,9 @@ const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blo
 const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
 const { deletionStatus } = require('./deletionStatus');
+const { readPushAccount, removeStaleToken } = require('./pushDelivery');
+const { categoryAllowed, pushTargets } = require('./pushTargets');
+const { pushHandoffNotice, pushHandoffProgress } = require('./handoffPush');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -782,9 +785,10 @@ exports.processScheduledClaims = onSchedule(
       const finderName = spot.finderName || "Someone";
 
       // FCM push if token available
-      const prefsSnap = await db.doc(`users/${spot.interestedUserId}/private/preferences`).get();
-      const prefs = prefsSnap.exists ? prefsSnap.data() : {};
-      const fcmToken = prefs.fcmToken || null;
+      const account = await readPushAccount(db, spot.interestedUserId);
+      const prefs = account.prefs || {};
+      // A reminder the driver scheduled ignores the older master switch.
+      const targets = categoryAllowed(prefs, 'handoffs', true) ? pushTargets(prefs, account.devices) : [];
       const message = localizeNotification('reminder', prefs.lang, { name: finderName });
       const deliveryId = await db.runTransaction(async tx => {
         const fresh = await tx.get(d.ref);
@@ -810,10 +814,10 @@ exports.processScheduledClaims = onSchedule(
         tx.update(d.ref, { claimReminderAt: null, claimReminderSentAt: now });
         return publicDeliveryId;
       });
-      if (deliveryId && fcmToken) {
+      for (const { token } of deliveryId ? targets : []) {
         try {
           const push = {
-            token: fcmToken,
+            token,
             notification: { title: prefs.lang === 'es' ? "🅿️ Lugar abriéndose pronto" : "🅿️ Spot opening soon", body: message },
             data: {
               navigationVersion: '1',
@@ -1029,10 +1033,7 @@ exports.notifyNearbyUsers = onDocumentCreated(
       // Fetch all preferences concurrently — Admin SDK has no getAll() for subcollection
       // paths, so concurrent individual .get() calls are the correct batching approach.
       const prefsResults = await Promise.all(
-          candidates.map(c =>
-              db.doc(`users/${c.userId}/private/preferences`).get()
-                .then(snap => ({ userId: c.userId, distMiles: c.distMiles, prefs: snap.exists ? snap.data() : null }))
-          )
+          candidates.map(async c => ({ userId: c.userId, distMiles: c.distMiles, ...await readPushAccount(db, c.userId) }))
       );
 
       const messages = buildMessages(prefsResults, event.params.spotId);
@@ -1042,8 +1043,11 @@ exports.notifyNearbyUsers = onDocumentCreated(
       // Claim each recipient before sending. A repeated Firestore event observes
       // the durable delivery document and cannot duplicate its push or bell row.
       if (typeof event.id !== 'string' || !event.id) return;
-      const claimedMessages = (await Promise.all(messages.map(async message => {
-        const recipientId = message.recipientUserId;
+      const byRecipient = new Map();
+      for (const message of messages) {
+        byRecipient.set(message.recipientUserId, [...(byRecipient.get(message.recipientUserId) || []), message]);
+      }
+      const claimedMessages = (await Promise.all([...byRecipient].map(async ([recipientId, installations]) => {
         const deliveryId = `nearby_${stableId(event.id, recipientId)}`;
         const deliveryRef = db.doc(`notificationDeliveries/${deliveryId}`);
         const bellRef = db.doc(`spotNotifications/${deliveryId}`);
@@ -1068,18 +1072,19 @@ exports.notifyNearbyUsers = onDocumentCreated(
             message: 'A new Ping is available nearby.',
             createdAt: claimedAt,
           });
-          return {
+          return installations.map(message => ({
             ...message,
             data: { ...message.data, deliveryId },
             deliveryId,
-          };
+          }));
         });
-      }))).filter(Boolean);
+      }))).filter(Boolean).flat();
 
       if (claimedMessages.length === 0) return;
 
       let totalSent = 0, totalFailed = 0;
       const staleRecipients = [];
+      const outcomes = new Map();
       for (let i = 0; i < claimedMessages.length; i += FCM_BATCH) {
           const chunk = claimedMessages.slice(i, i + FCM_BATCH);
           const outbound = chunk.map(({ recipientUserId, deliveryId, ...message }) => message);
@@ -1087,59 +1092,36 @@ exports.notifyNearbyUsers = onDocumentCreated(
           totalSent += response.successCount;
           totalFailed += response.failureCount;
           const staleTokens = new Set(collectStaleTokens(outbound, response.responses));
-          await Promise.all(chunk.map((message, index) => {
+          chunk.forEach((message, index) => {
             const result = response.responses[index];
             if (staleTokens.has(message.token)) {
               staleRecipients.push({ userId: message.recipientUserId, token: message.token });
             }
-            return db.doc(`notificationDeliveries/${message.deliveryId}`).update({
-              status: result?.success ? 'sent' : 'failed',
-              completedAt: Timestamp.now(),
-              failureCode: result?.success ? null : String(result?.error?.code || 'messaging/unknown'),
-            });
-          }));
+            // Delivered if any installation took it.
+            if (result?.success) outcomes.set(message.deliveryId, null);
+            else if (!outcomes.has(message.deliveryId)) {
+              outcomes.set(message.deliveryId, String(result?.error?.code || 'messaging/unknown'));
+            }
+          });
       }
+      await Promise.all([...outcomes].map(([deliveryId, failureCode]) =>
+        db.doc(`notificationDeliveries/${deliveryId}`).update({
+          status: failureCode ? 'failed' : 'sent',
+          completedAt: Timestamp.now(),
+          failureCode,
+        })));
       console.log(`Geofence push: ${totalSent} sent, ${totalFailed} failed, ${staleRecipients.length} stale tokens`);
 
       // Best-effort stale token cleanup
       if (staleRecipients.length > 0) {
           await _pingNotificationHooks.beforeStaleTokenCleanup?.();
-          await Promise.all(staleRecipients.map(({ userId, token }) => {
-            const prefsRef = db.doc(`users/${userId}/private/preferences`);
-            return db.runTransaction(async tx => {
-              const current = await tx.get(prefsRef);
-              if (current.exists && current.data().fcmToken === token) {
-                tx.update(prefsRef, { fcmToken: FieldValue.delete() });
-              }
-            }).catch(() => {});
-          }));
+          await Promise.all(staleRecipients.map(({ userId, token }) =>
+            removeStaleToken(db, userId, token).catch(() => {})));
       }
     } catch (error) {
       console.error("Error in notifyNearbyUsers:", sanitizeError(error));
     }
   }
-);
-
-// BC-04: keeps both drivers' private/restrictions and the pair's conversations
-// in step with the block record. Recomputes from current data, so it is safe to
-// run twice or out of order.
-exports.syncBlockAuthority = onDocumentWritten(
-  { document: 'users/{userId}/private/social', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
-  (event) => applyBlockChange(
-    db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
-  ),
-);
-
-// BC-01: the server-owned copy of what one driver may read about another.
-exports.syncPublicProfile = onDocumentWritten(
-  { document: 'users/{userId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
-  (event) => syncPublicProfile(db, event.params.userId),
-);
-
-// BC-05: files a report with its evidence sealed by the server.
-exports.submitReport = onCall(
-  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
-  (request) => submitReportHandler(request, { db }),
 );
 
 // 4) Generate and send email OTP
@@ -4024,11 +4006,11 @@ function coerceReminderMinutes(v) {
   return Number.isInteger(v) && v > 0 && v <= 1440 ? v : CLEANING_REMINDER_DEFAULT_MINUTES;
 }
 
-async function readOwnerFcmToken(uid) {
-  if (typeof uid !== 'string' || uid.length === 0 || uid.includes('/')) return null;
-  const prefs = await db.doc(`users/${uid}/private/preferences`).get();
-  const token = prefs.exists ? prefs.get('fcmToken') : null;
-  return typeof token === 'string' && token.length > 0 && token.length <= 4096 ? token : null;
+// The owner's installations. The session doc's own token is never used.
+async function cleaningTargets(uid) {
+  if (typeof uid !== 'string' || uid.length === 0 || uid.includes('/')) return [];
+  const { prefs, devices } = await readPushAccount(db, uid);
+  return categoryAllowed(prefs, 'cleaning', true) ? pushTargets(prefs, devices) : [];
 }
 
 async function runCleaningReminders(nowMs = Date.now()) {
@@ -4062,7 +4044,7 @@ async function runCleaningReminders(nowMs = Date.now()) {
 
         const savedAtGeneration = isFirestoreTimestamp(data.savedAt) ? data.savedAt.toMillis() : 'legacy';
         const deliveryId = `cleaning_${stableId(d.id, savedAtGeneration, ra.toMillis())}`;
-        const token = await readOwnerFcmToken(d.id);
+        const targets = await cleaningTargets(d.id);
         // Token lookup is asynchronous. A full replacement, reschedule or
         // deactivation must not be delivered from the older query snapshot.
         const current = await d.ref.get();
@@ -4070,13 +4052,12 @@ async function runCleaningReminders(nowMs = Date.now()) {
         const latest = current.data() || {};
         if (latest.active !== true || latest.reminderEnabled !== true || latest.reminderSent !== false
           || !isFirestoreTimestamp(latest.reminderAt) || latest.reminderAt.toMillis() > nowMs) return;
-        if (!token) {
+        if (targets.length === 0) {
           counts.skippedNoToken++;
         } else {
           const street = sanitizeReminderStreetName(data.streetName);
           const minutes = coerceReminderMinutes(data.reminderMinutesBefore);
           const push = {
-            token,
             notification: {
               title: 'Move Your Car',
               body: street
@@ -4091,13 +4072,18 @@ async function runCleaningReminders(nowMs = Date.now()) {
             android: { priority: 'high' },
             apns: { payload: { aps: { sound: 'default', badge: 1 } } },
           };
-          try {
-            await (_pingNotificationHooks.send?.(push) ?? getMessaging().send(push));
-            counts.sent++;
-          } catch (e) {
-            counts.failed++;
-            console.error('cleaningReminders: FCM send failed', sanitizeError(e));
+          let delivered = false;
+          for (const { token } of targets) {
+            try {
+              const addressed = { token, ...push };
+              await (_pingNotificationHooks.send?.(addressed) ?? getMessaging().send(addressed));
+              delivered = true;
+            } catch (e) {
+              console.error('cleaningReminders: FCM send failed', sanitizeError(e));
+            }
           }
+          if (delivered) counts.sent++;
+          else counts.failed++;
         }
         // Never acknowledge a later document version, even after failed sends
         // or when legacy rows have no savedAt. update() cannot recreate deletes.
@@ -6983,4 +6969,43 @@ exports.expireStaleWaitlistSignups = onSchedule(
     });
     if (tokens > 0) console.log(`expireStaleWaitlistSignups: removed ${tokens} expired unsubscribe token(s)`);
   }
+);
+
+// BC-04: keeps both drivers' private/restrictions and the pair's conversations
+// in step with the block record. Recomputes from current data, so it is safe to
+// run twice or out of order.
+exports.syncBlockAuthority = onDocumentWritten(
+  { document: 'users/{userId}/private/social', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => applyBlockChange(
+    db, event.params.userId, blockedUsersOf(event.data?.before), blockedUsersOf(event.data?.after),
+  ),
+);
+
+// BC-01: the server-owned copy of what one driver may read about another.
+exports.syncPublicProfile = onDocumentWritten(
+  { document: 'users/{userId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => syncPublicProfile(db, event.params.userId),
+);
+
+// BC-05: files a report with its evidence sealed by the server.
+exports.submitReport = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => submitReportHandler(request, { db }),
+);
+
+// BC-10: pushes driven by documents other code already commits. They must run
+// as parqueen-messaging, the only one of these identities that can send.
+const pushDeps = () => ({
+  db,
+  now: () => Date.now(),
+  sendEach: (pushes) => _pingNotificationHooks.sendEach?.(pushes) ?? getMessaging().sendEach(pushes),
+});
+const PUSH_TRIGGER = { region: 'us-central1', serviceAccount: 'parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com' };
+exports.pushHandoffProgress = onDocumentUpdated(
+  { document: 'spots/{spotId}', ...PUSH_TRIGGER },
+  (event) => pushHandoffProgress(event, pushDeps()),
+);
+exports.pushHandoffNotice = onDocumentCreated(
+  { document: 'spotNotifications/{notificationId}', ...PUSH_TRIGGER },
+  (event) => pushHandoffNotice(event, pushDeps()),
 );
