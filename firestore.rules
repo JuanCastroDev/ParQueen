@@ -322,6 +322,25 @@ service cloud.firestore {
       return a in blockedUsersOf(b) || b in blockedUsersOf(a);
     }
 
+    // Two-step releases (BC-01, BC-05). STEP 1 is `true`: installed clients
+    // that still read another driver's users/{uid}, or create a report
+    // directly, keep working. STEP 2 is a later reviewed release that returns
+    // false, once those clients are retired. Both steps are covered by
+    // firestore.rules.backend-contracts.test.ts.
+    function legacyPeerUserReadAllowed() {
+      return true;
+    }
+
+    function legacyClientReportCreateAllowed() {
+      return true;
+    }
+
+    // BC-04: the target blocked the caller. The other direction stays
+    // readable, so a driver can still see who is on their Blocked list.
+    function blockedByTarget(targetUid) {
+      return request.auth.uid in blockedUsersOf(targetUid);
+    }
+
     // A5 / SEC-002 create-rate and origin-chain. Rules cannot count a query,
     // so the Ping and its quota record are written in one transaction.
     // users/{uid}/pingCreateRate/current keeps the spot ids created in the
@@ -475,8 +494,12 @@ service cloud.firestore {
       // caller who passes actorMayUseProduct() (MessagesView). Deny list/query.
       // A Suspended or access-blocked caller cannot read profiles. Admin bulk
       // reads use Admin SDK.
-      // Approach B (narrow peer projection) is a separate follow-up.
-      allow get: if actorMayUseProduct();
+      // BC-01: other drivers read publicProfiles/{uid}. The peer branch here
+      // exists only for installed clients and closes at STEP 2.
+      allow get: if actorMayUseProduct() && (
+        request.auth.uid == userId
+        || (legacyPeerUserReadAllowed() && !blockedByTarget(userId))
+      );
       allow list: if false;
       // Direct client CREATE disabled — claimUsername (functions/index.js) is
       // now the sole authoritative writer of the initial users/{uid} doc
@@ -544,7 +567,15 @@ service cloud.firestore {
         allow write: if actorMayUseProduct() && request.auth.uid == userId
           && request.resource.data.keys().hasOnly([
                'notificationRadius', 'notificationsEnabled', 'sharePreciseLocation',
-               'lang', 'fcmToken', 'analyticsConsent'])
+               'lang', 'fcmToken', 'analyticsConsent', 'pushCategories'])
+          && (!('pushCategories' in request.resource.data)
+               || (request.resource.data.pushCategories is map
+                   && request.resource.data.pushCategories.keys().hasOnly(
+                        ['nearby', 'handoffs', 'messages', 'cleaning'])
+                   && request.resource.data.pushCategories.get('nearby', true) is bool
+                   && request.resource.data.pushCategories.get('handoffs', true) is bool
+                   && request.resource.data.pushCategories.get('messages', true) is bool
+                   && request.resource.data.pushCategories.get('cleaning', true) is bool))
           && (!('notificationRadius' in request.resource.data)
                || (request.resource.data.notificationRadius is number
                    && request.resource.data.notificationRadius >= 0.1
@@ -574,6 +605,31 @@ service cloud.firestore {
       // private/carLocation — one approximate personal bookmark.
       // Owner get/write only. The schema cannot carry a curb, a blockface,
       // a certification flag, or a public spot.
+      // BC-04: derived by the server from both drivers' block records
+      // (functions/blockAuthority.js). Never a second block list to edit.
+      match /private/restrictions {
+        allow get: if actorMayUseProduct() && request.auth.uid == userId;
+        allow list, write: if false;
+      }
+
+      // BC-08: one push registration per app installation. Only the owner may
+      // read it; a token is never visible to another driver.
+      match /devices/{deviceId} {
+        allow read: if actorMayUseProduct() && request.auth.uid == userId;
+        allow create, update: if actorMayWritePings() && request.auth.uid == userId
+          && deviceId.matches('^[A-Za-z0-9_-]{8,64}$')
+          && request.resource.data.keys().hasAll(['token', 'paused', 'platform', 'lang', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['token', 'paused', 'platform', 'lang', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.token.size() <= 4096
+          && request.resource.data.paused is bool
+          && request.resource.data.platform in ['android', 'ios', 'web']
+          && request.resource.data.lang in ['en', 'es']
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if request.auth != null && request.auth.uid == userId;
+      }
+
       match /private/carLocation {
         allow get: if signedIn() && request.auth.uid == userId;
         allow list: if false;
@@ -674,6 +730,14 @@ service cloud.firestore {
       }
     }
 
+    // BC-01: the only document one driver may read about another (display
+    // name, approved photo, title). Written by functions/publicProfile.js.
+    match /publicProfiles/{userId} {
+      allow get: if actorMayUseProduct()
+        && (request.auth.uid == userId || !blockedByTarget(userId));
+      allow list, write: if false;
+    }
+
     match /userLocations/{userId} {
       allow read: if actorMayUseProduct() && request.auth.uid == userId;
       allow write: if actorMayUseProduct() && request.auth.uid == userId
@@ -710,7 +774,18 @@ service cloud.firestore {
       // only by PingsPage.tsx's "all pings" view — now the requireCurrentAdmin
       // -gated adminReadView('pingsList') callable, so a stale admin token no
       // longer retains this capability directly.
-      allow read: if actorMayUseProduct() && (
+      // BC-04: a direct read of an open Ping is refused for a blocked pair.
+      // Rules cannot filter a query, so the live feed is filtered by the
+      // client from private/restrictions. The finder, the claimer and the
+      // hold claimer always keep their own Ping, blocked or not.
+      allow get: if actorMayUseProduct() && (
+        resource.data.finderId == request.auth.uid
+        || resource.data.get('interestedUserId', null) == request.auth.uid
+        || resource.data.get('claimedBy', null) == request.auth.uid
+        || (resource.data.status in ['available', 'interested']
+          && !directChatIsBlocked([request.auth.uid, resource.data.finderId]))
+      );
+      allow list: if actorMayUseProduct() && (
         resource.data.status == 'available'
         || resource.data.status == 'interested'
         || resource.data.finderId == request.auth.uid
@@ -903,8 +978,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // BC-05: sealed evidence of a report. Server and audited admin view only.
+    match /reportEvidence/{reportId} {
+      allow read, write: if false;
+    }
+
     match /reports/{reportId} {
-      allow create: if actorMayUseProduct()
+      // Installed clients only. The current client files a report through the
+      // submitReport callable; this path closes at STEP 2.
+      allow create: if legacyClientReportCreateAllowed() && actorMayUseProduct()
         && request.resource.data.keys().hasAll(
              ['reporterId', 'reportedUserId', 'type', 'reason', 'status', 'createdAt'])
         && request.resource.data.keys().hasOnly(
