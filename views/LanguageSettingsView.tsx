@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronLeft, Check } from 'lucide-react';
-import { t, useLang, getLang, setLang } from '../i18n';
-import { doc, updateDoc } from 'firebase/firestore';
-import { db } from '../firebase';
+import { t, useLang, getLang } from '../i18n';
+import { languageSync } from '../utils/languageSync';
 
 interface LanguageSettingsViewProps {
     user: any;
@@ -14,24 +13,21 @@ const LANGS: { code: 'en' | 'es'; labelKey: string }[] = [
     { code: 'es', labelKey: 'settings.language_spanish' },
 ];
 
-export const LanguageSettingsView: React.FC<LanguageSettingsViewProps> = ({ user, onBack }) => {
+export const LanguageSettingsView: React.FC<LanguageSettingsViewProps> = ({ onBack }) => {
     useLang();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const current = getLang();
 
     const handleSelect = async (code: 'en' | 'es') => {
-        if (code === current || saving) return;
-        const prev = current;
-        setLang(code); // optimistic — updates localStorage + subscribers immediately
+        // Choosing the current language again retries a save that failed.
+        if ((code === current && !error) || saving) return;
         setSaving(true);
         setError('');
         try {
-            if (user?.id) {
-                await updateDoc(doc(db, 'users', user.id, 'private', 'preferences'), { lang: code });
-            }
+            // Shows at once and stays on this phone even when the account cannot be reached.
+            await languageSync.choose(code);
         } catch {
-            setLang(prev); // revert
             setError(t('settings.language_save_error'));
         } finally {
             setSaving(false);

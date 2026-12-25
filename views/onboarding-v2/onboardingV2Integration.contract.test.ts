@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEVICE_STATE_INVENTORY } from '../../utils/deviceStatePolicy';
 import { ONBOARDING_V2_ENABLED } from '../../utils/onboardingFlags';
 
 const root = join(__dirname, '..', '..');
@@ -293,15 +294,16 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
 describe('sign-out and deletion', () => {
   it('logout clears the intention with all account state, keeping only device preferences', () => {
     const logout = between(database, 'export const logoutUser', 'await signOut(auth);');
-    expect(logout).toContain('localStorage.clear()');
-    expect(logout).toContain("ONBOARDING_V2_ENABLED ? localStorage.getItem('parqueen_lang') : null");
-    expect(logout).toContain("ONBOARDING_V2_ENABLED ? localStorage.getItem('hasSeenOnboarding') : null");
-    expect(logout).not.toContain('parqueen_onboarding_intent');
+    expect(logout).toContain("clearDeviceState('logout')");
+    const keptOnLogout = DEVICE_STATE_INVENTORY.filter(entry => entry.keepOn.includes('logout')).map(entry => entry.key);
+    expect(keptOnLogout).toEqual(expect.arrayContaining(['parqueen_lang', 'hasSeenOnboarding']));
+    expect(keptOnLogout).not.toContain('parqueen_onboarding_intent_v1');
   });
 
   it('account deletion keeps only theme and language, so the intention is removed', () => {
     const clear = between(app, 'const clearLocalAccountState = () => {', '};');
-    expect(clear).toContain('localStorage.clear()');
-    expect(clear).not.toContain('onboarding_intent');
+    expect(clear).toContain("clearDeviceState('deletion')");
+    expect(DEVICE_STATE_INVENTORY.filter(entry => entry.store === 'local' && entry.keepOn.includes('deletion')).map(entry => entry.key))
+      .toEqual(['theme', 'parqueen_lang']);
   });
 });

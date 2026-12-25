@@ -49,6 +49,7 @@ interface UserDocCall {
     reject: (err: unknown) => void;
 }
 let userDocCalls: UserDocCall[] = [];
+let userDocCollections: string[] = [];
 let chatGetDocCalls: string[][] = [];
 let chatsOnNext: ((snap: any) => void) | null = null;
 let chatsUnsubCount = 0;
@@ -138,6 +139,7 @@ vi.mock('firebase/firestore', () => ({
             return;
         }
         const uid = path[1];
+        userDocCollections.push(path[0]);
         userDocCalls.push({
             uid,
             resolve: (exists: boolean, data?: any) => resolve({ exists: () => exists, data: () => data }),
@@ -852,6 +854,7 @@ describe('MessagesView — partner profile hydration', () => {
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => { await flush(); });
         expect(userDocCalls.length).toBe(1);
+        expect(userDocCollections.at(-1)).toBe('publicProfiles');
         expect(userDocCalls[0].uid).toBe('alice');
         act(() => renderer.unmount());
     });
@@ -882,11 +885,11 @@ describe('MessagesView — partner profile hydration', () => {
 
         // Resolve bob (issued second) before alice (issued first).
         await act(async () => {
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: 'bob.png' });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: 'bob.png' });
             await flush();
         });
         await act(async () => {
-            aliceCall.resolve(true, { fullName: 'Alice', avatarUrl: 'alice.png' });
+            aliceCall.resolve(true, { displayName: 'Alice', avatarUrl: 'alice.png' });
             await flush();
         });
 
@@ -914,7 +917,7 @@ describe('MessagesView — partner profile hydration', () => {
         const renderer = await renderMessages();
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => {
-            userDocCalls[0].resolve(true, { fullName: 'Alice', avatarUrl: null });
+            userDocCalls[0].resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(userDocCalls.length).toBe(1);
@@ -931,7 +934,7 @@ describe('MessagesView — partner profile hydration', () => {
         const renderer = await renderMessages();
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => {
-            userDocCalls[0].resolve(true, { fullName: 'Alice', avatarUrl: null });
+            userDocCalls[0].resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(userDocCalls.length).toBe(1);
@@ -970,7 +973,7 @@ describe('MessagesView — partner profile hydration', () => {
 
         await act(async () => {
             aliceCall.reject(new Error('boom'));
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: null });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: null });
             await flush();
         });
 
@@ -1000,8 +1003,8 @@ describe('MessagesView — partner profile hydration', () => {
         const aliceCallGen2 = userDocCalls.find((c, i) => c.uid === 'alice' && i > 0)!;
 
         await act(async () => {
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: null });
-            aliceCallGen2.resolve(true, { fullName: 'Alice', avatarUrl: null });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: null });
+            aliceCallGen2.resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(conversationNames(renderer)).toContain('Bob');
@@ -1012,7 +1015,7 @@ describe('MessagesView — partner profile hydration', () => {
         // merge must not erase bob (a naive "replace the whole cache from a
         // snapshot captured at generation-1 start" implementation would).
         await act(async () => {
-            aliceCallGen1.resolve(true, { fullName: 'Alice', avatarUrl: null });
+            aliceCallGen1.resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         const names = conversationNames(renderer);
@@ -1028,7 +1031,7 @@ describe('MessagesView — partner profile hydration', () => {
         const call = userDocCalls[0];
         act(() => renderer.unmount());
         await act(async () => {
-            expect(() => call.resolve(true, { fullName: 'Alice', avatarUrl: null })).not.toThrow();
+            expect(() => call.resolve(true, { displayName: 'Alice', avatarUrl: null })).not.toThrow();
             await flush();
         });
     });
@@ -1040,7 +1043,7 @@ describe('MessagesView — partner profile hydration', () => {
             chatDoc('me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 - 1000, relatedSpotTitle: 'W 34th St' }),
         ]);
         await act(async () => {
-            userDocCalls.forEach(c => c.resolve(true, { fullName: c.uid === 'alice' ? 'Alice' : 'Bob', avatarUrl: null }));
+            userDocCalls.forEach(c => c.resolve(true, { displayName: c.uid === 'alice' ? 'Alice' : 'Bob', avatarUrl: null }));
             await flush();
         });
         expect(conversationNames(renderer)).toEqual(['Bob', 'Alice']); // desc by lastMessageTimestamp

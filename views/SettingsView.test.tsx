@@ -36,11 +36,11 @@ import { setLang } from '../i18n';
 const textOf = (n: any): string => typeof n === 'string' ? n : (n?.children ?? []).map(textOf).join('');
 
 function render(props: Partial<React.ComponentProps<typeof SettingsView>> = {}) {
-    const spies = { setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(), toggleTheme: vi.fn() };
+    const spies = { setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(), onThemeChange: vi.fn() };
     let r!: TestRenderer.ReactTestRenderer;
     act(() => {
         r = TestRenderer.create(
-            <SettingsView user={{ email: 'driver@example.com', emailVerified: true, notificationRadius: 2 }} theme="dark" {...spies} {...props} />,
+            <SettingsView user={{ email: 'driver@example.com', emailVerified: true, notificationRadius: 2 }} themePreference="dark" {...spies} {...props} />,
         );
     });
     const rowNamed = (label: string) => r.root.findAll(n => (n.type === 'button' || n.type === 'a') && (n.props['aria-label'] === label || textOf(n).includes(label)))[0];
@@ -294,15 +294,18 @@ describe('SettingsView — structure and navigation', () => {
 });
 
 describe('SettingsView — preferences', () => {
-    it('Dark theme is a real switch with name and state, and toggles', () => {
-        const { r, spies } = render({ theme: 'dark' });
-        const sw = r.root.findByProps({ role: 'switch', 'aria-label': 'Dark theme' });
-        expect(sw.props['aria-label']).toBe('Dark theme');
-        expect(sw.props['aria-checked']).toBe(true);
-        act(() => sw.props.onClick());
-        expect(spies.toggleTheme).toHaveBeenCalledTimes(1);
-        const light = render({ theme: 'light' });
-        expect(light.r.root.findByProps({ role: 'switch', 'aria-label': 'Dark theme' }).props['aria-checked']).toBe(false);
+    it('Appearance is a named radio group with three options, one checked, and selects', () => {
+        const { r, spies } = render({ themePreference: 'dark' });
+        expect(r.root.findByProps({ role: 'radiogroup' }).props['aria-labelledby']).toBe('pq-set-appearance');
+        const options = (view: TestRenderer.ReactTestRenderer) => view.root.findAllByProps({ role: 'radio' });
+        const checked = (view: TestRenderer.ReactTestRenderer) => options(view).filter(o => o.props['aria-checked']).map(textOf);
+        expect(options(r).map(textOf)).toEqual(['Match phone', 'Light', 'Dark']);
+        expect(checked(r)).toEqual(['Dark']);
+        act(() => options(r)[1].props.onClick());
+        expect(spies.onThemeChange).toHaveBeenCalledTimes(1);
+        expect(spies.onThemeChange).toHaveBeenCalledWith('light');
+        expect(checked(render({ themePreference: 'light' }).r)).toEqual(['Light']);
+        expect(checked(render({ themePreference: 'system' }).r)).toEqual(['Match phone']);
     });
 
     it('Notifications shows the derived status and radius when ready', () => {

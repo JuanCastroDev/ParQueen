@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { registerPushDevice } from './pushDevice';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { doc, setDoc } from 'firebase/firestore';
 import { deleteToken, getToken, onMessage, type MessagePayload, type Messaging } from 'firebase/messaging';
@@ -51,10 +53,16 @@ export interface NotificationRegistrationDependencies {
 
 export { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY } from './notificationOwnership';
 
-export const writeNotificationPreferences = (
+export const writeNotificationPreferences = async (
   uid: string,
   values: { fcmToken: string; notificationsEnabled?: true },
-) => setDoc(doc(db, 'users', uid, 'private', 'preferences'), values, { merge: true });
+) => {
+  await setDoc(doc(db, 'users', uid, 'private', 'preferences'), values, { merge: true });
+  // Also list this phone on the account. The token saved above still delivers if this fails.
+  const platform = Capacitor.getPlatform();
+  void registerPushDevice(uid, values.fcmToken, platform === 'android' || platform === 'ios' ? platform : 'web')
+    .catch(() => {});
+};
 
 export function detectNotificationPlatform(input: NotificationPlatformInput): NotificationCapability {
   const iosDevice = /iPad|iPhone|iPod/i.test(input.userAgent)
