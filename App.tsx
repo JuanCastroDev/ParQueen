@@ -991,7 +991,7 @@ export default function App() {
       await forgetAllReminders();
     } catch (error) {
       console.error("Failed to logout: ", error);
-      alert("Failed to logout.");
+      alert(t('settings.logout_failed'));
     }
   };
 
