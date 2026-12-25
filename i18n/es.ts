@@ -1773,6 +1773,10 @@ const es: Record<string, string> = {
     'reminder.os_title': "Recordatorio de ParQueen",
     'reminder.os_body_sign': "Se acerca un horario de estacionamiento que pediste recordar.",
     'reminder.os_body_timer': "Es hora de revisar tu auto.",
+
+    // Minimum supported version (utils/appVersionGate).
+    'update_required.title': "Actualiza ParQueen",
+    'update_required.body': "Esta versión ya no es compatible. Instala la versión más reciente de ParQueen desde donde obtuviste la app y ábrela de nuevo.",
 };
 
 export default es;

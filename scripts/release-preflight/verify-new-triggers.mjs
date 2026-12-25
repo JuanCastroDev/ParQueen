@@ -9,7 +9,7 @@
 // delete it afterwards, or the functions test runners refuse to start.
 //
 // then each event function below must appear in the log as "Beginning execution":
-// syncPublicProfile, syncBlockAuthority, screenClientReport,
+// syncPublicProfile, syncBlockAuthority, screenClientReport, screenClientChat,
 // recordConversationEvents, notifyNewMessage, pushHandoffProgress, pushHandoffNotice.
 import { createRequire } from 'node:module';
 
@@ -55,6 +55,10 @@ await db.doc('reports/wiring-report').set({
 await eventually('screenClientReport marks a client-written report',
   async () => (await db.doc('reports/wiring-report').get()).data()?.source === 'client_unverified');
 
+await db.doc('chats/wiring-shell').set({ id: 'wiring-shell', participants: [a, b], relatedSpotTitle: 'free text' });
+await eventually('screenClientChat clears a client-written chat title',
+  async () => (await db.doc('chats/wiring-shell').get()).data()?.relatedSpotTitle === undefined);
+
 // The rest have no effect without a live conversation or a device token; the
 // emulator log is the evidence that they ran.
 await db.doc('spots/wiring-spot').set({ finderId: a, status: 'available', expiresAt: Timestamp.fromMillis(now + 600_000) });
@@ -77,7 +81,7 @@ const call = async (name, token) => {
   const body = await response.json().catch(() => null);
   return { http: response.status, status: body?.error?.status ?? null };
 };
-for (const name of ['openConversation', 'startRequest', 'submitReport']) {
+for (const name of ['openConversation', 'startRequest', 'submitReport', 'discoverPings']) {
   const stranger = await call(name);
   check(`${name} refuses a caller who is not signed in (${stranger.status})`, stranger.status === 'UNAUTHENTICATED');
   const noAppCheck = await call(name, idToken);

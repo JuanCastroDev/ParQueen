@@ -1369,6 +1369,25 @@ describe('deleteAccount — records added for 1.0', () => {
         expect((await chat.collection('messages').get()).empty).toBe(true);
     });
 
+    it('V1-04: notices sent to others stop naming this account, and its rate limits go', async () => {
+        const notice = db.doc(`spotNotifications/sent_${uid}`);
+        await notice.set({ targetUserId: blocked, senderId: uid, type: 'cancelled' });
+        const limit = db.doc(`rateLimits/submitReport_1_${uid}`);
+        const own = db.doc(`rateLimits/deleteAccount_1_${uid}`);
+        const other = db.doc(`rateLimits/submitReport_1_${blocked}`);
+        await limit.set({ uid, operation: 'submitReport', count: 1 });
+        await own.set({ uid, operation: 'deleteAccount', count: 1 });
+        await other.set({ uid: blocked, operation: 'submitReport', count: 1 });
+
+        await run();
+
+        expect((await notice.get()).data()).toMatchObject({ targetUserId: blocked, senderId: '[deleted]' });
+        expect((await limit.get()).exists).toBe(false);
+        expect((await own.get()).exists).toBe(true);
+        expect((await other.get()).exists).toBe(true);
+        for (const ref of [notice, own, other]) await ref.delete();
+    });
+
     it('V1-03: reports are kept; what names this account as reporter is removed', async () => {
         const mine = `rpt_${uid}`;
         const about = `rpt_about_${uid}`;

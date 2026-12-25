@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { collection, query, where, getDocs, orderBy, Timestamp } from 'firebase/firestore';
-import { db } from '../../firebase';
 import { BottomSheet } from './BottomSheet';
 import { MapPin } from 'lucide-react';
 import { getDistance } from './utils';
 import { getPingPhase, timestampToMillis } from '../../utils/pingLifecycle';
 import { isPingDiscoverable } from '../../utils/pingDiscovery';
 import { t, useLang } from '../../i18n';
-import { buildGeoQueryRanges } from './geoQuery';
+import { fetchOpenPings } from '../../utils/pingDiscoveryFeed';
 
 interface ParkingActivitySheetProps {
     destination: { name: string; fullName: string; center: [number, number] };
@@ -34,33 +32,15 @@ export const ParkingActivitySheet: React.FC<ParkingActivitySheetProps> = ({
             setLoading(true);
             try {
                 const [lng, lat] = destination.center;
-                // Fixed once per fetch — every range shares this exact
-                // Timestamp rather than each range computing its own
-                // `Timestamp.now()`, giving all ranges the same logical
-                // snapshot eligibility boundary.
-                const fixedTimestamp = Timestamp.now();
-                const ranges = buildGeoQueryRanges(lat, lng, SEARCH_RADIUS_MILES);
-
-                const snaps = await Promise.all(ranges.map(range => getDocs(query(
-                    collection(db, 'spots'),
-                    where('status', '==', 'available'),
-                    where('expiresAt', '>', fixedTimestamp),
-                    where('geohash', '>=', range.start),
-                    where('geohash', '<=', range.end),
-                    orderBy('geohash'),
-                ))));
+                // Same server feed as the map: blocked pairs are already left out.
+                const pings = await fetchOpenPings({ lat, lng, radiusMiles: SEARCH_RADIUS_MILES });
 
                 if (cancelled) return;
 
-                // Geohash ranges can overlap — dedup by document ID before
-                // applying the exact-distance filter.
                 const merged = new Map<string, any>();
-                snaps.forEach(snap => {
-                    snap.docs.forEach(d => {
-                        const s = d.data();
-                        if (s.status === 'occupied') return;
-                        merged.set(d.id, s);
-                    });
+                pings.forEach(s => {
+                    if (s.status === 'occupied') return;
+                    merged.set(s.id, s);
                 });
 
                 const spots: any[] = [];

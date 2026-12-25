@@ -462,6 +462,14 @@ describe('AI-S analyzeSign — callable behavioral tests', () => {
         } finally {
             delete indexModule._callableHooks.legacyScanAllowed;
         }
+        // The launch configuration (docs/release/launch/functions.launch.env).
+        process.env.PARQUEEN_LEGACY_CLIENTS = 'off';
+        try {
+            expect((await scan()).error.code).toBe('failed-precondition');
+            expect((await scan({ aiConsent: 'google-ai-photo-v1' })).result.status).toBe('YES');
+        } finally {
+            delete process.env.PARQUEEN_LEGACY_CLIENTS;
+        }
     });
 
     it('AI-S9: a failed or unusable provider response is never a verdict', async () => {

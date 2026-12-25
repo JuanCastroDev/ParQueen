@@ -1773,6 +1773,10 @@ const en: Record<string, string> = {
     'reminder.os_title': "ParQueen reminder",
     'reminder.os_body_sign': "A parking time you asked about is coming up.",
     'reminder.os_body_timer': "Time to check on your car.",
+
+    // Minimum supported version (utils/appVersionGate).
+    'update_required.title': "Update ParQueen",
+    'update_required.body': "This version is no longer supported. Install the latest ParQueen from where you got the app, then open it again.",
 };
 
 export default en;

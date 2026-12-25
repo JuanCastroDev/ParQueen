@@ -52,9 +52,14 @@ const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSucces
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs, forgetBlockedAccount } = require('./blockAuthority');
-const { submitReportHandler, anonymizeReporter, screenClientReport } = require('./submitReport');
+const { submitReportHandler, anonymizeReporter, screenClientReport, minimizeClosedReport } = require('./submitReport');
+const { anonymizeSentNotices, deleteRateLimits } = require('./deletionMinimize');
+const { purgeExpiredReports, retentionDays } = require('./reportRetention');
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
+const { discoverPingsHandler } = require('./discoverPings');
+const { legacyClientsSupported } = require('./clientStage');
+const { screenClientChat } = require('./chatShellScreen');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
@@ -3327,6 +3332,8 @@ exports.adminUpdateReport = onCall(
     }
 
     await reportRef.update(update);
+    // A reporter who deleted their account: their words are not needed after review.
+    if (status !== 'pending') await minimizeClosedReport(db, reportId);
 
     await db.collection('adminAuditLog').add({
       action,
@@ -3868,6 +3875,9 @@ async function deleteAccountHandler(request) {
 
         // Reports filed by user — anonymize reporter; retain doc for compliance
         await step('reports', () => anonymizeReporter(db, uid));
+
+        await step('sentNotices', () => anonymizeSentNotices(db, uid));
+        await step('rateLimits', () => deleteRateLimits(db, uid));
 
         // Push delivery records: the send-once key stays, the account ids go.
         await step('notificationDeliveries', async () => {
@@ -6576,10 +6586,9 @@ const SIGN_ANALYSIS_THINKING_BUDGET = 0;
 // PQ447-10. The permission question is asked and remembered by the app
 // (utils/aiPhotoConsent). The server can only check what a request says:
 // `aiConsent` is the app's assertion, not proof that a person was asked.
-// Installed clients built before it send the image alone, so STEP 1 accepts
-// that. STEP 2 is setting this to false, once those builds are retired.
+// Installed clients built before it send the image alone, so the transition
+// accepts that. The launch configuration does not (functions/clientStage.js).
 const SCAN_CONSENT_VERSION = 'google-ai-photo-v1';
-const LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED = true;
 
 function assertScanConsent(data, legacyAllowed) {
   const stated = Object.prototype.hasOwnProperty.call(data, 'aiConsent');
@@ -6783,7 +6792,7 @@ exports.analyzeSign = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");
     await assertProductAccess(request.auth.uid);
-    assertScanConsent(request.data || {}, _callableHooks.legacyScanAllowed ?? LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED);
+    assertScanConsent(request.data || {}, _callableHooks.legacyScanAllowed ?? legacyClientsSupported());
     const { imageBase64 } = request.data || {};
     if (typeof imageBase64 !== "string" || imageBase64.length === 0) {
       throw new HttpsError("invalid-argument", "imageBase64 is required.");
@@ -7058,7 +7067,19 @@ exports.expireStaleWaitlistSignups = onSchedule(
       now: () => _waitlistHooks.now?.() ?? Date.now(),
     });
     if (tokens > 0) console.log(`expireStaleWaitlistSignups: removed ${tokens} expired unsubscribe token(s)`);
+    // DRAFT report retention: off unless REPORT_RETENTION_DAYS is set.
+    const days = retentionDays();
+    if (days) {
+      const purge = await purgeExpiredReports(db, { days, now: Date.now(), Timestamp });
+      console.log(`reportRetention: ${JSON.stringify(purge)}`);
+    }
   }
+);
+
+// A pair chat an installed client creates carries unmoderated free text; clear it.
+exports.screenClientChat = onDocumentCreated(
+  { document: 'chats/{chatId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => screenClientChat(db, event.params.chatId),
 );
 
 // BC-04: keeps both drivers' private/restrictions and the pair's conversations
@@ -7082,6 +7103,12 @@ exports.syncPublicProfile = onDocumentWritten(
 exports.submitReport = onCall(
   { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   (request) => submitReportHandler(request, { db }),
+);
+
+// PQ447-02: the open Pings around a driver, without blocked pairs (functions/discoverPings.js).
+exports.discoverPings = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => discoverPingsHandler(request, { db, now: () => Timestamp.now() }),
 );
 
 // PQ447-04: marks a report an installed client wrote itself, and limits how many.

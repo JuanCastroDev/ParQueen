@@ -105,6 +105,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
+import { UpdateRequiredGate } from './components/UpdateRequiredGate';
 import { clearRecaptchaVerifier } from './utils/recaptchaLifecycle';
 import { notificationRegistration, type NotificationRuntimeState } from './utils/notificationRegistration';
 import { createNotificationLifecycle } from './utils/notificationLifecycle';
@@ -868,6 +869,11 @@ export default function App() {
   useEffect(() => {
     if (currentView !== AppView.MESSAGES) setChatReturnSpotId(null);
   }, [currentView]);
+  // Likewise the request to open that chat: without its Ping it would create a
+  // pair chat, which the launch Rules refuse (legacyClientChatCreateAllowed).
+  useEffect(() => {
+    if (currentView !== AppView.MESSAGES) setActiveChatContext(null);
+  }, [currentView]);
   useEffect(() => {
     setChatReturnSpotId(null);
   }, [user?.id]);
@@ -1449,6 +1455,7 @@ export default function App() {
           <AppCheckQaPanel />
         </Suspense>
       )}
+      <UpdateRequiredGate />
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>

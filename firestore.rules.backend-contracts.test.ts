@@ -336,3 +336,38 @@ describe('PR447 corrections: step 2 (after old clients are retired)', () => {
     await assertSucceeds(getDocs(participantClaimed('finderId')));
   });
 });
+
+describe('PQ447-02 step 2: discovery is the server\'s, a query cannot list open Pings', () => {
+  beforeAll(() => start(withSwitchOff('legacyOpenPingListAllowed')));
+  beforeEach(seedPeople);
+  afterAll(() => env.cleanup());
+
+  const spots = (uid: string) => collection(as(uid), 'spots');
+
+  it('refuses the open-Ping query to everyone, including the queries installed clients send', async () => {
+    await seed('spots/theirs', spot(BLOCKER));
+    await assertFails(getDocs(query(spots(ME), where('status', '==', 'available'))));
+    await assertFails(getDocs(query(spots(NEUTRAL), where('status', '==', 'available'))));
+    await assertFails(getDocs(query(spots(ME), where('finderId', '==', BLOCKER), where('status', '==', 'available'))));
+  });
+
+  it('keeps the participant queries the current client makes', async () => {
+    await seed('spots/mine', spot(ME));
+    await seed('spots/iClaim', spot(NEUTRAL, { status: 'interested', interestedUserId: ME }));
+    await seed('spots/theirs', spot(BLOCKER));
+    const own = await assertSucceeds(getDocs(query(spots(ME),
+      where('finderId', '==', ME), where('status', 'in', ['available', 'interested']))));
+    expect(own.docs.map(d => d.id)).toEqual(['mine']);
+    const claimed = await assertSucceeds(getDocs(query(spots(ME),
+      where('interestedUserId', '==', ME), where('status', '==', 'interested'))));
+    expect(claimed.docs.map(d => d.id)).toEqual(['iClaim']);
+  });
+
+  it('keeps the direct read of an open Ping for unblocked pairs only', async () => {
+    await seed('spots/theirs', spot(BLOCKER));
+    await seed('spots/other', spot(NEUTRAL));
+    await assertSucceeds(getDoc(doc(as(ME), 'spots/other')));
+    await assertFails(getDoc(doc(as(ME), 'spots/theirs')));
+  });
+});
+
