@@ -19,6 +19,9 @@ async function report(name, overrides = {}, closedDaysAgo = 100) {
   const id = `${run}_${name}`;
   made.push(id);
   await db.doc(`reports/${id}`).set({
+    // As filed through submitReport. Without it screenClientReport rewrites the
+    // new report, and a purge running at that moment rightly keeps it.
+    requestHash: 'seeded',
     reporterId: `${run}_reporter`,
     reportedUserId: `${run}_about_${name}`,
     status: 'reviewed',
