@@ -69,8 +69,10 @@ import { startupDiagnosticPlatform } from './utils/authInitialization';
 import { nearbyPermissionState, type LocationCallbacks } from './utils/nearbyActivity';
 import { checkLocationPermission, requestLocationPermission } from './utils/geolocation';
 import { resolveGeolocationPath } from './utils/geolocationPlatform';
-import { getLang, setLang, t } from './i18n';
-import { getLanguageHydrationAction } from './utils/languageHydration';
+import { t } from './i18n';
+import { clearDeviceState } from './utils/deviceStatePolicy';
+import { languageSync } from './utils/languageSync';
+import { useThemePreference } from './utils/themePreference';
 import { ChevronLeft, X } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
 import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion } from './database';
@@ -115,16 +117,12 @@ import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
 
-// Clears all account-scoped browser state after account deletion.
-// Preserves device-scoped preferences (theme, language) so they survive account transitions.
+// Clears all account-scoped browser state after account deletion, down to the keep-list in
+// utils/deviceStatePolicy (theme and language), so this phone's preferences survive account transitions.
 // Clearing FCM ownership markers ensures legacyInstall detection on the next sign-in,
 // which calls deleteToken before associating a new registration with the new account.
 const clearLocalAccountState = () => {
-  const theme = localStorage.getItem('theme');
-  const lang  = localStorage.getItem('parqueen_lang');
-  localStorage.clear();
-  if (theme !== null) localStorage.setItem('theme', theme);
-  if (lang  !== null) localStorage.setItem('parqueen_lang', lang);
+  clearDeviceState('deletion');
 };
 
 export default function App() {
@@ -155,9 +153,7 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [authStartupTimedOut, setAuthStartupTimedOut] = useState(false);
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('theme') || 'dark';
-  });
+  const [themePreference, setThemePreference] = useThemePreference();
   const [activeChatContext, setActiveChatContext] = useState<{ userId: string; context: string } | null>(null);
   const [chatReturnSpotId, setChatReturnSpotId] = useState<string | null>(null);
   const [pushToast, setPushToast] = useState<{ title: string; body: string; intent: NotificationIntent } | null>(null);
@@ -396,6 +392,7 @@ export default function App() {
       setAuthStartupTimedOut(false);
       const generation = bootstrapGenerations.begin();
       beginAnalyticsConsentSession(firebaseUser?.uid ?? null);
+      languageSync.setAccount(firebaseUser && !isAdminDomain ? firebaseUser.uid : null);
       if (firebaseUser) void reconcilePendingAnalyticsOptOut(firebaseUser.uid).catch(() => {});
       const deadline = createBootstrapDeadline(AUTH_BOOTSTRAP_TIMEOUT_MS);
       userProfileUnsubscribe();
@@ -462,6 +459,7 @@ export default function App() {
                   setTimeout(() => setTitleUnlock(null), 5000);
                 }
                 prevTitleRef.current = newTitle;
+                languageSync.confirmProfile(firebaseUser.uid);
               } else {
                 setUser(prev => projectPublicProfileSnapshot(prev, firebaseUser.uid, {}, {}));
               }
@@ -500,6 +498,11 @@ export default function App() {
                 void reconcilePendingAnalyticsOptOut(firebaseUser.uid).catch(() => {});
               }
               const prefs = snap.exists() ? snap.data() : {};
+              languageSync.receivePreferences(firebaseUser.uid, {
+                lang: prefs.lang,
+                fromCache: snap.metadata.fromCache,
+                hasPendingWrites: snap.metadata.hasPendingWrites,
+              });
               setUser(prev => projectPrivatePreferencesSnapshot(
                 prev,
                 firebaseUser.uid,
@@ -624,6 +627,7 @@ export default function App() {
       clearRecaptchaVerifier(reauthRecaptchaRef);
       bootstrapGenerations.begin(); // invalidate any in-flight bootstrap
       beginAnalyticsConsentSession(null);
+      languageSync.dispose();
       stopAnalyticsConsentReconciliation();
       authStateUnsubscribe();
       userProfileUnsubscribe();
@@ -777,16 +781,6 @@ export default function App() {
   }, [loading, user?.id]);
 
 
-  useEffect(() => {
-    const root = window.document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    localStorage.setItem('theme', theme);
-  }, [theme]);
-
   // Web lifecycle: recheck permission when returning to foreground on the Notifications screen.
   // Native adapters use AppState.addEventListener('change', ...) instead.
   useEffect(() => {
@@ -799,19 +793,6 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [currentView, locationAccess]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Language hydration: when a signed-in user's Firestore profile has a valid
-  // lang value that differs from the active locale, adopt it as the account
-  // source of truth. Only fires when user.lang actually changes.
-  useEffect(() => {
-    if (!user) return;
-    const action = getLanguageHydrationAction(user.lang, getLang());
-    if (action.shouldUpdate) setLang(action.language);
-  }, [user?.lang]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleTheme = () => {
-    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  };
 
   const handleEnableNotifications = async () => {
     if (!user?.id || notificationBusy) return;
