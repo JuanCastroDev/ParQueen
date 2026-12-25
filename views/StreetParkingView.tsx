@@ -2726,7 +2726,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 className="pq-mycar-nav"
                             >
                                 <Navigation size={14} />
-                                <span>Navigate</span>
+                                <span>{t('ping_flow.navigate')}</span>
                             </button>
                         </section>
 
@@ -2855,7 +2855,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 aria-pressed={cleaningAvailable && reminderEnabled}
                                 className={`pq-mycar-remind-tile${cleaningAvailable && reminderEnabled ? ' is-on' : ''}`}
                             >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">On</span>
+                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
                                 <div className="pq-mycar-remind-tile-icon">
                                     <Bell size={16} />
                                 </div>
@@ -2866,7 +2866,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 aria-expanded={showRemindPanel || !!parkingTimer.timer}
                                 className={`pq-mycar-remind-tile${parkingTimer.timer || showRemindPanel ? ' is-on' : ''}`}
                             >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">On</span>
+                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
                                 <div className="pq-mycar-remind-tile-icon">
                                     <Clock size={16} />
                                 </div>
