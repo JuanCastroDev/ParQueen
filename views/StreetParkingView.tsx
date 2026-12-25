@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { AppView } from '../types';
-import { MapPin, Check, X, Bell, Clock, ChevronRight, Users, Car, Navigation, CheckCircle2 } from 'lucide-react';
+import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2 } from 'lucide-react';
 import { db } from '../firebase';
 import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, serverTimestamp, limit } from 'firebase/firestore';
 import { auth } from '../firebaseConfig';
