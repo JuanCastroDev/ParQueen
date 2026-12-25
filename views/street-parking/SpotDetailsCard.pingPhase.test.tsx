@@ -92,13 +92,13 @@ describe('open scheduled Ping card transition', () => {
         vi.setSystemTime(scheduledAt - 1_000);
         let renderer: TestRenderer.ReactTestRenderer;
         act(() => { renderer = TestRenderer.create(<ClockedCard ping={selectedItem} />); });
-        expect(JSON.stringify(renderer!.toJSON())).toContain('Claim for');
+        expect(JSON.stringify(renderer!.toJSON())).toContain('Reserve this spot');
 
         act(() => { vi.advanceTimersByTime(1_000); });
         const liveMarkup = JSON.stringify(renderer!.toJSON());
-        expect(liveMarkup).toContain("I\'m heading there");
-        expect(liveMarkup).toContain('Leaving now');
-        expect(liveMarkup).not.toContain('Claim for');
+        expect(liveMarkup).toContain('Claim this spot');
+        expect(liveMarkup).toContain('Available now');
+        expect(liveMarkup).not.toContain('Reserve this spot');
         act(() => renderer!.unmount());
     });
 
@@ -118,26 +118,26 @@ describe('open scheduled Ping card transition', () => {
 
         act(() => { vi.advanceTimersByTime(1_000); });
         expect(renders).toBe(rendersAfterReschedule);
-        expect(JSON.stringify(renderer!.toJSON())).toContain('Claim for');
+        expect(JSON.stringify(renderer!.toJSON())).toContain('Reserve this spot');
         act(() => renderer!.unmount());
     });
 
     it('renders scheduled presentation immediately before the boundary', () => {
         const markup = renderCard(scheduledAt - 1);
 
-        expect(markup).toContain('Soon');
-        expect(markup).toContain('Leaving at');
-        expect(markup).toContain('Claim for');
-        expect(markup).not.toContain("I&#x27;m heading there");
+        expect(markup).toContain('Upcoming');
+        expect(markup).toContain('plans to leave at');
+        expect(markup).toContain('Reserve this spot');
+        expect(markup).not.toContain('Claim this spot');
     });
 
     it('renders normal live presentation at the exact boundary with the same Ping object', () => {
         const markup = renderCard(scheduledAt);
 
-        expect(markup).toContain('Free');
-        expect(markup).toContain('Leaving now');
-        expect(markup).toContain("I&#x27;m heading there");
-        expect(markup).not.toContain('Claim for');
+        expect(markup).toContain('Available now');
+        expect(markup).toContain('Ping ends');
+        expect(markup).toContain('Claim this spot');
+        expect(markup).not.toContain('Reserve this spot');
     });
 
     it('uses the same phase behavior in Spanish', () => {
@@ -145,9 +145,11 @@ describe('open scheduled Ping card transition', () => {
         const before = renderCard(scheduledAt - 1);
         const atBoundary = renderCard(scheduledAt);
 
-        expect(before).toContain('Reclamar para las');
-        expect(atBoundary).toContain('Libre');
-        expect(atBoundary).toContain('Voy para allá');
+        expect(before).toContain('Próximo');
+        expect(before).toContain('planea salir a las');
+        expect(atBoundary).toContain('Disponible ahora');
+        expect(atBoundary).not.toContain('planea salir a las');
+        expect(atBoundary).toContain('Reservar este lugar');
     });
 
     it('preserves the committed scheduled-claim flow across departure', () => {
@@ -184,9 +186,9 @@ describe('open scheduled Ping card transition', () => {
 
         const before = renderClaimed(scheduledAt - 1);
         const after = renderClaimed(scheduledAt + 1);
-        expect(before).toContain('You claimed this spot');
-        expect(after).toContain('You claimed this spot');
-        expect(after).toContain("I&#x27;m heading there");
+        expect(before).toContain('Reserved for you');
+        expect(after).toContain('Reserved for you');
+        expect(after).toContain('Start heading there');
     });
 
     it('transitions the owner card to live language without ever showing a claim CTA', () => {

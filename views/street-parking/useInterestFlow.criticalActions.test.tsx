@@ -108,6 +108,8 @@ function mount(selectedItem = spot) {
   return () => flow;
 }
 
+import { t } from '../../i18n';
+
 const txError = Object.assign(new Error('unavailable'), { code: 'unavailable' });
 
 describe('useInterestFlow — critical-action failure reporting', () => {
@@ -150,7 +152,7 @@ describe('useInterestFlow — critical-action failure reporting', () => {
     expect(error).toBe(txError);
     expect(context).toEqual({ operationType: 'immediate' });
     // existing user-facing behavior unchanged: retryable error message set
-    expect(getFlow().interestError).toBe('unavailable');
+    expect(getFlow().interestError).toBe(t('finder.err_network'));
   });
 
   it('handleExpressInterest: a successful claim reports zero failures', async () => {
@@ -179,7 +181,7 @@ describe('useInterestFlow — critical-action failure reporting', () => {
 
     expect(reportCriticalActionFailure).toHaveBeenCalledTimes(1);
     expect(reportCriticalActionFailure).toHaveBeenCalledWith('spot_claim', txError, { operationType: 'scheduled' });
-    expect(getFlow().interestError).toBe('unavailable');
+    expect(getFlow().interestError).toBe(t('finder.err_network'));
   });
 
   it('handleScheduledClaim: a successful claim reports zero failures', async () => {

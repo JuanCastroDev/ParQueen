@@ -80,6 +80,7 @@ import { BottomSheet } from './street-parking/BottomSheet';
 import { HandoffFlow } from './street-parking/HandoffFlow';
 import { FinishHandoffChip } from './street-parking/FinishHandoffChip';
 import { ParkingActivitySheet } from './street-parking/ParkingActivitySheet';
+import { ClaimEnded } from './street-parking/finder/DriverSheets';
 import { HeaderBar, LocateIcon } from './street-parking/HeaderBar';
 import { NavigationBar } from './street-parking/NavigationBar';
 import { StreetIntelligenceCard, StreetIntelligenceUnavailableCard } from './street-parking/StreetIntelligenceCard';
@@ -2664,6 +2665,12 @@ export const MapView: React.FC<MapViewProps> = ({
                 />
             </BottomSheet>
 
+
+            <BottomSheet isOpen={!!interestFlow.claimEnded} ariaLabel={t('finder.end_label')} onClose={interestFlow.dismissClaimEnded}>
+                {interestFlow.claimEnded && (
+                    <ClaimEnded ended={interestFlow.claimEnded} onDone={interestFlow.dismissClaimEnded} />
+                )}
+            </BottomSheet>
 
             {/* Active Ping, or a private saved location that has no Ping yet. */}
             <BottomSheet isOpen={showSessionSheet} ariaLabel={savedSpot?.linkedPingId ? t('active_ping.sheet_label') : t('active_ping.legacy_sheet_label')} onClose={() => { setShowSessionSheet(false); setShowCustomReminder(false); setShowRemindPanel(false); }}>
