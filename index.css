@@ -2789,9 +2789,8 @@ a.pq-settings-row:hover { background: var(--color-overlay); }
   color: color-mix(in srgb, var(--color-text-secondary) 68%, transparent);
   line-height: 1.25;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* The side of the street is part of the rule: it wraps rather than being cut off. */
+  overflow-wrap: anywhere;
 }
 .pq-mycar-intel-hero {
   display: flex;

@@ -272,3 +272,7 @@ html.dark .pqf-parked { background: linear-gradient(180deg, transparent 0%, rgba
 .pqf .pqf-person-text, .pqf .pqf-card-text, .pqf .pqf-claimbar-text, .pqf .pqf-bar-text { flex: 1 1 7em; }
 .pqf .pqf-claimbar-go, .pqf .pqf-bar-go, .pqf .pqf-card-dist { margin-left: auto; }
 .pqf .pqf-claimbar-text b, .pqf .pqf-bar-text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.pqf h2 { overflow-wrap: anywhere; }
+.pqf .pqf-parked-card h2 { hyphens: auto; hyphenate-limit-chars: 12; }
+/* Nearby: the last rows must be able to scroll clear of the claim bar that floats over it. */
+main:has(.pqf-claimbar-wrap.is-over-nav) .overflow-y-auto > .pqf.pqf-nearby { padding-bottom: calc(120px + 8em + env(safe-area-inset-bottom, 0px)); }

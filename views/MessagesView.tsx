@@ -1480,7 +1480,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 <li>{t('messages.block_point_messages')}</li>
                 <li>{t('messages.block_point_pings')}</li>
                 <li>{t('messages.block_point_claim')}</li>
-                <li>{t('messages.block_point_quiet', { name: displayName })}</li>
+                <li>{t('messages.block_point_quiet', { name: displayName.replace(/\.$/, '') })}</li>
               </ul>
               <div className="flex gap-3">
                 <button ref={blockCancelRef} onClick={() => setShowBlockConfirm(false)} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">
