@@ -632,7 +632,8 @@ async function claimSpot(request, deps = {}) {
       if (holdsLiveClaim(spot, uid)) {
         outcome = 'already_held';
         generationId = null;
-      } else if (pairBlocked || !spotIsClaimable(spot, uid, createdAt)) outcome = 'unavailable';
+      } else if (pairBlocked) outcome = 'unavailable';
+      else if (!spotIsClaimable(spot, uid, createdAt)) outcome = 'unavailable';
       else if (hasLeftoverGenerationId(spot.claimGenerationId) && !leftoverRecoverable) outcome = 'refused_stale_generation';
       else if (otherSpot && pingHoldsActiveClaim(otherSpot, uid)) outcome = 'already_claimed';
       else {
