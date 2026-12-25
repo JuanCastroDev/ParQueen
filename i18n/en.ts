@@ -396,6 +396,17 @@ const en: Record<string, string> = {
     'claim_flow.arrival_override': 'Mark arrived anyway',
 
     // Handoff celebration screen
+    'claim_toast.spot_cancelled': "Spot cancelled",
+    'claim_toast.spot_available': "Spot available again",
+    'claim_toast.owner_leaving': "Owner leaving now",
+    'claim_toast.claim_released': "Claim released",
+    'claim_toast.small_delay': "Small delay",
+    'claim_toast.update': "Update",
+    'claim_toast.confirmed': "Confirmed!",
+    'claim_toast.heads_up': "Heads up",
+    'claim_toast.all_set': "All set",
+    'claim_toast.claim_expiring': "Your claim expires in 2 minutes — still heading there?",
+    'claim_toast.driver_notified': "The other driver has been notified",
     'handoff.youre_parked': "You're parked!",
     'handoff.finder_helped': '{name} helped you claim this spot.',
     'handoff.finder_helped_anon': 'Someone helped you claim this spot.',

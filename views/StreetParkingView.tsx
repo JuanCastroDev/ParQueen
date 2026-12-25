@@ -17,6 +17,7 @@ import { refreshRoute, restoreRoute } from './street-parking/routing';
 import { currentMapTheme, followAppTheme, mapStyleUrl } from './street-parking/mapPalette';
 import { usePingMarkers } from './street-parking/usePingMarkers';
 import { MapActivityStatus } from './street-parking/MapActivityStatus';
+import { combineHiddenUserIds } from '../utils/hiddenUsers';
 import { countDiscoverable, isPingDiscoverable, pingRelation } from '../utils/pingDiscovery';
 import { getMapboxToken } from '../utils/browserCredentials';
 import { t, useLang } from '../i18n';
@@ -292,9 +293,14 @@ export const MapView: React.FC<MapViewProps> = ({
     // Keep the camera centre (initial fix, Locate, flyTo) inside the map area left visible by the floating chrome.
     // showPrimaryNavigation is false while Messages overlays the keep-mounted map; resume measures on return.
     useMapChromePadding(mapRef, mapContainerRef, mapReady, search.searchOpen, showPrimaryNavigation);
+    // Own block list plus drivers who blocked this one (server-derived).
+    const hiddenUsers = useMemo(
+        () => combineHiddenUserIds(user?.blockedUsers, user?.hiddenUserIds),
+        [user?.blockedUsers, user?.hiddenUserIds],
+    );
     const spotData = useSpotData({
         userId: user?.id,
-        blockedUsers: user?.blockedUsers,
+        blockedUsers: hiddenUsers,
         searchCenter: searchCenter || NYC_CENTER,
         showFree,
         showPaid,
@@ -308,6 +314,17 @@ export const MapView: React.FC<MapViewProps> = ({
         () => spotData.radiusFilteredItems.filter(item => !derivePingLifecycle(item, nowMs, user?.id).expired),
         [spotData.radiusFilteredItems, nowMs, user?.id],
     );
+
+    // A sheet opened before the block arrived must not stay claimable.
+    useEffect(() => {
+        const hidden = (item: MapItem) => !!item.finderId && hiddenUsers.includes(item.finderId);
+        if (selectedItem && hidden(selectedItem) && !interestFlow.handoffStep) setSelectedItem(null);
+        setStackGroup(current => {
+            if (!current?.some(hidden)) return current;
+            const rest = current.filter(item => !hidden(item));
+            return rest.length ? rest : null;
+        });
+    }, [hiddenUsers, selectedItem]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const itemsRef = useRef<MapItem[]>([]);
     itemsRef.current = currentItems;
@@ -343,7 +360,7 @@ export const MapView: React.FC<MapViewProps> = ({
         ).then(result => {
             if (cancelled) return;
             onPendingSpotConsumed?.();
-            if (result.kind === 'unavailable') {
+            if (result.kind === 'unavailable' || hiddenUsers.includes(result.item.finderId as string)) {
                 onPendingSpotUnavailable?.();
                 return;
             }
@@ -356,7 +373,7 @@ export const MapView: React.FC<MapViewProps> = ({
             onPendingSpotUnavailable?.();
         });
         return () => { cancelled = true; };
-    }, [pendingSpotId, mapReady, spotData.freeSpots, spotData.activeSpots]);
+    }, [pendingSpotId, mapReady, spotData.freeSpots, spotData.activeSpots, hiddenUsers]);
 
     const interestFlow = useInterestFlow({
         selectedItem,
@@ -1395,12 +1412,12 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // What this driver could still take: the chip's count and the list it opens are the same Pings.
     const discoverablePings = useMemo(
-        () => currentItems.filter(item => item.type === 'free' && isPingDiscoverable(item, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs)),
-        [currentItems, nowMs, user?.id, user?.blockedUsers],
+        () => currentItems.filter(item => item.type === 'free' && isPingDiscoverable(item, { viewerId: user?.id, blockedUsers: hiddenUsers }, nowMs)),
+        [currentItems, nowMs, user?.id, hiddenUsers],
     );
     const discoveryCounts = useMemo(() => countDiscoverable(discoverablePings, nowMs), [discoverablePings, nowMs]);
     const hasOwnOrReservedPing = spotData.activeSpots.some(ping =>
-        ['own', 'claimed_by_viewer'].includes(pingRelation(ping, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs)));
+        ['own', 'claimed_by_viewer'].includes(pingRelation(ping, { viewerId: user?.id, blockedUsers: hiddenUsers }, nowMs)));
 
     const [pillToast, setPillToast] = useState<string | null>(null);
     useEffect(() => {
@@ -3304,7 +3321,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     destination={search.selectedDestination}
                     nowMs={nowMs}
                     viewerId={user?.id}
-                    blockedUsers={user?.blockedUsers}
+                    blockedUsers={hiddenUsers}
                     onExplore={() => {
                         const dest = search.selectedDestination!;
                         mapRef.current?.easeTo({

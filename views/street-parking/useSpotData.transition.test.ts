@@ -271,3 +271,34 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
         expect(mapped.arrivedAt).toBe(arrivedAt);
     });
 });
+
+describe('useSpotData two-way block list', () => {
+    beforeEach(() => {
+        listenersByRangeKey.clear();
+        localStorage.clear();
+    });
+
+    it('drops a hidden driver\'s Ping without a new snapshot and restores it on unblock', async () => {
+        const center: [number, number] = [-73.9840, 40.7549];
+        const none: string[] = [];
+        const hidden = ['someone-else'];
+        let latest: any = null;
+        function Harness({ blocked }: { blocked: string[] }) {
+            latest = useSpotData({ userId: 'me', blockedUsers: blocked, searchCenter: center, showFree: true, showPaid: false, filterRadiusMiles: 2 });
+            return null;
+        }
+        let renderer: TestRenderer.ReactTestRenderer;
+        await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { blocked: none })); });
+        await act(async () => {
+            buildGeoQueryRanges(center[1], center[0], 2).forEach((r, i) =>
+                emit(`${r.start}:${r.end}`, i === 0 ? [fakeSpot('spotA', center[1], center[0], 'dr5regy1')] : []));
+        });
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
+
+        await act(async () => { renderer!.update(React.createElement(Harness, { blocked: hidden })); });
+        expect([latest.freeSpots, latest.activeSpots, latest.radiusFilteredItems]).toEqual([[], [], []]);
+
+        await act(async () => { renderer!.update(React.createElement(Harness, { blocked: none })); });
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
+    });
+});

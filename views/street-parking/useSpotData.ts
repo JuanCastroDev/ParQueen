@@ -24,9 +24,9 @@ interface RegionMetadata {
 }
 
 export function useSpotData({ userId, blockedUsers, searchCenter, showFree, showPaid, filterRadiusMiles }: UseSpotDataOptions) {
-    const [freeSpots, setFreeSpots] = useState<MapItem[]>([]);
+    const [allFreeSpots, setFreeSpots] = useState<MapItem[]>([]);
     const [paidListings, setPaidListings] = useState<MapItem[]>([]);
-    const [activeSpots, setActiveSpots] = useState<any[]>([]);
+    const [allActiveSpots, setActiveSpots] = useState<any[]>([]);
     // False until the first snapshot: "no active spots" must never be shown for a feed that has not answered.
     const [feedAnswered, setFeedAnswered] = useState(false);
     const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
@@ -79,7 +79,7 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
                 setActiveRegion(metadata);
                 const now = Date.now();
                 const rawSpots = Array.from(merged.values());
-                const spots = filterVisibleSpots(rawSpots, userIdRef.current, blockedUsersRef.current, now);
+                const spots = filterVisibleSpots(rawSpots, userIdRef.current, undefined, now);
                 setActiveSpots(spots);
                 setFeedAnswered(true);
 
@@ -195,6 +195,17 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
         });
         return () => unsubscribe();
     }, [db, userId, showPaid]);
+
+    // Filtered on read, not on snapshot, so a block or unblock applies without
+    // waiting for the feed to change.
+    const freeSpots = useMemo(() => {
+        if (!blockedUsers?.length) return allFreeSpots;
+        return allFreeSpots.filter(item => !item.finderId || !blockedUsers.includes(item.finderId));
+    }, [allFreeSpots, blockedUsers]);
+    const activeSpots = useMemo(() => {
+        if (!blockedUsers?.length) return allActiveSpots;
+        return allActiveSpots.filter(spot => !spot.finderId || !blockedUsers.includes(spot.finderId));
+    }, [allActiveSpots, blockedUsers]);
 
     const radiusFilteredItems = useMemo(() => {
         const withinRadius = (items: MapItem[], centerLat: number, centerLng: number, radiusMiles: number) =>
