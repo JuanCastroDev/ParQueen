@@ -1454,7 +1454,7 @@ const en: Record<string, string> = {
     'finder.stack_title': "{count} spots here",
     'finder.stack_body': "Shared at almost the same place.",
     'finder.just_ended': "Just ended. No longer available.",
-    'finder.leaves_at': "Leaves at {time}",
+    'finder.leaves_at': "Plans to leave {time}",
     'finder.card_aria': "{status}, {address}, {timing}",
     'finder.card_aria_dist': "{status}, {address}, {timing}, {distance} away",
     'finder.card_ends': "Ends {time}",

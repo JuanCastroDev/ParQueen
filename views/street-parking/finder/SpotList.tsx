@@ -74,12 +74,12 @@ export function SpotSections<T extends ListedSpot>({ spots, origin, nowMs, onOpe
   };
 
   const section = (rows: T[], total: number, up: boolean) => rows.length > 0 && (
-    <section aria-label={ft(up ? 'upcoming' : 'available_now')}>
+    <section aria-label={ft(up ? 'upcoming_plural' : 'available_now_plural')}>
       <h2 className="pqf-section">
         {up
           ? <Clock size={17} strokeWidth={2.4} className="is-up" aria-hidden="true" />
           : <Zap size={17} strokeWidth={2.4} className="is-now" aria-hidden="true" />}
-        {ft(up ? 'upcoming' : 'available_now')}<span>{total}</span>
+        {ft(up ? 'upcoming_plural' : 'available_now_plural')}<span>{total}</span>
       </h2>
       <div className="pqf-list">{rows.map(spot => row(spot, up))}</div>
     </section>

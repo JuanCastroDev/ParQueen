@@ -2686,7 +2686,7 @@ export const MapView: React.FC<MapViewProps> = ({
             />
 
             {/* Spot details bottom sheet */}
-            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen} ariaLabel={t('finder.sheet_label')} className={selectedItem && selectedItem.finderId === user?.id ? 'pq-ping' : undefined} locked={isDeletingPing} onClose={() => { setSelectedItem(null); setSpotDetailsBackStack(null); }} onNestedBack={() => {
+            <BottomSheet isOpen={!!selectedItem && !isSpotModalOpen && !interestFlow.handoffStep} ariaLabel={t('finder.sheet_label')} className={selectedItem && selectedItem.finderId === user?.id ? 'pq-ping' : undefined} locked={isDeletingPing} onClose={() => { setSelectedItem(null); setSpotDetailsBackStack(null); }} onNestedBack={() => {
                 if (showDeleteConfirm && !isDeletingPing) {
                     setShowDeleteConfirm(false);
                     setDeletePingError(null);
