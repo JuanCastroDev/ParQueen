@@ -57,6 +57,8 @@ export default defineConfig({
       'functions/blockAuthority.integration.test.js',
       'functions/discoverPings.integration.test.js',
       'functions/submitReport.integration.test.js',
+      'functions/reportRetention.integration.test.js',
+      'functions/legacyChatBypass.integration.test.js',
       'functions/publicProfile.integration.test.js',
       'functions/pushDelivery.integration.test.js',
       'functions/conversations.integration.test.js',
