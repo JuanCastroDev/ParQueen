@@ -1445,7 +1445,7 @@ export default function App() {
           user={user}
           onBack={() => { setVehicleOnboarding(false); setCurrentView(vehicleOnboarding ? afterVehicle : AppView.PROFILE); }}
           isOnboarding={vehicleOnboarding}
-          onSkip={() => { setVehicleOnboarding(false); setCurrentView(afterVehicle); }}
+          onSkip={vehicleOnboarding ? () => { setVehicleOnboarding(false); setCurrentView(afterVehicle); } : undefined}
         />;
       }
       case AppView.LOCATION_PROMPT:

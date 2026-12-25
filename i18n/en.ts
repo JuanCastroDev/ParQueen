@@ -656,9 +656,7 @@ const en: Record<string, string> = {
     'vehicle.skip_confirm': 'Got it, skip for now',
     'vehicle.skip_back': 'Let me fill it in',
     'vehicle.done_title': 'Vehicle saved!',
-    'vehicle.done_partial_title': 'Almost there!',
     'vehicle.done_body': 'Other drivers will see this during a handoff.',
-    'vehicle.done_partial_body': 'Color missing — finish setup anytime from Profile → Vehicle details.',
     'vehicle.continue': 'Continue to the app',
     'vehicle.incomplete_banner': 'Complete your vehicle setup →',
 
@@ -1882,6 +1880,11 @@ const en: Record<string, string> = {
     'settings.logout_return': 'Return to my handoff',
     'settings.logout_stay': 'Stay logged in',
     'settings.location_phone_decides': 'Your phone decides how precise your location is. ParQueen doesn’t change it.',
+    'vehicle.save_error': 'Your vehicle wasn’t saved. Check your connection and try again.',
+    'vehicle.remove_title': 'Remove your vehicle?',
+    'vehicle.remove_body': 'Spots you share and handoffs from now on won’t show a vehicle for you.',
+    'vehicle.remove_keep': 'Keep vehicle',
+    'vehicle.done_back': 'Done',
 };
 
 export default en;

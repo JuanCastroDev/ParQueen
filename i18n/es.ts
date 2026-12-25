@@ -656,9 +656,7 @@ const es: Record<string, string> = {
     'vehicle.skip_confirm': 'Entendido, omitir por ahora',
     'vehicle.skip_back': 'Déjame completarlo',
     'vehicle.done_title': '¡Vehículo guardado!',
-    'vehicle.done_partial_title': '¡Casi listo!',
     'vehicle.done_body': 'Otros conductores verán esto durante un traspaso.',
-    'vehicle.done_partial_body': 'Color faltante — completa la configuración desde Perfil → Detalles del vehículo.',
     'vehicle.continue': 'Continuar a la app',
     'vehicle.incomplete_banner': 'Completa la configuración de tu vehículo →',
 
@@ -1882,6 +1880,11 @@ const es: Record<string, string> = {
     'settings.logout_return': 'Volver a mi entrega',
     'settings.logout_stay': 'Seguir con la sesión',
     'settings.location_phone_decides': 'Tu teléfono decide qué tan precisa es tu ubicación. ParQueen no la cambia.',
+    'vehicle.save_error': 'No se guardó tu vehículo. Revisa tu conexión e inténtalo de nuevo.',
+    'vehicle.remove_title': '¿Quitar tu vehículo?',
+    'vehicle.remove_body': 'Los lugares que compartas y las entregas a partir de ahora no mostrarán un vehículo tuyo.',
+    'vehicle.remove_keep': 'Conservar vehículo',
+    'vehicle.done_back': 'Listo',
 };
 
 export default es;
