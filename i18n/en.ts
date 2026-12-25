@@ -1867,6 +1867,26 @@ const en: Record<string, string> = {
     // Minimum supported version (utils/appVersionGate).
     'update_required.title': "Update ParQueen",
     'update_required.body': "This version is no longer supported. Install the latest ParQueen from where you got the app, then open it again.",
+
+    // Profile & Settings (phase 4).
+    'settings.logout_title': 'Log out of ParQueen?',
+    'settings.logout_claimer': 'You’re on your way to {name}’s spot',
+    'settings.logout_claimer_body': 'Logging out doesn’t cancel your claim. While you’re logged out, ParQueen can’t show {name} that you’re on your way, and you won’t get updates or messages about this handoff on this phone.',
+    'settings.logout_sharer': '{name} is on the way to your spot',
+    'settings.logout_sharer_body': 'Logging out doesn’t cancel the handoff. While you’re logged out, you won’t get updates or messages about it on this phone, and you can’t confirm it from here.',
+    'settings.logout_scheduled': 'Your departure at {time} stays scheduled. Drivers can still claim it.',
+    'settings.logout_reminder_one': 'Your Sign Scanner reminder ({list}) will be removed from this phone and won’t alert. It doesn’t come back when you log in again.',
+    'settings.logout_reminder_many': 'Your {count} Sign Scanner reminders ({list}) will be removed from this phone and won’t alert. They don’t come back when you log in again.',
+    'settings.logout_timer': 'The parking timer on this phone is cleared.',
+    'settings.logout_parking': 'Your saved parking spot is removed from this phone, so note where your car is.',
+    'settings.logout_push': 'ParQueen stops sending push notifications to this phone.',
+    'settings.logout_private': 'Your profile, Crowns and settings stay with your account. ParQueen removes your private information from this phone when you log out.',
+    'settings.logout_failed': 'You’re still logged in. Check your connection and try again.',
+    'settings.logout_busy': 'Logging out…',
+    'settings.logout_retry': 'Try again',
+    'settings.logout_anyway': 'Log out anyway',
+    'settings.logout_return': 'Return to my handoff',
+    'settings.logout_stay': 'Stay logged in',
 };
 
 export default en;

@@ -1867,6 +1867,26 @@ const es: Record<string, string> = {
     // Minimum supported version (utils/appVersionGate).
     'update_required.title': "Actualiza ParQueen",
     'update_required.body': "Esta versión ya no es compatible. Instala la versión más reciente de ParQueen desde donde obtuviste la app y ábrela de nuevo.",
+
+    // Profile & Settings (phase 4).
+    'settings.logout_title': '¿Cerrar sesión en ParQueen?',
+    'settings.logout_claimer': 'Vas en camino al lugar de {name}',
+    'settings.logout_claimer_body': 'Cerrar sesión no cancela tu reserva. Mientras no tengas sesión, ParQueen no puede mostrarle a {name} que vas en camino, y no recibirás novedades ni mensajes de esta entrega en este teléfono.',
+    'settings.logout_sharer': '{name} va en camino a tu lugar',
+    'settings.logout_sharer_body': 'Cerrar sesión no cancela la entrega. Mientras no tengas sesión, no recibirás novedades ni mensajes de ella en este teléfono, y no podrás confirmarla desde aquí.',
+    'settings.logout_scheduled': 'Tu salida de las {time} sigue programada. Otros conductores aún pueden reservarla.',
+    'settings.logout_reminder_one': 'Tu recordatorio del escáner ({list}) se quitará de este teléfono y no sonará. No vuelve cuando inicies sesión de nuevo.',
+    'settings.logout_reminder_many': 'Tus {count} recordatorios del escáner ({list}) se quitarán de este teléfono y no sonarán. No vuelven cuando inicies sesión de nuevo.',
+    'settings.logout_timer': 'El temporizador de estacionamiento de este teléfono se borra.',
+    'settings.logout_parking': 'Tu lugar de estacionamiento guardado se quita de este teléfono; anota dónde está tu carro.',
+    'settings.logout_push': 'ParQueen deja de enviar notificaciones push a este teléfono.',
+    'settings.logout_private': 'Tu perfil, coronas y ajustes quedan en tu cuenta. ParQueen quita tu información privada de este teléfono al cerrar sesión.',
+    'settings.logout_failed': 'Sigues con la sesión iniciada. Revisa tu conexión e inténtalo de nuevo.',
+    'settings.logout_busy': 'Cerrando sesión…',
+    'settings.logout_retry': 'Reintentar',
+    'settings.logout_anyway': 'Cerrar sesión de todos modos',
+    'settings.logout_return': 'Volver a mi entrega',
+    'settings.logout_stay': 'Seguir con la sesión',
 };
 
 export default es;

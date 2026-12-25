@@ -120,6 +120,7 @@ import { subscribeHiddenUserIds } from './utils/hiddenUsers';
 import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
+import { LogoutSheet } from './components/LogoutSheet';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
@@ -981,6 +982,14 @@ export default function App() {
     }
   };
 
+  // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
+  const [logoutAsked, setLogoutAsked] = useState(false);
+  const confirmLogout = async () => {
+    await logoutUser();
+    await forgetAllReminders();
+    setLogoutAsked(false);
+  };
+
   const handleDeleteAccount = () => {
     setDeletionOutcome('not_started');
     setDeletePhase('confirming');
@@ -1402,7 +1411,7 @@ export default function App() {
       case AppView.PROFILE:
         return <ProfileView user={user} setView={navigatePrimary} onBack={() => setCurrentView(AppView.MAP)} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
       case AppView.SETTINGS:
-        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
+        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={() => setLogoutAsked(true)} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
@@ -1501,6 +1510,15 @@ export default function App() {
         </div>
       )}
 
+      {logoutAsked && currentView === AppView.SETTINGS && (
+        <LogoutSheet
+          userId={user?.id ?? null}
+          claim={myClaim.claim}
+          onCancel={() => setLogoutAsked(false)}
+          onReturnToHandoff={id => { setLogoutAsked(false); myClaim.markOpened(); setPendingSpotId(id); setCurrentView(AppView.MAP); }}
+          onConfirm={confirmLogout}
+        />
+      )}
       {deletePhase !== 'idle' && (
         <AccessibleModal
           ariaLabel={t('settings.delete_confirm_title')}
