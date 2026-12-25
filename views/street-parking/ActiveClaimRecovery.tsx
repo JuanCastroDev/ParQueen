@@ -1,4 +1,12 @@
-import type { RecoveredClaim } from './recoverActiveClaim';
+import { t, useLang } from '../../i18n';
+import { RECOVERY_CHANGED, RECOVERY_CHECK_FAILED, RECOVERY_RELEASED, type RecoveredClaim } from './recoverActiveClaim';
+
+const MESSAGE_KEYS: Record<string, string> = {
+  [RECOVERY_CHECK_FAILED]: 'finder.recovery_check_failed',
+  [RECOVERY_CHANGED]: 'finder.recovery_changed',
+  [RECOVERY_RELEASED]: 'finder.recovery_released',
+};
+const message = (value: string) => (MESSAGE_KEYS[value] ? t(MESSAGE_KEYS[value]) : value);
 
 interface ActiveClaimRecoveryProps {
   claims: RecoveredClaim[];
@@ -23,24 +31,25 @@ export function ActiveClaimRecovery({
   onRelease,
   onDismissAck,
 }: ActiveClaimRecoveryProps) {
+  useLang();
   if (claims.length === 0 && !error && !ack) return null;
   return (
     <div
       className="absolute top-4 left-0 right-0 z-30 flex justify-center px-4 pointer-events-none"
       role="region"
-      aria-label="Active claims"
+      aria-label={t('finder.recovery_label')}
     >
       <div className="pointer-events-auto w-full max-w-sm rounded-2xl border border-white/10 bg-slate-950/90 px-4 py-3 text-white shadow-2xl backdrop-blur-xl">
         {ack && (
           <button type="button" className="mb-2 w-full text-left" onClick={onDismissAck}>
-            <p className="text-sm font-semibold text-emerald-300">{ack}</p>
+            <p className="text-sm font-semibold text-emerald-300">{message(ack)}</p>
           </button>
         )}
-        {error && <p className="mb-2 text-xs text-amber-200">{error}</p>}
+        {error && <p className="mb-2 text-xs text-amber-200">{message(error)}</p>}
         {claims.map((claim) => (
           <div key={claim.spotId} className="border-t border-white/10 py-2 first:border-t-0 first:pt-0">
             <p className="text-[10px] font-semibold uppercase tracking-widest text-white/50">
-              {claim.claimState === 'committed' ? 'Scheduled claim' : 'Active claim'}
+              {t(claim.claimState === 'committed' ? 'finder.recovery_scheduled' : 'finder.recovery_active')}
             </p>
             <p className="mt-1 text-sm font-semibold">{claim.label}</p>
             <div className="mt-2 flex gap-2">
@@ -49,7 +58,7 @@ export function ActiveClaimRecovery({
                 className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold"
                 onClick={() => onInspect(claim.spotId)}
               >
-                Inspect claim
+                {t('finder.recovery_inspect')}
               </button>
               <button
                 type="button"
@@ -57,7 +66,7 @@ export function ActiveClaimRecovery({
                 disabled={releasing}
                 onClick={() => onRelease(claim.spotId)}
               >
-                {releasing ? 'Releasing…' : 'Release claim'}
+                {t(releasing ? 'finder.recovery_releasing' : 'finder.recovery_release')}
               </button>
             </div>
           </div>

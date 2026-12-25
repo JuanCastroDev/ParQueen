@@ -47,12 +47,14 @@ describe('shared modal accessibility wiring', () => {
     expect(messages).toMatch(/onDismiss=\{deletingChat \? undefined : closeDeleteConfirm\}/);
   });
 
-  it('uses the shared contract for the delete-Ping dialog layered over Spot Details', () => {
+  it('asks to stop sharing inside the one Spot Details dialog, moving focus to the question', () => {
     const streetParking = read('views/StreetParkingView.tsx');
-    expect(streetParking).toContain("from '../components/AccessibleModal'");
-    expect(streetParking).toMatch(/showDeleteConfirm[\s\S]*?<AccessibleModal/);
-    expect(streetParking).toMatch(/initialFocusRef=\{deletePingCancelRef\}/);
-    expect(streetParking).toMatch(/ref=\{deletePingCancelRef\}/);
+    expect(streetParking).not.toMatch(/showDeleteConfirm && \(/);
+    const confirm = read('views/street-parking/ping/StopSharingConfirm.tsx');
+    expect(confirm).toContain('title.current?.focus(');
+    expect(confirm).toContain('aria-labelledby="pq-stop-q"');
+    // Keeping the Ping comes first, so a repeated tap never removes it.
+    expect(confirm.indexOf('onClick={onKeep}')).toBeLessThan(confirm.indexOf('onClick={onStop}'));
   });
 
   it('wires discard/crowns/radius dialogs with data-modal-root and dialog role on the inner panel', () => {

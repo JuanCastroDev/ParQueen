@@ -825,9 +825,9 @@ describe('NotificationsView — primary-tab presentation', () => {
         emit([]);
         const text = (n: any): string => typeof n === 'string' ? n : (n.children ?? []).map(text).join('');
         const body = text(renderer.toJSON());
-        expect(body).toContain('No live Pings nearby');
-        expect(body).toContain("We're watching within 1 mi.");
-        expect(body).toContain("We'll alert you when one appears.");
+        // Approved Finder V3 empty state.
+        expect(body).toContain('No spots shared nearby yet');
+        expect(body).toContain("We'll alert you when a driver shares one within 1 mi.");
         expect(renderer.root.findAll(n => n.type === 'button' && text(n).includes('Ping a spot'))).toHaveLength(0);
         // The nav's central Ping stays the one creation action.
         const nav = renderer.root.findByProps({ 'aria-label': 'Primary navigation' });

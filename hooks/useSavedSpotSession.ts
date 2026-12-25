@@ -85,6 +85,8 @@ export interface SavedSpotSession {
   current: () => SavedSpot | null;
   /** Re-reads storage for this account (My Car button, save-path duplicate check) and returns the result. */
   restore: () => SavedSpot | null;
+  /** False when the current session lives only in memory and would not survive a restart. */
+  persisted: () => boolean;
   /** Starts a new session for the signed-in account. False when signed out or the spot names another account. */
   create: (spot: SavedSpot) => boolean;
   /** Session-keyed update; see `SavedSpotChange`. */
@@ -257,10 +259,14 @@ export function useSavedSpotSession(
   const visible = ownerUid && snapshot.owner === ownerUid ? snapshot : null;
   const unverifiedSpotPending = !!visible && visible.unverifiedId !== null && !visible.spot;
   const unverifiedPromptVisible = unverifiedSpotPending && !visible?.promptDismissed;
+  /** False when the session lives only in memory and would not survive a restart. */
+  const persisted = useCallback(() => !!active()?.persisted, [active]);
+
   return useMemo(() => ({
+    persisted,
     savedSpot: visible?.spot ?? null,
     unverifiedSpotPending,
     unverifiedPromptVisible,
     current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified, dismissUnverifiedPrompt,
-  }), [visible?.spot, unverifiedSpotPending, unverifiedPromptVisible, current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified, dismissUnverifiedPrompt]);
+  }), [persisted, visible?.spot, unverifiedSpotPending, unverifiedPromptVisible, current, restore, create, update, linkPing, unlinkPing, end, claimUnverified, discardUnverified, dismissUnverifiedPrompt]);
 }

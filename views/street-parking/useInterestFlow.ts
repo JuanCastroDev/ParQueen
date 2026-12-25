@@ -33,7 +33,7 @@ import {
 import { ALREADY_CLAIMED_MESSAGE, markClaimArrived } from './activeIncomingClaim';
 import { commitClaimToHeading } from './commitToHeading';
 import { reservedUntilMs } from './pingMarkerPlan';
-import { ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
+import { notifyOwnerLeaving, ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
 import { ft } from './finder/format';
 import type { EndedClaim } from './finder/DriverSheets';
 import { reportClaimFailure, reportClaimCancelFailure } from './claimFailureReporting';
@@ -592,13 +592,13 @@ export function useInterestFlow({
         void revokeClaimIntentCallable(payload).then((result) => {
             if (!CONFIRMED_REVOKE.has(result.outcome)) {
                 pendingRevokeRef.current = payload;
-                setInterestError('Could not confirm the claim attempt was cancelled.');
+                setInterestError(ft('err_revoke'));
                 return;
             }
             if (pendingRevokeRef.current?.attemptId === attempt.attemptId) pendingRevokeRef.current = null;
         }).catch((error: { message?: string }) => {
             pendingRevokeRef.current = payload;
-            setInterestError(error?.message || 'Could not confirm the claim attempt was cancelled.');
+            setInterestError(error?.message || ft('err_revoke'));
         });
     };
 
@@ -645,11 +645,11 @@ export function useInterestFlow({
 
         const estMinutes = getEstDriveMinutes(spot);
         if (estMinutes !== null && estMinutes > MAX_ETA_MINUTES) {
-            setInterestError("Too far to reserve this spot right now");
+            setInterestError(t('claim_flow.too_far_drive', { min: Math.round(estMinutes) }));
             return;
         }
         if (!Number.isInteger(etaMinutes) || etaMinutes < 1 || etaMinutes > MAX_ETA_MINUTES) {
-            setInterestError('Failed to reserve spot');
+            setInterestError(ft('err_claim'));
             return;
         }
 
@@ -660,7 +660,7 @@ export function useInterestFlow({
                 await acquirePreparedClaim(spot, 'immediate', etaMinutes, true);
             } catch (e: any) {
                 reportClaimFailure(e, 'immediate');
-                setInterestError(await claimErrorMessage(e, 'Failed to reserve spot'));
+                setInterestError(await claimErrorMessage(e, ft('err_claim')));
             }
         } finally {
             claimingRef.current = false;
@@ -1149,6 +1149,7 @@ export function useInterestFlow({
             handoffSpotRef.current = null;
             setSelectedItem(null);
             lastTerminalAttempt.current = null;
+            return true;
         } catch (error) {
             showTerminalSubmitFailure(error);
         } finally {
@@ -1230,7 +1231,7 @@ export function useInterestFlow({
                 await acquirePreparedClaim(spot, 'scheduled', null, false);
             } catch (e: any) {
                 reportClaimFailure(e, 'scheduled');
-                setInterestError(await claimErrorMessage(e, 'Failed to claim spot'));
+                setInterestError(await claimErrorMessage(e, ft('err_claim')));
             }
         } finally {
             claimingRef.current = false;
@@ -1305,14 +1306,13 @@ export function useInterestFlow({
             }
             if (!spot.interestedUserId) return;
             // The Ping is updated. A lost notice must not read as a failed update.
-            await addDoc(collection(db, 'spotNotifications'), {
+            await notifyOwnerLeaving(db, {
                 spotId: spot.id,
                 senderId: user.id,
+                senderName: user.username || user.fullName,
                 targetUserId: spot.interestedUserId,
-                type: 'owner_leaving_now',
-                message: `${user.username || user.fullName || 'The driver'} is leaving now — time to head over`,
-                createdAt: Timestamp.now(),
-            }).catch((error) => captureClientException(error, { component: 'ownerLeaveNow' }));
+                onLost: (error) => captureClientException(error, { component: 'ownerLeaveNow' }),
+            });
         } finally {
             ownerLeaveRef.current = false;
         }
