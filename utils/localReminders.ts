@@ -83,6 +83,18 @@ export const scheduleParkingTimer = (at: number) =>
 export const cancelParkingTimer = () =>
   inReminderQueue(() => cancelOnPhone(PARKING_TIMER_NOTIFICATION_ID, 'parking-timer'));
 
+/**
+ * A tap on one of these reminders (not on a remote push). Both kinds are about the parked car. The
+ * phone keeps a tap made while the app was closed until this subscribes. Returns the unsubscribe.
+ */
+export function subscribeReminderTaps(onTap: () => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+  const handle = LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+    if (notification.extra?.kind === 'scanner' || notification.extra?.kind === 'parking-timer') onTap();
+  });
+  return () => { void handle.then(h => h.remove()).catch(() => undefined); };
+}
+
 /** Logout and account deletion: nothing this account set may still fire. Safe to call on the web. */
 export async function cancelAllDeviceReminders(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;

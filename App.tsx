@@ -116,6 +116,7 @@ import {
   type NotificationIntent,
 } from './utils/notificationIntent';
 import { createNotificationIntentQueue, executeNotificationIntent } from './utils/notificationNavigation';
+import { subscribeReminderTaps } from './utils/localReminders';
 import { subscribeHiddenUserIds } from './utils/hiddenUsers';
 import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
@@ -789,6 +790,7 @@ export default function App() {
       queue.accept(normalizeNotificationIntent(message.intent) ?? { version: 1, type: 'notifications' });
     };
     navigator.serviceWorker?.addEventListener('message', onWorkerMessage);
+    const unsubscribeReminders = subscribeReminderTaps(() => queue.accept({ version: 1, type: 'my_car' }));
     let unsubscribeOpen = () => {};
     void notificationRegistration.subscribeOpen(payload => {
       queue.accept(
@@ -801,6 +803,7 @@ export default function App() {
     return () => {
       navigator.serviceWorker?.removeEventListener('message', onWorkerMessage);
       unsubscribeOpen();
+      unsubscribeReminders();
       queue.dispose();
       if (notificationIntentQueueRef.current === queue) notificationIntentQueueRef.current = null;
     };
