@@ -126,6 +126,40 @@ describe('backend contract rules: step 1 (deployed before new clients)', () => {
   });
 
   it('still accepts the report an installed client writes directly', async () => {
+    await seed('chats/c', { id: 'c', participants: [ME, NEUTRAL] });
+    await assertSucceeds(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
+  });
+
+  it('PQ447-04: refuses a direct report about an arbitrary target or a conversation not shared with them', async () => {
+    await seed('chats/c', { id: 'c', participants: [ME, NEUTRAL] });
+    await seed('chats/others', { id: 'others', participants: [NEUTRAL, BLOCKER] });
+    await seed('chats/elsewhere', { id: 'elsewhere', participants: [ME, BLOCKER] });
+    const file = (id: string, extra: Record<string, unknown>) =>
+      setDoc(doc(as(ME), `reports/${id}`), { ...legacyReport(), ...extra });
+    await assertFails(file('nobody', { reportedUserId: 'no-such-driver' }));
+    await assertFails(file('stranger', { reportedUserId: BLOCKER }));
+    await assertFails(file('missing', { conversationId: 'gone' }));
+    await assertFails(file('not-mine', { conversationId: 'others' }));
+    await assertFails(file('wrong-pair', { conversationId: 'elsewhere' }));
+    await assertFails(file('path', { conversationId: 'c/messages/m' }));
+    const { conversationId, ...without } = legacyReport();
+    await assertFails(setDoc(doc(as(ME), 'reports/none'), without));
+    await assertFails(file('spoofed', { source: 'client_unverified' }));
+    await assertFails(file('hashed', { requestHash: 'x' }));
+  });
+
+  it('PQ447-04: accepts a per-Ping conversation either driver has removed from their list', async () => {
+    await seed('chats/c', { id: 'c', kind: 'ping', participants: [NEUTRAL], members: [ME, NEUTRAL] });
+    await assertSucceeds(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
+  });
+
+  it('PQ447-04: refuses direct reports while the server has throttled the reporter', async () => {
+    await seed('chats/c', { id: 'c', participants: [ME, NEUTRAL] });
+    await seed(`legacyReportThrottle/${ME}`, { blockedUntil: Timestamp.fromMillis(Date.now() + 600_000) });
+    await assertFails(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
+    await assertFails(deleteDoc(doc(as(ME), `legacyReportThrottle/${ME}`)));
+    await assertFails(setDoc(doc(as(ME), `legacyReportThrottle/${ME}`), { blockedUntil: Timestamp.fromMillis(0) }));
+    await seed(`legacyReportThrottle/${ME}`, { blockedUntil: Timestamp.fromMillis(0) });
     await assertSucceeds(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
   });
 
@@ -154,6 +188,7 @@ describe('backend contract rules: step 2 (after old clients are retired)', () =>
   });
 
   it('refuses a direct client report', async () => {
+    await seed('chats/c', { id: 'c', participants: [ME, NEUTRAL] });
     await assertFails(setDoc(doc(as(ME), 'reports/legacy'), legacyReport()));
   });
 });

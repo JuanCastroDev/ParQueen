@@ -624,6 +624,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         // openConversation and startRequest (parqueen-user) and
         // recordConversationEvents (parqueen-system-events) moved it to 58;
         // notifyNewMessage reuses the shared push trigger options.
+        // screenClientReport (parqueen-system-events, PQ447-04) moved it to 59.
         const allServiceAccountMatches = indexSrc.match(/serviceAccount:\s*'[^']+'/g) || [];
         const cancelSa = 'parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com';
         for (const name of ['cancelClaim', 'claimSpot', 'prepareClaimIntent', 'revokeClaimIntent', 'finderCancelSpot']) {
@@ -636,7 +637,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
             expect(slice).not.toMatch(/serviceAccount:\s*'(?!parqueen-cancel@)/);
         }
         expect(indexSrc.match(/parqueen-cancel@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com/g) || []).toHaveLength(5);
-        expect(allServiceAccountMatches).toHaveLength(58);
+        expect(allServiceAccountMatches).toHaveLength(59);
     });
 
     it("AR-29: Runtime-IAM canary config-contract — moderateAvatarUpload's serviceAccount is the dedicated avatar-moderator identity, Storage-trigger config unaffected", () => {

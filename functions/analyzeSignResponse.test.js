@@ -123,6 +123,48 @@ describe('_parseSignAnalysis — never invents permission to park', () => {
   });
 });
 
+describe('PQ447-10 — a verdict that its own words contradict', () => {
+  const read = (status, explanation, actionableAdvice = null) =>
+    _parseSignAnalysis(JSON.stringify({ status, explanation, actionableAdvice }));
+
+  it('never leaves a YES beside a prohibition', () => {
+    for (const [explanation, advice] of [
+      ['No parking any time.', null],
+      ['No standing 8-9:30 AM Monday.', null],
+      ['Parking is not permitted here.', null],
+      ['This is a tow-away zone.', null],
+      ['Two hour parking.', 'Move the car by 4 PM.'],
+      ['Metered parking.', 'Do not park here.'],
+    ]) {
+      expect(read('YES', explanation, advice).status, explanation).toBe('CONDITIONAL');
+    }
+  });
+
+  it('never leaves a YES on a sign the model could not fully read', () => {
+    for (const explanation of [
+      'The lower sign is partly obscured.', 'The arrow direction is unclear.',
+      'The text is not legible.', 'It depends on the day of the week.',
+    ]) {
+      expect(read('YES', explanation).status, explanation).toBe('CONDITIONAL');
+    }
+  });
+
+  it('keeps a plain YES, and never loosens a NO or a CONDITIONAL', () => {
+    expect(read('YES', 'No parking restrictions apply to this space.').status).toBe('YES');
+    expect(read('YES', 'Two hour metered parking is in effect.').status).toBe('YES');
+    expect(read('NO', 'The sign is unclear.').status).toBe('NO');
+    expect(read('NO', 'Parking is allowed here.').status).toBe('NO');
+    expect(read('CONDITIONAL', 'The sign is partly legible.').status).toBe('CONDITIONAL');
+  });
+
+  it('drops unqualified permission beside a verdict that is not a yes, keeps timed advice', () => {
+    expect(read('NO', 'No parking any time.', 'You can park here.').actionableAdvice).toBeNull();
+    expect(read('CONDITIONAL', 'Street cleaning rule.', 'Parking is allowed.').actionableAdvice).toBeNull();
+    expect(read('NO', 'No parking 8-9:30.', 'You can park after 9:30 AM.').actionableAdvice)
+      .toBe('You can park after 9:30 AM.');
+  });
+});
+
 describe('analyzeSign generation config', () => {
   it('disables thinking and leaves the whole budget for the answer', () => {
     // The production failure was thinking eating a 300-token cap: 288 thought

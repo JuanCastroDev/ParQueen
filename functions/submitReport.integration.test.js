@@ -5,7 +5,9 @@ const { randomUUID } = require('node:crypto');
 const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
-const { anonymizeReportEvidence, evidenceHash, submitReportHandler } = require('./submitReport');
+const {
+  anonymizeReportEvidence, anonymizeReporter, evidenceHash, screenClientReport, submitReportHandler,
+} = require('./submitReport');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -100,5 +102,109 @@ describe('submitReport', () => {
     const sealed = await evidence(inside.reportId);
     expect(sealed.reporterId).toBe('[deleted]');
     expect(sealed.messages.map((m) => m.senderId)).toEqual([c.them, '[deleted]', c.them]);
+  });
+});
+
+// With the Functions emulator running, the deployed trigger screens these same
+// documents, so the assertions are about the stored result, not who got there.
+describe('PQ447-04: reports an installed client writes directly', () => {
+  const HOUR = 3_600_000;
+  const windowNow = () => Math.floor(Date.now() / HOUR) * HOUR;
+  const file = async (c) => {
+    const ref = db.collection('reports').doc();
+    await ref.set({
+      reporterId: c.me, reportedUserId: c.them, type: 'behavior', reason: 'Spam',
+      status: 'pending', conversationId: c.chatId, createdAt: Timestamp.now(),
+    });
+    return ref;
+  };
+  const throttle = async (uid) => (await db.doc(`legacyReportThrottle/${uid}`).get()).data();
+  const stored = async (refs) => (await Promise.all(refs.map((r) => r.get()))).map((snap) => snap.data());
+
+  it('marks it as without server evidence and seals nothing', async () => {
+    const c = await conversation(1);
+    const ref = await file(c);
+    await screenClientReport(db, ref.id);
+    expect((await ref.get()).data()).toMatchObject({ source: 'client_unverified', evidenceCount: 0, status: 'pending' });
+    expect((await db.doc(`reportEvidence/${ref.id}`).get()).exists).toBe(false);
+  });
+
+  it('counts each report once, blocks at the hourly limit and flags the excess', async () => {
+    const c = await conversation(1);
+    const refs = [];
+    for (let i = 0; i < 9; i += 1) refs.push(await file(c));
+    for (const ref of [...refs, ...refs]) await screenClientReport(db, ref.id); // redelivered
+    expect((await throttle(c.me)).count).toBe(9);
+    expect((await throttle(c.me)).blockedUntil.toMillis()).toBe(0);
+    refs.push(await file(c));
+    await screenClientReport(db, refs[9].id);
+    expect((await throttle(c.me)).blockedUntil.toMillis()).toBe(windowNow() + HOUR);
+    // Already in flight before the block took effect: kept, and flagged.
+    const late = [await file(c), await file(c)];
+    await Promise.all(late.map((ref) => screenClientReport(db, ref.id)));
+    expect((await stored(late)).map((r) => r.overLimit)).toEqual([true, true]);
+    expect((await stored(refs)).every((r) => r.source === 'client_unverified' && r.overLimit === undefined)).toBe(true);
+  });
+
+  it('starts a new count in a new hour', async () => {
+    const c = await conversation(1);
+    await db.doc(`legacyReportThrottle/${c.me}`).set({
+      windowStart: windowNow() - HOUR, count: 10, blockedUntil: Timestamp.fromMillis(windowNow()),
+    });
+    await screenClientReport(db, (await file(c)).id);
+    expect((await throttle(c.me)).count).toBe(1);
+  });
+
+  it('leaves the callable reports alone', async () => {
+    const c = await conversation();
+    const { reportId } = await send(c.me, base(c));
+    expect(await screenClientReport(db, reportId)).toBe('skipped');
+    expect((await db.doc(`reports/${reportId}`).get()).data().source).toBeUndefined();
+    expect(await throttle(c.me)).toBeUndefined();
+  });
+});
+
+describe('PQ447-08: retention when an account is deleted', () => {
+  async function filed() {
+    const c = await conversation();
+    const spotId = `sr_spot_retained_${++sequence}_${Date.now()}`;
+    await db.doc(`spots/${spotId}`).set({
+      finderId: c.me, interestedUserId: c.them, address: '1 Own Street', status: 'occupied',
+    });
+    const pairId = `${c.me}_${c.them}`;
+    await db.doc(`chats/${pairId}`).set({ id: pairId, participants: [c.me, c.them] });
+    await db.doc(`chats/${pairId}/messages/m0`).set({ senderId: c.them, text: 'rude', timestamp: Timestamp.now() });
+    const { reportId } = await send(c.me, base(c, {
+      conversationId: pairId, spotId, selectedMessageIds: ['m0'], note: 'at the curb',
+    }));
+    const report = async () => (await db.doc(`reports/${reportId}`).get()).data();
+    return { ...c, pairId, reportId, report };
+  }
+
+  it('removes the reporter from the report, its evidence and their own location, and is safe to repeat', async () => {
+    const c = await filed();
+    await db.doc(`legacyReportThrottle/${c.me}`).set({ count: 1 });
+    // An interruption after the evidence: the report still names the reporter.
+    await anonymizeReportEvidence(db, c.me);
+    expect((await c.report()).reporterId).toBe(c.me);
+    await anonymizeReporter(db, c.me);
+    await anonymizeReporter(db, c.me);
+    const report = await c.report();
+    const sealed = await evidence(c.reportId);
+    expect(report).toMatchObject({
+      reporterId: '[deleted]', reportedUserId: c.them, conversationId: `[deleted]_${c.them}`, note: 'at the curb',
+    });
+    expect(report.reporterDeletedAt).toBeDefined();
+    expect(sealed.spot).toMatchObject({ finderId: '[deleted]', address: null });
+    expect(sealed.messages).toEqual([expect.objectContaining({ senderId: c.them, text: 'rude' })]);
+    expect(JSON.stringify([report, sealed])).not.toContain(c.me);
+    expect((await db.doc(`legacyReportThrottle/${c.me}`).get()).exists).toBe(false);
+  });
+
+  it('keeps a report about a deleted account as filed', async () => {
+    const c = await filed();
+    const before = [await c.report(), await evidence(c.reportId)];
+    await anonymizeReporter(db, c.them);
+    expect([await c.report(), await evidence(c.reportId)]).toEqual(before);
   });
 });

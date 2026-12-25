@@ -984,11 +984,26 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
+      // PQ447-04: a direct report names a conversation the reporter shares with
+      // the reported driver.
+      function reportSharesConversation() {
+        let chat = /databases/$(database)/documents/chats/$(request.resource.data.conversationId);
+        return request.resource.data.conversationId is string
+          && exists(chat)
+          && get(chat).data.get('members', get(chat).data.participants)
+               .hasAll([request.auth.uid, request.resource.data.reportedUserId]);
+      }
+      // Set by the screenClientReport function once the hourly limit is reached.
+      function reportNotThrottled() {
+        let throttle = /databases/$(database)/documents/legacyReportThrottle/$(request.auth.uid);
+        return !exists(throttle) || get(throttle).data.blockedUntil <= request.time;
+      }
       // Installed clients only. The current client files a report through the
       // submitReport callable; this path closes at STEP 2.
       allow create: if legacyClientReportCreateAllowed() && actorMayUseProduct()
         && request.resource.data.keys().hasAll(
-             ['reporterId', 'reportedUserId', 'type', 'reason', 'status', 'createdAt'])
+             ['reporterId', 'reportedUserId', 'type', 'reason', 'status',
+              'conversationId', 'createdAt'])
         && request.resource.data.keys().hasOnly(
              ['reporterId', 'reportedUserId', 'type', 'reason', 'status',
               'conversationId', 'createdAt'])
@@ -1000,7 +1015,9 @@ service cloud.firestore {
         && request.resource.data.reason.size() > 0
         && request.resource.data.reason.size() <= 1000
         && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt is timestamp;
+        && request.resource.data.createdAt is timestamp
+        && reportSharesConversation()
+        && reportNotThrottled();
       // Direct admin read removed: the Admin Dashboard now reads reports
       // exclusively via the requireCurrentAdmin-gated adminReadView
       // ('reportsList'/'userDetail') callable — moderation data (reporter/

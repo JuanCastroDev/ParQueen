@@ -1,6 +1,6 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
-import { hasAiPhotoConsent, signedInAccountId } from "../utils/aiPhotoConsent";
+import { AI_PHOTO_CONSENT_VERSION, hasAiPhotoConsent, signedInAccountId } from "../utils/aiPhotoConsent";
 
 // All Gemini calls are proxied through Cloud Functions.
 // The API key lives in Secret Manager and never reaches the browser bundle.
@@ -29,6 +29,8 @@ function signReadingFailure(error: unknown): SignReadingFailure {
   const { code: rawCode, message: rawMessage } = (error ?? {}) as { code?: unknown; message?: unknown };
   const code = String(rawCode ?? "").replace(/^functions\//, "");
   const message = String(rawMessage ?? "");
+  // The server asks for the permission statement; the screen asks the driver.
+  if ((error as { details?: { code?: unknown } } | null)?.details?.code === "scan-consent-required") return "consent";
   switch (code) {
     case "deadline-exceeded": return "timeout";
     case "unauthenticated": return "account";
@@ -44,7 +46,7 @@ function signReadingFailure(error: unknown): SignReadingFailure {
 }
 
 /**
- * Sends the photo to analyzeSign. The v1 request is the image and nothing else.
+ * Sends the photo to analyzeSign, with a statement of the permission given.
  * Nothing is sent unless the signed-in account has agreed to Google's AI service.
  */
 export const analyzeParkingSign = async (imageBase64: string): Promise<SignReading> => {
@@ -52,8 +54,8 @@ export const analyzeParkingSign = async (imageBase64: string): Promise<SignReadi
   if (!uid) return { ok: false, reason: "account" };
   if (!hasAiPhotoConsent(uid)) return { ok: false, reason: "consent" };
   try {
-    const fn = httpsCallable<{ imageBase64: string }, SignAnalysisResult>(getFns(), "analyzeSign");
-    const { data } = await fn({ imageBase64 });
+    const fn = httpsCallable<{ imageBase64: string; aiConsent: string }, SignAnalysisResult>(getFns(), "analyzeSign");
+    const { data } = await fn({ imageBase64, aiConsent: AI_PHOTO_CONSENT_VERSION });
     const status = data?.status;
     if ((status !== "YES" && status !== "NO" && status !== "CONDITIONAL") || typeof data.explanation !== "string") {
       return { ok: false, reason: "invalid" };
