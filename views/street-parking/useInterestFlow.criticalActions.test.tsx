@@ -155,6 +155,15 @@ describe('useInterestFlow — critical-action failure reporting', () => {
     expect(getFlow().interestError).toBe(t('finder.err_network'));
   });
 
+  it('handleExpressInterest: an offline claim never shows the SDK\'s bare "internal"', async () => {
+    claimSpotCallable.mockRejectedValue(Object.assign(new Error('internal'), { code: 'functions/internal' }));
+    const getFlow = mount();
+
+    await act(async () => { await getFlow().handleExpressInterest(5); });
+
+    expect(getFlow().interestError).toBe(t('finder.err_network'));
+  });
+
   it('handleExpressInterest: a successful claim reports zero failures', async () => {
     getDoc.mockResolvedValue({
       exists: () => true,

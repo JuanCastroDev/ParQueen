@@ -455,7 +455,8 @@ export function useInterestFlow({
                 // Fall through to the generic message.
             }
         }
-        if (NETWORK_CODES.has(error?.code)) return ft('err_network');
+        // With no connection the callable SDK reports a bare "internal"; never show that word.
+        if (NETWORK_CODES.has(error?.code) || error?.message === 'internal') return ft('err_network');
         return error?.message || fallback;
     };
 
