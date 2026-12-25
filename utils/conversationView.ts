@@ -23,6 +23,12 @@ const EVENT_KEYS: Record<string, string> = {
   'new-request': 'messages.event_new_request',
 };
 
+/** Around a new day's separator: events from that same day belong under it, older ones above it. */
+export function splitEventsAtDaySeparator(events: ConversationEvent[], messageAt: Date, newDay: boolean) {
+  const sameDay = (event: ConversationEvent) => newDay && event.at.toDateString() === messageAt.toDateString();
+  return { above: events.filter(event => !sameDay(event)), below: events.filter(sameDay) };
+}
+
 export const eventLabelKey = (kind: string) => EVENT_KEYS[kind] ?? null;
 
 export function conversationEvents(chat: any): ConversationEvent[] {

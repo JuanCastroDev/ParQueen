@@ -10,7 +10,7 @@ import { db } from '../firebase';
 import { fetchPublicProfile } from '../utils/publicProfile';
 import { classifyMessage } from '../utils/messageModeration';
 import { ReportSheet } from '../components/ReportSheet';
-import { canStartNewRequest, conversationEvents, conversationStatusKey, eventLabelKey, isConversationClosed, isConversationEnded } from '../utils/conversationView';
+import { canStartNewRequest, conversationEvents, conversationStatusKey, eventLabelKey, isConversationClosed, isConversationEnded, splitEventsAtDaySeparator } from '../utils/conversationView';
 import { reportCriticalActionFailure } from '../utils/errorReporting';
 import { chatIdForPair, chatShellCreatePayload, chatShellMatchesPair, ensureChatShell } from '../utils/chatShell';
 import { QUICK_REPLY_KEYS, quickReplyStageForPing, toQuickReplyPing, type QuickReplyPing } from '../utils/messageQuickReplies';
@@ -1084,14 +1084,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           {/* Short threads sit just above the composer, where the eye is.
               An auto margin collapses to nothing once the thread overflows. */}
           {(messages.length > 0 || events.length > 0) && <div className="mt-auto" aria-hidden="true" />}
-          {grouped.map(({ msg, newDay, startsGroup, endsGroup }, index) => (
+          {grouped.map(({ msg, newDay, startsGroup, endsGroup }, index) => {
+            const around = splitEventsAtDaySeparator(eventsBefore(index), msg.timestamp, newDay);
+            return (
             <React.Fragment key={msg.id}>
-              {eventsBefore(index).map(eventLine)}
+              {around.above.map(eventLine)}
               {newDay && (
                 <div className="flex justify-center my-3">
                   <span className="pq-day-sep">{formatDayLabel(msg.timestamp, now, locale, t('messages.today'), t('messages.yesterday'))}</span>
                 </div>
               )}
+              {around.below.map(eventLine)}
               <div className={`flex flex-col ${msg.isMe ? 'items-end' : 'items-start'} ${startsGroup ? 'mt-3' : 'mt-1'}`}>
                 <div className={`pq-bubble ${msg.isMe ? 'pq-bubble--me' : 'pq-bubble--them'}${startsGroup ? '' : ' pq-bubble--joined'}`}>
                   <p className="pq-bubble-text">{msg.text}</p>
@@ -1103,7 +1106,8 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 )}
               </div>
             </React.Fragment>
-          ))}
+            );
+          })}
           {trailingEvents.map(eventLine)}
           <div ref={messagesEndRef} />
         </div>
