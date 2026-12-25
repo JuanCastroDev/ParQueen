@@ -220,14 +220,14 @@ export function useInterestFlow({
                 if (change.type === 'added') {
                     const data = change.doc.data();
                     const notifMeta: Record<string, { title: string; variant: 'success' | 'warning' | 'info' }> = {
-                        cancelled: { title: 'Spot cancelled', variant: 'warning' },
-                        claimer_cancelled: { title: 'Spot available again', variant: 'success' },
-                        owner_leaving_now: { title: 'Owner leaving now', variant: 'info' },
-                        scheduled_claim_auto_released: { title: 'Claim released', variant: 'warning' },
-                        handoff_success: { title: "You're parked!", variant: 'success' },
-                        delayed: { title: 'Small delay', variant: 'info' },
+                        cancelled: { title: t('claim_toast.spot_cancelled'), variant: 'warning' },
+                        claimer_cancelled: { title: t('claim_toast.spot_available'), variant: 'success' },
+                        owner_leaving_now: { title: t('claim_toast.owner_leaving'), variant: 'info' },
+                        scheduled_claim_auto_released: { title: t('claim_toast.claim_released'), variant: 'warning' },
+                        handoff_success: { title: t('handoff.youre_parked'), variant: 'success' },
+                        delayed: { title: t('claim_toast.small_delay'), variant: 'info' },
                     };
-                    const meta = notifMeta[data.type] ?? { title: 'Update', variant: 'info' as const };
+                    const meta = notifMeta[data.type] ?? { title: t('claim_toast.update'), variant: 'info' as const };
                     setDriverNotification(data.message);
                     setDriverNotifTitle(meta.title);
                     setDriverNotifVariant(meta.variant);
@@ -258,7 +258,7 @@ export function useInterestFlow({
                     }
                     if (data.type === 'handoff_success') {
                         setFinderToast(data.message);
-                        setFinderToastTitle('Confirmed!');
+                        setFinderToastTitle(t('claim_toast.confirmed'));
                         setFinderToastVariant('success');
                         setTimeout(() => setFinderToast(null), 6000);
                     }
@@ -417,8 +417,8 @@ export function useInterestFlow({
         if (delay <= 0) return;
 
         expiryWarnTimerRef.current = setTimeout(() => {
-            setDriverNotification("Your claim expires in 2 minutes — still heading there?");
-            setDriverNotifTitle('Heads up');
+            setDriverNotification(t('claim_toast.claim_expiring'));
+            setDriverNotifTitle(t('claim_toast.heads_up'));
             setDriverNotifVariant('warning');
             setTimeout(() => { setDriverNotification(null); setDriverNotifTitle(null); }, 8000);
         }, delay);
@@ -1025,8 +1025,8 @@ export function useInterestFlow({
                 createdAt: Timestamp.now(),
             });
         }
-        setFinderToast('The other driver has been notified');
-        setFinderToastTitle('All set');
+        setFinderToast(t('claim_toast.driver_notified'));
+        setFinderToastTitle(t('claim_toast.all_set'));
         setFinderToastVariant('info');
         setTimeout(() => setFinderToast(null), 3000);
     };

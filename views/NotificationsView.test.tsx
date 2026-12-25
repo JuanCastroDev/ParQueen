@@ -255,6 +255,16 @@ describe('NotificationsView — expiration correctness', () => {
         vi.useRealTimers();
     });
 
+    it('hides a Ping from a driver in the server-derived hidden list', async () => {
+        const renderer = await renderNotifications({ user: { id: 'me', hiddenUserIds: ['blocker'] } as any });
+        emit([
+            spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 }),
+            spotDoc('b', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000, finderId: 'blocker' }),
+        ]);
+        expect(addresses(renderer)).toEqual(['addr-a']);
+        act(() => renderer.unmount());
+    });
+
     it('1: unexpired spot remains visible', async () => {
         const renderer = await renderNotifications();
         emit([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60 * 60_000 })]);

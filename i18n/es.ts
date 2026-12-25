@@ -396,6 +396,17 @@ const es: Record<string, string> = {
     'claim_flow.arrival_override': 'Marcar llegada de todos modos',
 
     // Handoff celebration screen
+    'claim_toast.spot_cancelled': "Ping cancelado",
+    'claim_toast.spot_available': "Lugar disponible de nuevo",
+    'claim_toast.owner_leaving': "Quien compartió sale ahora",
+    'claim_toast.claim_released': "Reserva liberada",
+    'claim_toast.small_delay': "Pequeña demora",
+    'claim_toast.update': "Actualización",
+    'claim_toast.confirmed': "¡Confirmado!",
+    'claim_toast.heads_up': "Atención",
+    'claim_toast.all_set': "Listo",
+    'claim_toast.claim_expiring': "Tu reserva vence en 2 minutos. ¿Sigues en camino?",
+    'claim_toast.driver_notified': "Avisamos a la otra persona",
     'handoff.youre_parked': '¡Ya parqueaste!',
     'handoff.finder_helped': '{name} te ayudó a conseguir este lugar.',
     'handoff.finder_helped_anon': 'Alguien te ayudó a conseguir este lugar.',

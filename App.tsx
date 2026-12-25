@@ -113,6 +113,7 @@ import {
   type NotificationIntent,
 } from './utils/notificationIntent';
 import { createNotificationIntentQueue, executeNotificationIntent } from './utils/notificationNavigation';
+import { subscribeHiddenUserIds } from './utils/hiddenUsers';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
@@ -367,6 +368,7 @@ export default function App() {
     let privateAccountUnsubscribe = () => {};
     let privatePreferencesUnsubscribe = () => {};
     let privateSocialUnsubscribe = () => {};
+    let hiddenUsersUnsubscribe = () => {};
     const bootstrapGenerations = createBootstrapGenerationTracker();
 
     const reportBootstrapListenerError = (error: unknown, route: string) => {
@@ -405,6 +407,7 @@ export default function App() {
       privateAccountUnsubscribe();
       privatePreferencesUnsubscribe();
       privateSocialUnsubscribe();
+      hiddenUsersUnsubscribe();
       privateEmailRef.current = undefined;
       setLoading(true);
       if (firebaseUser && !isAdminDomain) {
@@ -535,6 +538,12 @@ export default function App() {
             (error) => reportBootstrapListenerError(error, 'auth_bootstrap_private_social_listener'),
           );
 
+          // Server-derived two-way block list; tolerates the document or rule not existing yet.
+          hiddenUsersUnsubscribe = subscribeHiddenUserIds(db, firebaseUser.uid, (hiddenUserIds) => {
+            if (!generation.isCurrent()) return;
+            setUser(prev => prev ? { ...prev, hiddenUserIds } : prev);
+          });
+
           // Bounded admin-claim check — shares the overall bootstrap deadline.
           let isAdmin = false;
           const tokenBudget = deadline.budgetMs();
@@ -640,6 +649,7 @@ export default function App() {
       privateAccountUnsubscribe();
       privatePreferencesUnsubscribe();
       privateSocialUnsubscribe();
+      hiddenUsersUnsubscribe();
     };
   }, []);
 

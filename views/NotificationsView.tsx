@@ -8,6 +8,7 @@ import { collection, query, where, onSnapshot, orderBy, Timestamp } from 'fireba
 import { deriveNearbyState, resolveBlockedCTA, type LocationPermissionState, type LocationCallbacks } from '../utils/nearbyActivity';
 import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
 import { isPingDiscoverable } from '../utils/pingDiscovery';
+import { combineHiddenUserIds } from '../utils/hiddenUsers';
 import { buildGeoQueryRanges } from './street-parking/geoQuery';
 import { GeoRegionSubscription } from './street-parking/geoRegionSubscription';
 import { NotificationEnableCard } from '../components/NotificationEnableCard';
@@ -186,7 +187,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             },
             onData: merged => {
                 const all = Array.from(merged.values())
-                    .filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, Date.now()));
+                    .filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id }, Date.now()));
                 all.sort((a: any, b: any) => (b.reportedAt?.toMillis() || 0) - (a.reportedAt?.toMillis() || 0));
                 setSpots(all);
                 setSpotsLoading(false);
@@ -211,7 +212,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     // at subscription-creation time, and Firestore listeners don't re-fire
     // on wall-clock advancement alone.
     const nowMs = usePingPhaseClock(spots);
-    const unexpiredSpots = spots.filter(s => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs));
+    const unexpiredSpots = spots.filter(s => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: combineHiddenUserIds(user?.blockedUsers, user?.hiddenUserIds) }, nowMs));
 
     const filteredSpots = userLocation
         ? unexpiredSpots.filter(s =>
