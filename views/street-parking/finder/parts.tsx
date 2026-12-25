@@ -22,7 +22,7 @@ export function Btn({ kind = 'primary', busy = false, busyLabel, className = '',
       disabled={!!disabled || busy}
       aria-busy={busy}
     >
-      {busy ? <><InlineLoader size={16} />{busyLabel ?? children}</> : children}
+      {busy ? [<InlineLoader key="loader" size={16} />, busyLabel ?? children] : children}
     </button>
   );
 }
