@@ -1770,8 +1770,8 @@ html, body, #root {
   background: rgba(56, 189, 248, 0.08);
   border: 1px solid rgba(56, 189, 248, 0.28);
 }
-/* 36px visual, 44px tap target */
-.pq-smart-chip::after { content: ''; position: absolute; inset: -4px 0; }
+/* 36px visual, 44px tap target (the inset is measured inside the 1px border) */
+.pq-smart-chip::after { content: ''; position: absolute; inset: -5px 0; }
 
 .pq-composer {
   background: var(--color-bg);

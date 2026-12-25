@@ -717,3 +717,7 @@ html.dark .pq-ping .p4-date input { color-scheme: dark; }
 html[lang="es"] .pq-ping .p3-inline-confirm .p3-ic-actions { grid-template-columns: 1fr; gap: 8px; }
 .pq-ping .p3-ic-actions > button { white-space: nowrap; }
 .pq-ping .p4-person-name { overflow-wrap: anywhere; }
+/* 360px and large text: the arrival time drops under the driver instead of squeezing the name letter by letter. */
+.pq-ping .p4-person { flex-wrap: wrap; }
+.pq-ping .p4-person-text { flex: 1 1 7.5em; }
+.pq-ping .p4-person .p4-eta { margin-left: auto; }
