@@ -232,6 +232,8 @@ async function compileFixture(session: HarnessSession, dir: string) {
     outfile: path.join(dir, 'fixture.js'),
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' },
+    // The sheets reach the app's loading mark, which imports its images.
+    loader: { '.png': 'dataurl' },
   });
   assertBootOpen(session, 'writing index.html');
   writeFileSync(path.join(dir, 'index.html'), `<!doctype html><html class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);
@@ -626,7 +628,7 @@ describe.skipIf(!chromeBin)('handoff reachability in Chrome', () => {
 
   it('delivers mouse and touch clicks to every short-landscape failure reason', async () => {
     await open('sheet', 700, 400);
-    const reasons = ['Someone else got it', "Finder hadn't left yet", "Couldn't find the location", 'Other'];
+    const reasons = ['Someone else got it', "The driver hadn't left yet", "Couldn't find the location", 'Other'];
     const hits = await ev<Array<{ text: string; self: boolean; hit: string }>>(`(() => {
       const buttons = [...document.querySelectorAll('.handoff-failure-reason')];
       return buttons.map((button) => {
