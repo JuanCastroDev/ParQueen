@@ -80,7 +80,7 @@ html.dark .pq-bottom-sheet:has(.pqf-sheet) { background: #0e1727; border-color: 
 .pqf .pqf-when-meta svg { display: inline-block; vertical-align: -2px; margin-right: 4px; color: var(--f-warn); }
 
 /* Facts */
-.pqf .pqf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 12px; margin: 16px 0 0; padding: 14px 0; border-top: 1px solid var(--f-line); border-bottom: 1px solid var(--f-line); }
+.pqf .pqf-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5em, 1fr)); gap: 12px; margin: 16px 0 0; padding: 14px 0; border-top: 1px solid var(--f-line); border-bottom: 1px solid var(--f-line); }
 .pqf .pqf-stats dt { font-size: 13px; line-height: 17px; color: var(--f-muted); }
 .pqf .pqf-stats dd { margin: 3px 0 0; font-size: 19px; line-height: 24px; font-weight: 700; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .pqf .pqf-stats dd.is-note { margin: 1px 0 0; font-size: 13px; line-height: 17px; font-weight: 500; letter-spacing: 0; color: var(--f-muted); }
@@ -172,7 +172,7 @@ html.dark .pq-bottom-sheet:has(.pqf-sheet) { background: #0e1727; border-color: 
 .pqf .pqf-done p { margin: 6px 0 0; max-width: 320px; font-size: 15px; line-height: 21px; color: var(--f-muted); }
 
 /* Successful parking */
-.pqf-parked { position: absolute; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; overflow-y: auto; padding: 16px 16px calc(env(safe-area-inset-bottom, 0px) + 18px); pointer-events: auto;
+.pqf-parked { position: absolute; inset: 0; z-index: 70; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; overflow-y: auto; padding: 16px 16px calc(env(safe-area-inset-bottom, 0px) + 18px); pointer-events: auto;
   background: linear-gradient(180deg, transparent 0%, rgba(12, 34, 56, .10) 45%, rgba(12, 34, 56, .22) 100%); }
 html.dark .pqf-parked { background: linear-gradient(180deg, transparent 0%, rgba(5, 10, 20, .35) 45%, rgba(5, 10, 20, .55) 100%); }
 .pqf .pqf-mark { position: relative; flex: 0 0 auto; width: 150px; height: 150px; display: flex; align-items: center; justify-content: center; margin: auto 0 26px; }
@@ -265,3 +265,10 @@ html.dark .pqf-parked { background: linear-gradient(180deg, transparent 0%, rgba
 .pqf .pqf-card.pq-ping-card:disabled { cursor: default; opacity: .62; }
 .pqf .pqf-card-text .pq-ping-status--urgent { color: var(--f-warn); background: none; border: 0; }
 .pqf.pqf-nearby { width: 100%; max-width: 448px; margin: 0 auto; padding: 0 16px 40px; }
+
+/* Large text: rows wrap instead of squeezing names and addresses letter by letter.
+   Bases are in em, so at the default text size everything stays on one line. */
+.pqf .pqf-person, .pqf .pqf-card, .pqf .pqf-claimbar, .pqf .pqf-bar { flex-wrap: wrap; }
+.pqf .pqf-person-text, .pqf .pqf-card-text, .pqf .pqf-claimbar-text, .pqf .pqf-bar-text { flex: 1 1 7em; }
+.pqf .pqf-claimbar-go, .pqf .pqf-bar-go, .pqf .pqf-card-dist { margin-left: auto; }
+.pqf .pqf-claimbar-text b, .pqf .pqf-bar-text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
