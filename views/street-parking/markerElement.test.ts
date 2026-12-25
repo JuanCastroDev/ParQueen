@@ -7,6 +7,7 @@ type StubEl = { style: Record<string, string>; dataset: Record<string, string>; 
 let createMarkerElement: (scheduled?: boolean, reportedMs?: number) => StubEl;
 let createStackMarkerElement: (count: number, hasAvailableNow: boolean) => StubEl;
 let formatStackCount: (count: number) => string;
+let createReserved: (s: boolean, r: number, o: { reserved?: boolean }) => StubEl;
 let createMarkerSized: (s: boolean, r: number, o: { size?: number }) => StubEl;
 let createStackSized: (n: number, h: boolean, o: { size?: number }) => StubEl;
 let HIT_AREA_SIZE: number; let PIN_SIZE: number;
@@ -19,6 +20,7 @@ beforeAll(async () => {
   createStackMarkerElement = utils.createStackMarkerElement as any;
   formatStackCount = utils.formatStackCount;
   createMarkerSized = utils.createMarkerElement as any;
+  createReserved = utils.createMarkerElement as any;
   createStackSized = utils.createStackMarkerElement as any;
   stackBadgeGeometry = utils.stackBadgeGeometry;
   HIT_AREA_SIZE = utils.HIT_AREA_SIZE; PIN_SIZE = utils.PIN_SIZE;
@@ -55,15 +57,28 @@ describe('branded ping markers', () => {
     expect(later.dataset.scheduled).toBe('true');
   });
 
-  it('has no clock, square parking sign or text P', () => {
+  it('has no square parking sign or text P, and draws the clock only in the upcoming status badge', () => {
     for (const s of [false, true]) {
       const html = createMarkerElement(s).innerHTML;
-      expect(html).not.toMatch(/<(rect|text|circle|line)\b/);
+      expect(html).not.toMatch(/<(rect|text|line)\b/);
+      expect(html.match(/<svg data-pin-fg="true"[\s\S]*?<\/svg>/)![0]).not.toMatch(/<(rect|text|circle|line)\b/);
+      expect(html.match(/<circle\b/g)?.length ?? 0).toBe(s ? 1 : 0);
     }
   });
 
-  it('keeps pulse rings for Now only and the aging fade', () => {
-    expect(createMarkerElement(false).innerHTML.match(/map-pin-pulse/g)).toHaveLength(2);
+  it('shows exactly one status badge, so status never depends on colour alone', () => {
+    const status = (html: string) => [...html.matchAll(/data-pin-status="([^"]+)"/g)].map(m => m[1]);
+    expect(status(createMarkerElement(false).innerHTML)).toEqual(['now']);
+    expect(status(createMarkerElement(true).innerHTML)).toEqual(['upcoming']);
+    const reserved = createReserved(false, Date.now() - 20 * 60_000, { reserved: true });
+    expect(status(reserved.innerHTML)).toEqual(['reserved']);
+    expect(reserved.dataset.reserved).toBe('true');
+    expect(reserved.innerHTML).not.toContain('map-pin-pulse');
+    expect(reserved.innerHTML).not.toContain('opacity:0.55');
+  });
+
+  it('keeps one quiet pulse ring for Now only and the aging fade', () => {
+    expect(createMarkerElement(false).innerHTML.match(/map-pin-pulse/g)).toHaveLength(1);
     expect(createMarkerElement(true).innerHTML).not.toContain('map-pin-pulse');
     expect(createMarkerElement(false, Date.now() - 20 * 60_000).innerHTML).toContain('opacity:0.55');
   });
@@ -154,7 +169,7 @@ describe('branded ping markers', () => {
         expect(el.innerHTML).toContain(`viewBox="${PIN_VIEWBOX}"`);
       }
       const rings = createMarkerSized(false, 0, { size }).innerHTML.match(/map-pin-pulse" style="width:(\d+(?:\.\d+)?)px/g);
-      expect(rings).toHaveLength(2);
+      expect(rings).toHaveLength(1);
       expect(rings![0]).toContain(`width:${size}px`);
     });
 

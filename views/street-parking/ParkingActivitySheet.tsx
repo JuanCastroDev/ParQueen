@@ -4,7 +4,8 @@ import { db } from '../../firebase';
 import { BottomSheet } from './BottomSheet';
 import { MapPin } from 'lucide-react';
 import { getDistance } from './utils';
-import { derivePingLifecycle, timestampToMillis } from '../../utils/pingLifecycle';
+import { getPingPhase, timestampToMillis } from '../../utils/pingLifecycle';
+import { isPingDiscoverable } from '../../utils/pingDiscovery';
 import { t, useLang } from '../../i18n';
 import { buildGeoQueryRanges } from './geoQuery';
 
@@ -13,12 +14,14 @@ interface ParkingActivitySheetProps {
     onExplore: () => void;
     onDismiss: () => void;
     nowMs: number;
+    viewerId?: string;
+    blockedUsers?: string[];
 }
 
 const SEARCH_RADIUS_MILES = 1;
 
 export const ParkingActivitySheet: React.FC<ParkingActivitySheetProps> = ({
-    destination, onExplore, onDismiss, nowMs,
+    destination, onExplore, onDismiss, nowMs, viewerId, blockedUsers,
 }) => {
     useLang();
     const [nearbySpots, setNearbySpots] = useState<any[] | null>(null);
@@ -87,9 +90,9 @@ export const ParkingActivitySheet: React.FC<ParkingActivitySheetProps> = ({
         let leavingLaterPings = 0;
         let mostRecentMs = 0;
         nearbySpots.forEach(spot => {
-            const lifecycle = derivePingLifecycle(spot, nowMs);
-            if (lifecycle.expired) return;
-            if (lifecycle.phase === 'scheduled') leavingLaterPings++;
+            // Same rule as the map: only Pings this driver could still take.
+            if (!isPingDiscoverable(spot, { viewerId, blockedUsers }, nowMs)) return;
+            if (getPingPhase(spot, nowMs) === 'scheduled') leavingLaterPings++;
             else {
                 activePings++;
                 mostRecentMs = Math.max(mostRecentMs, timestampToMillis(spot.reportedAt));
@@ -103,7 +106,7 @@ export const ParkingActivitySheet: React.FC<ParkingActivitySheetProps> = ({
             else mostRecentAgo = t('parking_activity.hr_ago', { count: Math.round(diffMin / 60) });
         }
         return { activePings, leavingLaterPings, mostRecentAgo };
-    }, [nearbySpots, nowMs]);
+    }, [nearbySpots, nowMs, viewerId, blockedUsers]);
 
     const hasActivity = stats && (stats.activePings > 0 || stats.leavingLaterPings > 0);
 

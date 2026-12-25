@@ -75,6 +75,17 @@ def parqueenReleaseSigningFailure(errors) {
 
 def configuredReleaseSigning = loadParqueenReleaseSigning()
 
+// Store version. Defaults live in android/gradle.properties; a release may override them with
+// -Pparqueen.versionCode=N -Pparqueen.versionName=X.Y. Google Play never accepts a versionCode twice.
+def parqueenVersionCode = (providers.gradleProperty("parqueen.versionCode").orNull ?: "1").trim()
+def parqueenVersionName = (providers.gradleProperty("parqueen.versionName").orNull ?: "1.0").trim()
+if (!(parqueenVersionCode ==~ /[1-9][0-9]{0,8}/)) {
+    throw new GradleException("parqueen.versionCode must be a positive whole number.")
+}
+if (!(parqueenVersionName ==~ /[0-9]+(\.[0-9]+){1,2}/)) {
+    throw new GradleException("parqueen.versionName must look like 1.0 or 1.0.1.")
+}
+
 def streetIntelQa = providers.gradleProperty("parqueen.qa").orNull == "app.parqueen.qa"
 
 android {
@@ -84,8 +95,8 @@ android {
         applicationId streetIntelQa ? "app.parqueen.qa" : "app.parqueen"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName streetIntelQa ? "1.0-qa" : "1.0"
+        versionCode parqueenVersionCode.toInteger()
+        versionName streetIntelQa ? "${parqueenVersionName}-qa" : parqueenVersionName
         buildConfigField "boolean", "STREET_INTEL_QA", streetIntelQa ? "true" : "false"
         manifestPlaceholders = [appLabel: streetIntelQa ? "ParQueen QA" : "ParQueen"]
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

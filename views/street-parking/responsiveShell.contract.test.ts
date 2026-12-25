@@ -35,10 +35,11 @@ describe('unified responsive shell (Stage A)', () => {
   });
 
   it('pins My Car + Locate to the viewport lower-right above the nav on wide screens, at >= 44px', () => {
+    expect(read('index.css')).toMatch(/--map-chrome-inset:\s*16px;/);
     const css = read('index.css');
     const wide = css.slice(css.indexOf('@media (min-width: 768px) {'));
-    expect(wide).toMatch(/\.mobile-map-controls \.map-secondary-controls\s*\{[^}]*position:\s*fixed[^}]*right:\s*max\(16px,\s*env\(safe-area-inset-right,\s*0px\)\);[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 16px\)/s);
-    expect(wide).toMatch(/\.mobile-map-controls\.mobile-map-controls\s*\{[^}]*padding-bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 16px\)/s);
+    expect(wide).toMatch(/\.mobile-map-controls \.map-secondary-controls\s*\{[^}]*position:\s*fixed[^}]*right:\s*max\(var\(--map-chrome-inset\),\s*env\(safe-area-inset-right,\s*0px\)\);[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 16px\)/s);
+    expect(wide).toMatch(/\.mobile-map-controls\.mobile-map-controls\s*\{[^}]*padding-bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 28px\)/s);
     expect(wide).toMatch(/\.map-context-chip\.map-context-chip\s*\{[^}]*display:\s*inline-flex[^}]*min-height:\s*44px/s);
     const map = read('views/StreetParkingView.tsx');
     expect(map).not.toContain('md:max-w-[380px]');
@@ -79,7 +80,7 @@ describe('phone portrait timer chip clears the docked nav', () => {
     const block = css.match(/@media \(max-width: 767px\) and \(min-height: 501px\) \{([\s\S]*?)\n\}/);
     expect(block).not.toBeNull();
     // two classes (0,2,0) beat any single utility class regardless of order (utilities are emitted last)
-    expect(block![1]).toMatch(/\.mobile-map-controls \.map-timer-chip\s*\{[^}]*position:\s*fixed[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 14px\)[^}]*right:\s*max\(82px, env\(safe-area-inset-right, 0px\)\)[^}]*width:\s*auto/s);
+    expect(block![1]).toMatch(/\.mobile-map-controls \.map-timer-chip\s*\{[^}]*position:\s*fixed[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 28px\)[^}]*right:\s*max\(82px, env\(safe-area-inset-right, 0px\)\)[^}]*width:\s*auto/s);
     expect(css.indexOf('.mobile-map-controls .map-timer-chip')).toBeLessThan(css.indexOf('@tailwind utilities'));
     // the timer element carries no positioning utility that could compete
     const map = read('views/StreetParkingView.tsx');
