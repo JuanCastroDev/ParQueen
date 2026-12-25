@@ -751,7 +751,7 @@ const es: Record<string, string> = {
     'edit_profile.save_success': 'Perfil guardado',
     'edit_profile.saving': 'Guardando...',
     'edit_profile.save': 'Guardar cambios',
-    'edit_profile.save_failed': 'No se pudo guardar',
+    'edit_profile.save_failed': 'No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.',
     'edit_profile.not_logged_in': 'Inicia sesión para editar tu perfil.',
 
     // Profile

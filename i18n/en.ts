@@ -752,7 +752,7 @@ const en: Record<string, string> = {
     'edit_profile.save_success': 'Profile saved',
     'edit_profile.saving': 'Saving...',
     'edit_profile.save': 'Save Changes',
-    'edit_profile.save_failed': 'Failed to save',
+    'edit_profile.save_failed': 'Couldn’t save. Check your connection and try again.',
     'edit_profile.not_logged_in': 'Please log in to edit your profile.',
 
     // Profile
