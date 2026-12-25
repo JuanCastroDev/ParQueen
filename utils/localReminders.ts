@@ -84,6 +84,20 @@ export const cancelParkingTimer = () =>
   inReminderQueue(() => cancelOnPhone(PARKING_TIMER_NOTIFICATION_ID, 'parking-timer'));
 
 /**
+ * Whether the phone will alert for the running parking timer. Never asks for permission; if the user
+ * allowed notifications after the timer started, it is scheduled now.
+ */
+export const parkingTimerArmed = (at: number) => inReminderQueue(async () => {
+  try {
+    if (!await notificationsAllowed()) return false;
+    if ((await pendingReminderIds('parking-timer')).has(PARKING_TIMER_NOTIFICATION_ID)) return true;
+    return await scheduleOnPhone(PARKING_TIMER_NOTIFICATION_ID, at, 'parking-timer') === 'scheduled';
+  } catch {
+    return false;
+  }
+});
+
+/**
  * A tap on one of these reminders (not on a remote push). Both kinds are about the parked car. The
  * phone keeps a tap made while the app was closed until this subscribes. Returns the unsubscribe.
  */

@@ -340,6 +340,7 @@ const en: Record<string, string> = {
     'my_car.parked_car_label': 'My Parked Car',
     'my_car.youve_arrived': "You've arrived",
     'my_car.timer_chip': '{min}m remaining · tap to view',
+    'my_car.timer_alert_off': 'Notifications are off, so your phone won\'t alert you. Turn them on in your phone settings.',
     'my_car.last_parked_here': 'Last parked here',
     // My Car — ping celebration
     'my_car.spot_pinged': 'Spot Pinged!',
