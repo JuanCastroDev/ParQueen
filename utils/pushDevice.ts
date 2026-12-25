@@ -1,4 +1,4 @@
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebaseConfig';
 import { getLang } from '../i18n';
 import { PUSH_DEVICE_ID_KEY } from './deviceStatePolicy';
@@ -20,7 +20,9 @@ export async function registerPushDevice(uid: string, token: string, platform: P
     id = crypto.randomUUID();
     localStorage.setItem(PUSH_DEVICE_ID_KEY, id);
   }
-  await setDoc(deviceDoc(uid, id), { token, paused: false, platform, lang: getLang(), updatedAt: serverTimestamp() });
+  // Registration repeats on every app start and resume: a pause the driver chose must survive it.
+  const paused = (await getDoc(deviceDoc(uid, id))).data()?.paused === true;
+  await setDoc(deviceDoc(uid, id), { token, paused, platform, lang: getLang(), updatedAt: serverTimestamp() });
 }
 
 /** Rejects when this phone is not on the list or the server refuses. */
