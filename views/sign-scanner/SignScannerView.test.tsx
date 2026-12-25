@@ -10,6 +10,13 @@ const mocks = vi.hoisted(() => ({
   schedule: vi.fn(),
   cancel: vi.fn(),
   prepare: vi.fn(),
+  consent: { value: true },
+  grant: vi.fn(),
+}));
+vi.mock('../../utils/aiPhotoConsent', () => ({
+  signedInAccountId: () => 'driver-1',
+  hasAiPhotoConsent: () => mocks.consent.value,
+  grantAiPhotoConsent: () => { mocks.grant(); mocks.consent.value = true; },
 }));
 
 const windowListeners = vi.hoisted(() => {
@@ -112,6 +119,8 @@ async function scanWith(r: R, result: unknown) {
 
 beforeEach(() => {
   setLang('en');
+  mocks.consent.value = true;
+  mocks.grant.mockReset();
   analyzeParkingSign.mockReset();
   mocks.native.value = false;
   mocks.findSuspension.mockReset().mockResolvedValue(null);
@@ -581,5 +590,42 @@ describe('Sign Scanner in Spanish', () => {
     await scanWith(r2, failed('unavailable'));
     expect(textOf(r2)).toContain('La lectura de señales no está disponible en este momento.');
     expectNoEnglish(textOf(r2));
+  });
+});
+
+/* ── first-use permission ────────────────────────────────────────────────── */
+describe('Sign Scanner AI permission', () => {
+  async function toQuestion() {
+    mocks.consent.value = false;
+    const r = await mount();
+    await click(r, t('scanner.cta'));
+    await takePhoto(r);
+    await act(async () => { buttonWith(r, t('scanner.read_cta')).props.onClick(); await flush(); });
+    return r;
+  }
+
+  it('asks before the first photo is sent, naming Google, in both languages', async () => {
+    const r = await toQuestion();
+    expect(textOf(r)).toContain(t('scanner.consent_body'));
+    expect(analyzeParkingSign).not.toHaveBeenCalled();
+    for (const copy of [en, es]) expect(copy['scanner.consent_body']).toContain('Google');
+  });
+
+  it('sends nothing after Not now and keeps the photo', async () => {
+    const r = await toQuestion();
+    await click(r, t('scanner.consent_decline'));
+    expect(textOf(r)).not.toContain(t('scanner.consent_body'));
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(analyzeParkingSign).not.toHaveBeenCalled();
+    expect(hasButton(r, t('scanner.read_cta'))).toBe(true);
+  });
+
+  it('records the agreement and then sends', async () => {
+    const r = await toQuestion();
+    analyzeParkingSign.mockResolvedValueOnce(answer({ status: 'NO', explanation: 'No parking.' }));
+    await act(async () => { buttonWith(r, t('scanner.consent_agree')).props.onClick(); await flush(); });
+    expect(mocks.grant).toHaveBeenCalledTimes(1);
+    expect(analyzeParkingSign).toHaveBeenCalledTimes(1);
+    expect(textOf(r)).toContain('No parking.');
   });
 });

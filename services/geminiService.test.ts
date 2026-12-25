@@ -8,6 +8,11 @@ vi.mock('firebase/functions', () => ({
   httpsCallable: vi.fn(() => mockCallable),
 }));
 vi.mock('firebase/app', () => ({ getApp: vi.fn(() => ({})) }));
+const consent = vi.hoisted(() => ({ uid: 'driver-1' as string | null, granted: true }));
+vi.mock('../utils/aiPhotoConsent', () => ({
+  signedInAccountId: () => consent.uid,
+  hasAiPhotoConsent: () => consent.granted,
+}));
 
 import {
   analyzeParkingSign, generateListingDescription,
@@ -17,6 +22,8 @@ import { httpsCallable } from 'firebase/functions';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  consent.uid = 'driver-1';
+  consent.granted = true;
 });
 
 // ─── Callable name contract ───────────────────────────────────────────────────
@@ -150,5 +157,19 @@ describe('no client smart-reply path (Messages D-04)', () => {
     expect(src).not.toBeNull();
     const code = String(src!.default).replace(/^\s*\/\/.*$/gm, '');
     expect(code).not.toMatch(/['"`]generateSmartReplies['"`]/);
+  });
+});
+
+describe('sign photo permission (send path)', () => {
+  it('sends nothing without the account agreement', async () => {
+    consent.granted = false;
+    expect(await analyzeParkingSign('img')).toEqual({ ok: false, reason: 'consent' });
+    expect(mockCallable).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing when nobody is signed in', async () => {
+    consent.uid = null;
+    expect(await analyzeParkingSign('img')).toEqual({ ok: false, reason: 'account' });
+    expect(mockCallable).not.toHaveBeenCalled();
   });
 });
