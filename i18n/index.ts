@@ -8,7 +8,7 @@ const LANG_KEY = 'parqueen_lang';
 const DICTIONARIES: Record<Lang, Record<string, string>> = { en, es };
 
 function resolveInitialLang(): Lang {
-    const stored = localStorage.getItem(LANG_KEY);
+    const stored = typeof localStorage === 'undefined' ? null : localStorage.getItem(LANG_KEY);
     if (stored === 'en' || stored === 'es') return stored;
     return 'en';
 }

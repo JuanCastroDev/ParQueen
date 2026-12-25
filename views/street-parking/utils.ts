@@ -1,5 +1,3 @@
-import mapboxgl from 'mapbox-gl';
-import { getMapboxToken } from '../../utils/browserCredentials';
 import { PIN_PATH, PIN_VIEWBOX, PIN_VIEWBOX_WIDTH, parqueenMarkSvg, pinHeightForWidth } from './parqueenMark';
 
 export const NYC_CENTER: [number, number] = [-73.9712, 40.7831];
@@ -40,6 +38,12 @@ export const formatTimeLeft = (ms: number): string => {
 /** Default rendered pin width in px. Height is width * 46 / 40; the mark lives in pin units so it scales with it. */
 export const PIN_SIZE = 38;
 export interface PinSizeOptions { size?: number }
+export interface SingleMarkerOptions extends PinSizeOptions {
+    /** The viewer holds this Ping: check badge, white outline, no ring, never dimmed by age. */
+    reserved?: boolean;
+}
+/** Unselected "available now" pins fade once the report is this old. */
+export const PIN_AGING_MS = 15 * 60 * 1000;
 /** Badge pill height at the default size; never below BADGE_MIN_HEIGHT so the count stays legible. */
 const BADGE_HEIGHT_AT_DEFAULT = 19; // px at the original 46px pin; scaled from there
 const BADGE_REFERENCE_PIN = 46;
@@ -103,10 +107,23 @@ export const buildPinForegroundSvg = (color: string, extraStyle = ''): string =>
     `<path data-pin-body="true" d="${PIN_PATH}" fill="${color}" stroke="rgba(255,255,255,0.25)" stroke-width="0.5"/>` +
     `${parqueenMarkSvg()}</svg>`;
 
-export const createMarkerElement = (scheduled = false, reportedMs = 0, options: PinSizeOptions = {}) => {
+/**
+ * Status badge in the corner the stack count already uses, so status never depends on blue vs yellow alone:
+ * bolt = available now, clock = upcoming, check = reserved for the viewer. Look: pingMarkers.css.
+ */
+const STATUS_GLYPH = {
+    now: '<svg width="10" height="10" viewBox="0 0 24 24" fill="#fff" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+    upcoming: '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    reserved: '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+} as const;
+
+export const createMarkerElement = (scheduled = false, reportedMs = 0, options: SingleMarkerOptions = {}) => {
     const el = document.createElement('div');
     applyMarkerRootStyle(el);
     el.dataset.scheduled = String(scheduled);
+    const reserved = options.reserved === true;
+    if (reserved) el.dataset.reserved = 'true';
+    const status = reserved ? 'reserved' : scheduled ? 'upcoming' : 'now';
 
     const color = scheduled ? '#eab308' : '#1e75ff';
     // Leaving Now and Leaving Later share one silhouette, mark and size; only the colour differs.
@@ -114,22 +131,20 @@ export const createMarkerElement = (scheduled = false, reportedMs = 0, options: 
     const height = pinHeightForWidth(size);
     const now = Date.now();
     const ageMs = reportedMs ? now - reportedMs : 0;
-    const isAging = ageMs > 15 * 60 * 1000;
+    const isAging = !reserved && ageMs > PIN_AGING_MS;
     const isFresh = reportedMs && reportedMs <= now && ageMs >= 0 && ageMs < 5000;
     const opacity = isAging ? '0.55' : '1';
-    const pulseDelay1 = isFresh ? '3s' : '0s';
-    const pulseDelay2 = isFresh ? '3.7s' : '0.7s';
 
-    // Rings live outside the sized pin wrapper so they never affect offsetHeight
-    const pulseRings = !scheduled ? `
-        <div class="map-pin-pulse" style="width:${size}px;height:${size}px;border:2px solid ${color};animation-delay:${pulseDelay1};position:absolute;top:40%;left:50%;"></div>
-        <div class="map-pin-pulse" style="width:${size}px;height:${size}px;border:2px solid ${color};animation-delay:${pulseDelay2};position:absolute;top:40%;left:50%;"></div>
+    // One quiet ring, only on an available pin. It lives outside the sized pin wrapper so it never affects offsetHeight.
+    const pulseRing = !scheduled && !reserved ? `
+        <div class="map-pin-pulse" style="width:${size}px;height:${size}px;border:1.5px solid ${color};animation-delay:${isFresh ? '3s' : '0s'};position:absolute;top:40%;left:50%;"></div>
     ` : '';
 
     el.innerHTML = `
-        ${pulseRings}
-        <div data-pin-box="true" style="width:${size}px;height:${height}px;flex-shrink:0;opacity:${opacity};pointer-events:none;">
+        ${pulseRing}
+        <div data-pin-box="true" style="width:${size}px;height:${height}px;flex-shrink:0;opacity:${opacity};pointer-events:none;position:relative;">
           ${buildPinForegroundSvg(color)}
+          <div data-pin-status="${status}">${STATUS_GLYPH[status]}</div>
         </div>
         ${markerHitAreaHtml(size)}
     `;
@@ -173,73 +188,4 @@ export const createStackMarkerElement = (count: number, hasAvailableNow: boolean
     return el;
 };
 
-export const clearRoute = (map: mapboxgl.Map) => {
-    if (map.getLayer('route')) {
-        map.removeLayer('route');
-    }
-    if (map.getSource('route')) {
-        map.removeSource('route');
-    }
-};
-
-export const drawRoute = async (map: mapboxgl.Map, start: [number, number], end: [number, number]) => {
-    const mapboxToken = getMapboxToken();
-    if (!map.isStyleLoaded()) return;
-
-    try {
-        const response = await fetch(
-            `https://api.mapbox.com/directions/v5/mapbox/walking/${start[0]},${start[1]};${end[0]},${end[1]}?geometries=geojson&access_token=${mapboxToken}`
-        );
-        const data = await response.json();
-        if (!data.routes || data.routes.length === 0) return;
-
-        const route = data.routes[0].geometry;
-
-        if (map.getSource('route')) {
-            const source = map.getSource('route') as mapboxgl.GeoJSONSource;
-            source.setData({
-                type: 'Feature',
-                properties: {},
-                geometry: route
-            });
-        } else {
-            map.addSource('route', {
-                type: 'geojson',
-                data: {
-                    type: 'Feature',
-                    properties: {},
-                    geometry: route
-                }
-            });
-
-            map.addLayer({
-                id: 'route',
-                type: 'line',
-                source: 'route',
-                layout: {
-                    'line-join': 'round',
-                    'line-cap': 'round'
-                },
-                paint: {
-                    'line-color': '#3B82F6',
-                    'line-width': 6,
-                    'line-opacity': 0.85
-                }
-            });
-        }
-
-        const coordinates = route.coordinates;
-        if (coordinates.length > 0) {
-            const bounds = new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]);
-            for (const coord of coordinates) {
-                bounds.extend(coord);
-            }
-            map.fitBounds(bounds, {
-                padding: { top: 80, bottom: 280, left: 50, right: 50 },
-                duration: 1000
-            });
-        }
-    } catch (error) {
-        console.error("Error drawing route:", error);
-    }
-};
+export { clearRoute, drawRoute } from './routing';

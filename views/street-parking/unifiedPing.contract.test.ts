@@ -65,10 +65,10 @@ describe('unified Ping and Street Intelligence wiring', () => {
 
   it('keeps Locate Me available before a GPS fix arrives', () => {
     const controls = between('{streetIntelQaProbe && userLocation && (', 'handoffRecoveryCardRendered &&');
-    expect(controls).toContain('title="Locate Me"');
-    expect(controls).toContain('aria-label="Locate Me"');
+    expect(controls).toContain("title={t('map.locate_me')}");
+    expect(controls).toContain("aria-label={t('map.locate_me')}");
     expect(controls).not.toContain('data-tour="my-car"');
-    const locateButton = controls.slice(controls.indexOf('title="Locate Me"') - 180, controls.indexOf('title="Locate Me"'));
+    const locateButton = controls.slice(controls.indexOf("title={t('map.locate_me')}") - 180, controls.indexOf("title={t('map.locate_me')}"));
     expect(locateButton).not.toContain('{userLocation && (');
   });
 });

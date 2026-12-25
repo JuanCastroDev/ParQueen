@@ -7,7 +7,7 @@ import { db } from '../firebase';
 import { collection, query, where, onSnapshot, orderBy, Timestamp } from 'firebase/firestore';
 import { deriveNearbyState, resolveBlockedCTA, type LocationPermissionState, type LocationCallbacks } from '../utils/nearbyActivity';
 import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
-import { derivePingLifecycle } from '../utils/pingLifecycle';
+import { isPingDiscoverable } from '../utils/pingDiscovery';
 import { buildGeoQueryRanges } from './street-parking/geoQuery';
 import { GeoRegionSubscription } from './street-parking/geoRegionSubscription';
 import { NotificationEnableCard } from '../components/NotificationEnableCard';
@@ -186,7 +186,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
             },
             onData: merged => {
                 const all = Array.from(merged.values())
-                    .filter((s: any) => s.finderId !== user?.id && s.status !== 'interested');
+                    .filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, Date.now()));
                 all.sort((a: any, b: any) => (b.reportedAt?.toMillis() || 0) - (a.reportedAt?.toMillis() || 0));
                 setSpots(all);
                 setSpotsLoading(false);
@@ -205,13 +205,13 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     }, [user?.id, hasUsableLocation, userLocation, radiusMiles]);
 
     // Reuses the same self-rescheduling clock the map already uses
-    // (usePingPhaseClock/derivePingLifecycle) so a spot disappears at its
+    // (usePingPhaseClock/pingDiscovery) so a spot disappears at its
     // real expiresAt boundary even with zero further Firestore activity —
     // the query's `expiresAt > Timestamp.now()` bound is only evaluated once,
     // at subscription-creation time, and Firestore listeners don't re-fire
     // on wall-clock advancement alone.
     const nowMs = usePingPhaseClock(spots);
-    const unexpiredSpots = spots.filter(s => !derivePingLifecycle(s, nowMs).expired);
+    const unexpiredSpots = spots.filter(s => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: user?.blockedUsers }, nowMs));
 
     const filteredSpots = userLocation
         ? unexpiredSpots.filter(s =>

@@ -1,0 +1,711 @@
+/* ParQueen Ping experience: REFINED V2 (design preview only).
+   Applies only under .pq-ping, on top of the app's compiled CSS and the approved,
+   frozen Refined V3 map styles (public/v3/refined.css, copied read-only).
+   Direction: fewer containers, more air, one confident blue action, text you can read. */
+
+/* ---------- Tokens ---------- */
+.pq-ping {
+  --p2-sheet: #0e1727;              /* = V3 --r-surface-solid */
+  --p2-raise: #16233a;              /* one step above the sheet: tiles, lists */
+  --p2-raise-2: #1b2a45;
+  --p2-line: rgba(255, 255, 255, 0.08);
+  --p2-line-strong: rgba(255, 255, 255, 0.16);
+  --p2-text: #f2f6fc;               /* = V3 --r-text */
+  --p2-muted: rgba(214, 225, 240, 0.78);
+  --p2-subtle: rgba(214, 225, 240, 0.66);
+  --p2-accent: #5299ff;             /* = V3 --r-accent (dark), 6.3:1 on the sheet */
+  --p2-accent-text: #7db4ff;
+  --p2-accent-soft: rgba(82, 153, 255, 0.13);
+  --p2-accent-tint: rgba(82, 153, 255, 0.08);
+  --p2-grad-top: #1f6ff0;           /* white text 4.6:1 */
+  --p2-grad-bot: #0a56cc;           /* white text 6.5:1 */
+  --p2-grad-flat: #1462dc;
+  --p2-ok: #3ddc97;
+  --p2-ok-soft: rgba(61, 220, 151, 0.12);
+  --p2-warn: #f5c35a;
+  --p2-warn-soft: rgba(245, 195, 90, 0.11);
+  --p2-danger: #ff8a80;
+  --p2-danger-soft: rgba(255, 138, 128, 0.11);
+  --p2-disabled-bg: rgba(255, 255, 255, 0.06);
+  --p2-disabled-text: rgba(214, 225, 240, 0.46);
+  --p2-focus: #86c2ff;              /* = V3 --r-focus */
+  --p2-shadow: 0 -10px 30px rgba(0, 0, 0, 0.36);
+  /* street drawing */
+  --p2-art-walk: #2a3a54;
+  --p2-art-road: #121c2c;
+  --p2-art-curb: #8796ad;
+  --p2-art-line: rgba(245, 195, 90, 0.75);
+  --p2-art-car: #3b4b66;
+  --p2-art-glass: #22314a;
+  --p2-art-label: rgba(214, 225, 240, 0.72);
+  --p2-art-bldg: #3a4c6a;
+  --p2-art-lane: rgba(214, 225, 240, 0.35);
+}
+html:not(.dark) .pq-ping {
+  --p2-sheet: #ffffff;
+  --p2-raise: #f4f6fa;
+  --p2-raise-2: #eaeef4;
+  --p2-line: rgba(12, 34, 56, 0.09);
+  --p2-line-strong: rgba(12, 34, 56, 0.18);
+  --p2-text: #0c2238;               /* = V3 --r-text (light) */
+  --p2-muted: rgba(12, 34, 56, 0.74);
+  --p2-subtle: rgba(12, 34, 56, 0.66);
+  --p2-accent: #0b63e6;
+  --p2-accent-text: #0850bd;
+  --p2-accent-soft: rgba(11, 99, 230, 0.10);
+  --p2-accent-tint: rgba(11, 99, 230, 0.055);
+  --p2-ok: #0f7a4f;
+  --p2-ok-soft: rgba(15, 122, 79, 0.09);
+  --p2-warn: #8a5a00;
+  --p2-warn-soft: rgba(183, 121, 31, 0.10);
+  --p2-danger: #b42318;
+  --p2-danger-soft: rgba(180, 35, 24, 0.07);
+  --p2-disabled-bg: rgba(12, 34, 56, 0.06);
+  --p2-disabled-text: rgba(12, 34, 56, 0.44);
+  --p2-focus: #0b63e6;
+  --p2-shadow: 0 -8px 28px rgba(15, 32, 60, 0.13);
+  --p2-art-walk: #eef1f5;
+  --p2-art-road: #bcc5d2;
+  --p2-art-curb: #7d8a9c;
+  --p2-art-line: #b7791f;
+  --p2-art-car: #8c99ab;
+  --p2-art-glass: #b6c0ce;
+  --p2-art-label: rgba(12, 34, 56, 0.74);
+  --p2-art-bldg: #d3d9e2;
+  --p2-art-lane: rgba(255, 255, 255, 0.85);
+}
+
+/* ---------- Bottom sheet: solid, generous radius, light scrim, no blur ---------- */
+.pq-ping .pq-bottom-sheet-backdrop { background: rgba(4, 10, 20, 0.30); backdrop-filter: none; -webkit-backdrop-filter: none; }
+html:not(.dark) .pq-ping .pq-bottom-sheet-backdrop { background: rgba(12, 34, 56, 0.16); }
+.pq-ping .pq-bottom-sheet,
+html:not(.dark) .pq-ping .pq-bottom-sheet {
+  --color-text: var(--p2-text);
+  --color-text-secondary: var(--p2-muted);
+  --color-border: var(--p2-line);
+  color: var(--p2-text);
+  background: var(--p2-sheet);
+  border: 1px solid var(--p2-line);
+  border-bottom: 0;
+  border-radius: 28px 28px 0 0;
+  box-shadow: var(--p2-shadow);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.pq-ping .pq-bottom-sheet-handle-row { padding: 10px 0 4px; }
+.pq-ping .pq-bottom-sheet-handle { width: 40px; height: 5px; background: var(--p2-line-strong); box-shadow: none; }
+.pq-ping .pq-bottom-sheet-body { padding: 0 20px 26px; }
+
+/* ---------- Type and shared parts ---------- */
+.pq-ping .p2-sheet, .pq-ping .p2-active, .pq-ping .p2-confirm {
+  font-feature-settings: 'tnum' 0; -webkit-font-smoothing: antialiased; letter-spacing: -0.003em;
+}
+.pq-ping .p2-title { margin: 4px 0 0; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.018em; color: var(--p2-text); }
+.pq-ping .p2-h { margin: 0 0 10px; font-size: 13px; line-height: 18px; font-weight: 650; letter-spacing: 0.01em; color: var(--p2-subtle); }
+.pq-ping .p2-eyebrow { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--p2-subtle); }
+.pq-ping .p2-fine { font-size: 12.5px; line-height: 17px; color: var(--p2-subtle); }
+.pq-ping .p2-fine.is-center { display: block; text-align: center; margin: 8px 0 0; }
+.pq-ping .p2-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.pq-ping .p2-spinner {
+  width: 15px; height: 15px; flex: 0 0 15px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent; opacity: .85;
+  animation: p2-spin .8s linear infinite; display: inline-block;
+}
+@keyframes p2-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pq-ping .p2-spinner { animation-duration: 2.4s; } }
+
+/* Keyboard focus: a clear two-ring indicator on every control, both themes. */
+.pq-ping .pq-bottom-sheet :is(button, select, [role="radio"], [role="switch"]):focus-visible,
+.pq-ping .p2-select:focus-within {
+  outline: 2px solid var(--p2-focus); outline-offset: 2px; box-shadow: 0 0 0 5px var(--p2-accent-soft);
+}
+.pq-ping .p2-select select:focus-visible { outline: none; box-shadow: none; }
+
+/* Buttons */
+.pq-ping .p2-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 52px; padding: 0 18px; border: 0; border-radius: 16px;
+  font-size: 16px; line-height: 20px; font-weight: 650; letter-spacing: -0.005em; color: #fff;
+  background-color: var(--p2-grad-flat);
+  background-image: linear-gradient(180deg, var(--p2-grad-top) 0%, var(--p2-grad-bot) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 6px 14px -8px rgba(10, 86, 204, 0.55);
+  cursor: pointer; transition: filter .15s, transform .1s;
+}
+.pq-ping .p2-primary:active { transform: translateY(1px); filter: brightness(.96); }
+.pq-ping .p2-primary:disabled { cursor: default; transform: none; }
+.pq-ping .p2-primary[aria-busy="true"], .pq-ping .p2-sheet[aria-busy="true"] .p2-cta { opacity: 1; }
+.pq-ping .p2-secondary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 52px; padding: 0 16px; border-radius: 16px; cursor: pointer;
+  font-size: 16px; line-height: 20px; font-weight: 600; color: var(--p2-text);
+  background: var(--p2-raise); border: 1px solid var(--p2-line-strong);
+}
+.pq-ping .p2-secondary.is-compact { min-height: 44px; font-size: 15px; border-radius: 14px; }
+.pq-ping .p2-secondary:disabled { background: var(--p2-disabled-bg); color: var(--p2-disabled-text); border-color: transparent; }
+.pq-ping .p2-wide { width: 100%; }
+.pq-ping .p2-link {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 4px;
+  border: 0; background: none; cursor: pointer; border-radius: 10px;
+  font-size: 15px; line-height: 20px; font-weight: 600; color: var(--p2-accent-text);
+}
+.pq-ping .p2-link svg.is-up, .pq-ping .p2-chev.is-up { transform: rotate(180deg); }
+.pq-ping .p2-link:disabled { color: var(--p2-disabled-text); }
+
+/* ═══════════ Initial Ping sheet ═══════════ */
+.pq-ping .p2-head { margin-bottom: 16px; }
+.pq-ping .p2-where {
+  display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 0; max-width: 100%;
+  font-size: 14px; line-height: 18px; font-weight: 500; color: var(--p2-muted);
+}
+.pq-ping .p2-where svg { color: var(--p2-accent); flex: 0 0 auto; }
+.pq-ping .p2-where span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pq-ping .p2-choice { display: grid; gap: 10px; }
+.pq-ping .p2-choice.is-columns { grid-template-columns: 1fr 1fr; }
+.pq-ping .p2-tile {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 12px;
+  min-height: 112px; padding: 14px 14px 14px; text-align: left; cursor: pointer;
+  border-radius: 18px; background: var(--p2-raise); border: 1.5px solid transparent;
+  color: var(--p2-text); transition: border-color .15s, background-color .15s;
+}
+.pq-ping .p2-tile-icon {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px;
+  background: var(--p2-raise-2); color: var(--p2-muted);
+}
+.pq-ping .p2-tile-text { display: flex; flex-direction: column; gap: 2px; }
+.pq-ping .p2-tile-title { font-size: 16px; line-height: 21px; font-weight: 650; }
+.pq-ping .p2-tile-sub { font-size: 13.5px; line-height: 18px; color: var(--p2-muted); }
+.pq-ping .p2-check {
+  position: absolute; top: 14px; right: 14px; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--p2-line-strong); color: transparent;
+}
+.pq-ping .p2-tile[aria-checked="true"] { border-color: var(--p2-accent); background: var(--p2-accent-tint); }
+.pq-ping .p2-tile[aria-checked="true"] .p2-tile-icon { background: var(--p2-accent-soft); color: var(--p2-accent-text); }
+.pq-ping .p2-tile[aria-checked="true"] .p2-check { background: var(--p2-accent); border-color: var(--p2-accent); color: #fff; }
+html:not(.dark) .pq-ping .p2-tile[aria-checked="true"] .p2-check { color: #fff; }
+html.dark .pq-ping .p2-tile[aria-checked="true"] .p2-check { color: #0b1527; }
+.pq-ping .p2-tile:disabled { cursor: default; }
+.pq-ping .p2-tile:disabled:not([aria-checked="true"]) { opacity: .55; }
+/* Stacked alternative: same tiles as compact rows */
+.pq-ping .p2-choice.is-stacked .p2-tile { flex-direction: row; align-items: center; min-height: 64px; padding: 12px 52px 12px 12px; gap: 12px; }
+.pq-ping .p2-choice.is-stacked .p2-check { top: 50%; margin-top: -11px; }
+
+.pq-ping .p2-when { margin-top: 18px; }
+.pq-ping .p2-label { margin: 0 0 8px; font-size: 14px; line-height: 18px; font-weight: 600; color: var(--p2-muted); }
+.pq-ping .p2-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pq-ping .p2-chip {
+  min-height: 44px; padding: 0 6px; border-radius: 14px; cursor: pointer; white-space: nowrap;
+  font-size: 15px; line-height: 20px; font-weight: 600; color: var(--p2-text);
+  background: var(--p2-raise); border: 1.5px solid transparent;
+}
+.pq-ping .p2-chip[aria-checked="true"] { border-color: var(--p2-accent); background: var(--p2-accent-tint); color: var(--p2-accent-text); }
+.pq-ping .p2-chip:disabled:not([aria-checked="true"]) { opacity: .55; }
+
+.pq-ping .p2-custom { margin-top: 12px; display: grid; gap: 10px; }
+.pq-ping .p2-seg { display: flex; gap: 8px; }
+.pq-ping .p2-seg button {
+  flex: 1; min-height: 52px; padding: 6px 10px; border-radius: 14px; cursor: pointer; text-align: left;
+  display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  background: var(--p2-raise); border: 1.5px solid transparent; color: var(--p2-text);
+  font-size: 15px; line-height: 19px; font-weight: 600;
+}
+.pq-ping .p2-seg-sub { font-size: 12.5px; line-height: 16px; font-weight: 500; color: var(--p2-muted); }
+.pq-ping .p2-seg button[aria-checked="true"] { border-color: var(--p2-accent); background: var(--p2-accent-tint); }
+.pq-ping .p2-clock { display: flex; align-items: center; gap: 6px; }
+.pq-ping .p2-select {
+  position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center;
+  border-radius: 14px; background: var(--p2-raise); border: 1.5px solid transparent;
+}
+.pq-ping .p2-select select {
+  appearance: none; -webkit-appearance: none; width: 100%; min-height: 52px; padding: 0 30px 0 14px;
+  background: transparent; border: 0; color: var(--p2-text); cursor: pointer;
+  font: inherit; font-size: 20px; line-height: 24px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.pq-ping .p2-select select option { color: #0c2238; background: #fff; }
+.pq-ping .p2-select svg { position: absolute; right: 10px; pointer-events: none; color: var(--p2-muted); }
+.pq-ping .p2-colon { font-size: 20px; font-weight: 700; color: var(--p2-muted); }
+.pq-ping .p2-ampm { display: flex; flex: 0 0 auto; padding: 3px; gap: 3px; border-radius: 14px; background: var(--p2-raise); }
+.pq-ping .p2-ampm button {
+  min-width: 46px; min-height: 46px; border: 0; border-radius: 11px; cursor: pointer;
+  font-size: 14px; font-weight: 700; color: var(--p2-text); background: transparent;
+}
+.pq-ping .p2-ampm button[aria-checked="true"] { background: var(--p2-accent); color: #fff; }
+html.dark .pq-ping .p2-ampm button[aria-checked="true"] { color: #0b1527; }
+
+.pq-ping .p2-result {
+  display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 2px 2px;
+  color: var(--p2-accent-text);
+}
+.pq-ping .p2-result > span { display: flex; flex-direction: column; }
+.pq-ping .p2-result-label { font-size: 13px; line-height: 17px; font-weight: 500; color: var(--p2-subtle); }
+.pq-ping .p2-result-value { font-size: 17px; line-height: 23px; font-weight: 650; color: var(--p2-text); }
+.pq-ping .p2-result-rel { font-weight: 500; color: var(--p2-muted); }
+.pq-ping .p2-result.is-error svg { color: var(--p2-danger); }
+
+.pq-ping .p2-error {
+  display: flex; align-items: flex-start; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border-radius: 14px;
+  font-size: 14px; line-height: 19px; font-weight: 550; color: var(--p2-danger); background: var(--p2-danger-soft);
+}
+.pq-ping .p2-error svg { margin-top: 1px; flex: 0 0 auto; }
+.pq-ping .p2-cta { width: 100%; margin-top: 20px; }
+.pq-ping .p2-foot { margin: 10px 0 0; text-align: center; font-size: 13px; line-height: 18px; color: var(--p2-subtle); }
+
+/* ═══════════ Active Ping sheet ═══════════ */
+.pq-ping .p2-active { display: flex; flex-direction: column; gap: 22px; padding-top: 4px; }
+.pq-ping .p2-car { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.pq-ping .p2-car-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; flex: 0 0 48px;
+  border-radius: 16px; background: var(--p2-raise);
+}
+.pq-ping .p2-car-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pq-ping .p2-car-address { font-size: 20px; line-height: 26px; font-weight: 700; letter-spacing: -0.015em; }
+.pq-ping .p2-curb { flex: 1 0 100%; display: flex; align-items: center; gap: 6px; margin-top: 4px; padding-left: 60px; font-size: 14px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p2-curb.is-verified svg { color: var(--p2-ok); flex: 0 0 auto; }
+.pq-ping .p2-curb svg { flex: 0 0 auto; }
+.pq-ping .p2-nav {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; flex: 0 0 auto;
+  border-radius: 999px; border: 1px solid var(--p2-line-strong); background: var(--p2-raise); cursor: pointer;
+  font-size: 14px; font-weight: 650; color: var(--p2-accent-text);
+}
+
+.pq-ping .p2-task { margin-top: -6px; padding-top: 18px; border-top: 1px solid var(--p2-line); }
+
+.pq-ping .p2-share {
+  padding: 16px; border-radius: 22px; background: var(--p2-accent-tint);
+  border: 1px solid var(--p2-accent-soft);
+}
+.pq-ping .p2-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; line-height: 18px; font-weight: 650; color: var(--p2-accent-text); }
+.pq-ping .p2-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--p2-accent); box-shadow: 0 0 0 4px var(--p2-accent-soft); }
+.pq-ping .p2-share-title { margin: 8px 0 0; font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -0.02em; color: var(--p2-text); }
+.pq-ping .p2-share-sub { margin: 4px 0 0; font-size: 14.5px; line-height: 20px; color: var(--p2-muted); }
+.pq-ping .p2-share-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+.pq-ping .p2-share-actions .p2-secondary { background: var(--p2-sheet); }
+
+.pq-ping .p2-block { border-top: 1px solid var(--p2-line); padding-top: 18px; }
+.pq-ping .p2-rule { display: flex; align-items: center; gap: 12px; }
+.pq-ping .p2-rule-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 13px; background: var(--p2-raise); color: var(--p2-muted); }
+.pq-ping .p2-rule.is-ok .p2-rule-icon { background: var(--p2-ok-soft); color: var(--p2-ok); }
+.pq-ping .p2-rule.is-warn .p2-rule-icon { background: var(--p2-warn-soft); color: var(--p2-warn); }
+.pq-ping .p2-rule.is-danger .p2-rule-icon { background: var(--p2-danger-soft); color: var(--p2-danger); }
+.pq-ping .p2-rule.is-warn, .pq-ping .p2-rule.is-danger { align-items: flex-start; }
+.pq-ping .p2-rule-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pq-ping .p2-rule-sub { font-size: 14px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p2-rule-main { font-size: 17px; line-height: 23px; font-weight: 650; color: var(--p2-text); }
+.pq-ping .p2-rule.is-pending .p2-rule-main { font-size: 15px; line-height: 20px; font-weight: 550; color: var(--p2-muted); }
+.pq-ping .p2-rule.is-danger .p2-rule-main { color: var(--p2-danger); }
+.pq-ping .p2-rule.is-warn .p2-rule-sub { margin-top: 2px; }
+.pq-ping .p2-coverage { margin: 12px 0 0; font-size: 13.5px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p2-rule-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px -4px 0; }
+.pq-ping .p2-rule.is-warn + .p2-rule-actions { justify-content: flex-start; margin: 12px 0 0 52px; }
+.pq-ping .p2-facts { margin: 6px 0 0; display: grid; gap: 0; border-radius: 16px; background: var(--p2-raise); padding: 2px 14px; }
+.pq-ping .p2-facts div { display: grid; grid-template-columns: 104px 1fr; gap: 10px; padding: 11px 0; }
+.pq-ping .p2-facts div + div { border-top: 1px solid var(--p2-line); }
+.pq-ping .p2-facts dt { font-size: 13.5px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p2-facts dd { margin: 0; font-size: 14.5px; line-height: 19px; font-weight: 550; color: var(--p2-text); }
+
+.pq-ping .p2-disclose {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 0; text-align: left;
+  background: none; border: 0; cursor: pointer; color: var(--p2-text); border-radius: 12px;
+}
+.pq-ping .p2-disclose-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border-radius: 13px; background: var(--p2-raise); color: var(--p2-muted); }
+.pq-ping .p2-disclose-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pq-ping .p2-disclose-title { font-size: 16px; line-height: 21px; font-weight: 650; }
+.pq-ping .p2-disclose-sub { font-size: 14px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p2-chev { color: var(--p2-subtle); flex: 0 0 auto; transition: transform .15s; }
+
+.pq-ping .p2-rem { margin-top: 10px; border-radius: 18px; background: var(--p2-raise); padding: 4px 14px; }
+.pq-ping .p2-rem-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.pq-ping .p2-rem-row + .p2-rem-row { border-top: 1px solid var(--p2-line); }
+.pq-ping .p2-rem-row.is-stack { flex-direction: column; align-items: stretch; gap: 10px; }
+.pq-ping .p2-rem-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pq-ping .p2-rem-title { font-size: 15.5px; line-height: 20px; font-weight: 600; }
+.pq-ping .p2-rem-sub { font-size: 13.5px; line-height: 18px; color: var(--p2-muted); }
+.pq-ping .p2-rem-row.is-disabled .p2-rem-title { color: var(--p2-muted); }
+.pq-ping .p2-rem .p2-chip { background: var(--p2-sheet); border-color: var(--p2-line-strong); border-width: 1px; }
+.pq-ping .p2-switch {
+  position: relative; width: 52px; height: 44px; flex: 0 0 52px; border: 0; background: none; cursor: pointer; padding: 0;
+}
+.pq-ping .p2-switch::before {
+  content: ''; position: absolute; left: 2px; top: 8px; width: 48px; height: 28px; border-radius: 14px;
+  background: var(--p2-line-strong); transition: background .15s;
+}
+.pq-ping .p2-switch::after {
+  content: ''; position: absolute; left: 5px; top: 11px; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .15s;
+}
+.pq-ping .p2-switch[aria-checked="true"]::before { background: var(--p2-accent); }
+.pq-ping .p2-switch[aria-checked="true"]::after { transform: translateX(20px); }
+.pq-ping .p2-switch:disabled { cursor: default; }
+.pq-ping .p2-switch:disabled::before { background: var(--p2-disabled-bg); box-shadow: inset 0 0 0 1px var(--p2-line-strong); }
+.pq-ping .p2-switch:disabled::after { background: var(--p2-disabled-text); box-shadow: none; }
+
+.pq-ping .p2-list { border-radius: 18px; background: var(--p2-raise); overflow: hidden; }
+.pq-ping .p2-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 14px;
+  background: none; border: 0; text-align: left; cursor: pointer; color: var(--p2-text);
+}
+.pq-ping .p2-row + .p2-row { border-top: 1px solid var(--p2-line); }
+.pq-ping .p2-row-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; border-radius: 12px; background: var(--p2-raise-2); color: var(--p2-muted); }
+.pq-ping .p2-row-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pq-ping .p2-row-title { font-size: 16px; line-height: 21px; font-weight: 650; }
+.pq-ping .p2-row-sub { font-size: 13.5px; line-height: 18px; color: var(--p2-muted); }
+.pq-ping .p2-row.is-danger .p2-row-title { color: var(--p2-danger); }
+.pq-ping .p2-row.is-danger .p2-row-icon { background: var(--p2-danger-soft); color: var(--p2-danger); }
+.pq-ping .pq-bottom-sheet .p2-row:focus-visible { outline-offset: -3px; }
+
+/* End parking confirmation */
+.pq-ping .p2-confirm { display: flex; flex-direction: column; gap: 14px; padding-top: 4px; }
+.pq-ping .p2-confirm .p2-title:focus { outline: none; }
+.pq-ping .p2-confirm-body { margin: -4px 0 4px; font-size: 15px; line-height: 21px; color: var(--p2-muted); }
+
+/* ═══════════ Street-side confirmation ═══════════ */
+.pq-ping .p2-q { margin: 0; font-size: 18px; line-height: 24px; font-weight: 700; letter-spacing: -0.012em; color: var(--p2-text); }
+.pq-ping .p2-q-sub { margin: 4px 0 14px; font-size: 14.5px; line-height: 20px; color: var(--p2-muted); }
+.pq-ping .p2-street { position: relative; width: 100%; border-radius: 18px; overflow: hidden; }
+.pq-ping .p2-street.is-horizontal { aspect-ratio: 320 / 228; }
+.pq-ping .p2-street.is-vertical { aspect-ratio: 320 / 250; }
+.pq-ping .p2-art { display: block; width: 100%; height: 100%; }
+.pq-ping .p2-art-walk { fill: var(--p2-art-walk); }
+.pq-ping .p2-art-road { fill: var(--p2-art-road); }
+.pq-ping .p2-art-curb { fill: var(--p2-art-curb); }
+.pq-ping .p2-art-bldg { fill: var(--p2-art-bldg); }
+.pq-ping .p2-art-lane { stroke: var(--p2-art-lane); stroke-width: 1.5; stroke-dasharray: 3 5; }
+.pq-ping .p2-art-center { stroke: var(--p2-art-line); stroke-width: 2.5; stroke-dasharray: 14 10; }
+.pq-ping .p2-art-car > rect:first-child { fill: var(--p2-art-car); }
+.pq-ping .p2-art-glass { fill: var(--p2-art-glass); }
+.pq-ping .p2-art-label { fill: var(--p2-art-label); font-size: 13px; font-weight: 650; letter-spacing: .02em; }
+.pq-ping .p2-art-traffic {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%;
+  font-size: 22px; font-weight: 700; color: var(--p2-text); background: var(--p2-sheet); border: 1px solid var(--p2-line-strong);
+}
+.pq-ping .p2-compass {
+  position: absolute; right: 8px; top: 8px; display: inline-flex; align-items: center; gap: 2px;
+  height: 26px; padding: 0 8px 0 6px; border-radius: 13px; font-size: 12px; font-weight: 750;
+  color: var(--p2-text); background: var(--p2-sheet); border: 1px solid var(--p2-line-strong); pointer-events: none; z-index: 2;
+}
+.pq-ping .p2-compass svg { color: var(--p2-danger); }
+/* Curb choices cover sidewalk + parking lane, so the whole curb is the target. */
+.pq-ping .p2-curb-btn {
+  position: absolute; display: flex; align-items: center; justify-content: center; gap: 8px;
+  background: transparent; border: 2px solid transparent; cursor: pointer; padding: 0;
+  font-size: 15px; line-height: 20px; font-weight: 700; color: var(--p2-text);
+  transition: background-color .15s, border-color .15s;
+}
+.pq-ping .p2-curb-btn > * { pointer-events: none; }
+.pq-ping .p2-street.is-horizontal .p2-curb-btn { left: 0; right: 0; height: calc(78 / 228 * 100%); }
+.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-top { top: 0; border-radius: 16px 16px 4px 4px; align-items: flex-start; padding-top: 5px; }
+.pq-ping .p2-street.is-horizontal .p2-curb-btn.is-bottom { bottom: 0; border-radius: 4px 4px 16px 16px; align-items: flex-end; padding-bottom: 5px; }
+.pq-ping .p2-street.is-vertical .p2-curb-btn { top: 0; bottom: 0; width: calc(120 / 320 * 100%); align-items: center; }
+.pq-ping .p2-street.is-vertical .p2-curb-btn.is-left { left: 0; border-radius: 16px 4px 4px 16px; }
+.pq-ping .p2-street.is-vertical .p2-curb-btn.is-right { right: 0; border-radius: 4px 16px 16px 4px; }
+.pq-ping .p2-curb-btn::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; transition: background-color .15s;
+}
+.pq-ping .p2-curb-chip {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px 0 8px;
+  border-radius: 17px; background: var(--p2-sheet); border: 1.5px solid var(--p2-line-strong);
+  box-shadow: 0 3px 10px -5px rgba(0, 0, 0, .45); white-space: nowrap;
+}
+.pq-ping .p2-street.is-vertical .p2-curb-chip { gap: 6px; padding: 0 9px 0 6px; font-size: 14px; }
+.pq-ping .p2-curb-radio {
+  width: 18px; height: 18px; flex: 0 0 18px; border-radius: 50%; border: 2px solid var(--p2-accent); background: var(--p2-sheet);
+}
+.pq-ping .p2-curb-btn[aria-pressed="true"]::before,
+.pq-ping .p2-curb-btn:hover::before { background: var(--p2-accent-soft); }
+.pq-ping .p2-curb-btn[aria-pressed="true"] { border-color: var(--p2-accent); }
+.pq-ping .p2-curb-btn[aria-pressed="true"] .p2-curb-chip { border-color: var(--p2-accent); }
+.pq-ping .p2-curb-btn[aria-pressed="true"] .p2-curb-radio,
+.pq-ping .p2-curb-pin[aria-pressed="true"] .p2-curb-radio { background: var(--p2-accent); box-shadow: inset 0 0 0 3px var(--p2-sheet); }
+.pq-ping .p2-curb-btn:disabled, .pq-ping .p2-curb-pin:disabled { cursor: default; opacity: .5; }
+.pq-ping .p2-curb-btn[aria-pressed="true"]:disabled { opacity: 1; }
+.pq-ping .pq-bottom-sheet .p2-curb-btn:focus-visible { outline-offset: -2px; }
+
+/* Oblique streets: drawing turned to the street's bearing, curb pins at the app's positions. */
+.pq-ping .p2-street.is-oblique { aspect-ratio: 1 / 0.86; background: var(--p2-art-walk); }
+.pq-ping .p2-street-rot { position: absolute; left: 50%; top: 50%; width: 150%; margin-left: -75%; aspect-ratio: 320 / 228; translate: 0 -50%; }
+.pq-ping .p2-curb-pin {
+  position: absolute; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; padding: 0 14px 0 10px; border-radius: 22px; cursor: pointer; white-space: nowrap;
+  font-size: 15px; font-weight: 700; color: var(--p2-text);
+  background: var(--p2-sheet); border: 1.5px solid var(--p2-line-strong); box-shadow: 0 4px 12px -6px rgba(0, 0, 0, .4); z-index: 2;
+}
+.pq-ping .p2-curb-pin[aria-pressed="true"] { border-color: var(--p2-accent); }
+/* The pin is the chip here: a second frame inside it pushed near-vertical pairs off a 320px screen. */
+.pq-ping .p3-curb-pin { padding: 0 10px 0 8px; }
+.pq-ping .p3-curb-pin .p2-curb-chip, .pq-ping .p3-curb-pin .p2-curb-chip.is-selected {
+  min-height: 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
+
+.pq-ping .p2-notsure { display: flex; flex-direction: column; align-items: center; margin-top: 6px; }
+.pq-ping .p2-notsure .p2-fine { margin-top: -6px; text-align: center; }
+.pq-ping .p2-side .p2-wide { margin-top: 4px; }
+
+/* ═══════════ Which-street selection ═══════════ */
+.pq-ping .p2-minimap { position: relative; height: 196px; border-radius: 18px; overflow: hidden; background: var(--p2-raise); }
+.pq-ping .p2-map-tag {
+  display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px 0 3px; border-radius: 13px;
+  font: 650 12.5px/1 system-ui, sans-serif; white-space: nowrap; color: var(--p2-text);
+  background: var(--p2-sheet); border: 1.5px solid currentColor; box-shadow: 0 3px 10px -4px rgba(0, 0, 0, .45);
+}
+.pq-ping .p2-map-tag span { color: var(--p2-text); }
+.pq-ping .p2-map-tag b { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 50%; font-size: 11.5px; color: #fff; }
+.pq-ping .p2-map-tag.is-0 { border-color: #4d94ff; } .pq-ping .p2-map-tag.is-0 b { background: #0b63e6; }
+.pq-ping .p2-map-tag.is-1 { border-color: #f5b942; border-style: dashed; } .pq-ping .p2-map-tag.is-1 b { background: #8a5a00; }
+html:not(.dark) .pq-ping .p2-map-tag.is-0 { border-color: #0b63e6; }
+html:not(.dark) .pq-ping .p2-map-tag.is-1 { border-color: #b7791f; }
+.pq-ping .p2-map-car { display: inline-flex; align-items: center; gap: 6px; pointer-events: none; }
+.pq-ping .p2-map-car-dot { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 4px solid #0b182c; box-shadow: 0 0 0 2px #fff; }
+.pq-ping .p2-map-car-label {
+  font: 650 12px/1 system-ui, sans-serif; padding: 5px 7px; border-radius: 8px; color: var(--p2-text); background: var(--p2-sheet);
+  box-shadow: 0 2px 8px -3px rgba(0, 0, 0, .45);
+}
+.pq-ping .p2-which-list { display: grid; gap: 8px; margin-top: 12px; }
+.pq-ping .p2-which-btn {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; text-align: left; cursor: pointer;
+  border-radius: 16px; background: var(--p2-raise); border: 1.5px solid transparent; color: var(--p2-text);
+}
+.pq-ping .p2-which-key { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.pq-ping .p2-which-key b { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; font-weight: 800; color: #fff; }
+.pq-ping .p2-which-key i { display: block; width: 26px; height: 0; border-top: 5px solid; border-radius: 3px; }
+.pq-ping .p2-which-btn.is-0 .p2-which-key b { background: #0b63e6; }
+.pq-ping .p2-which-btn.is-0 .p2-which-key i { border-color: #4d94ff; }
+.pq-ping .p2-which-btn.is-1 .p2-which-key b { background: #8a5a00; }
+.pq-ping .p2-which-btn.is-1 .p2-which-key i { border-color: #f5b942; border-top-style: dashed; }
+html:not(.dark) .pq-ping .p2-which-btn.is-0 .p2-which-key i { border-color: #0b63e6; }
+html:not(.dark) .pq-ping .p2-which-btn.is-1 .p2-which-key i { border-color: #b7791f; }
+.pq-ping .p2-which-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pq-ping .p2-which-name { font-size: 16px; line-height: 21px; font-weight: 650; }
+.pq-ping .p2-which-sub { font-size: 13px; line-height: 17px; color: var(--p2-muted); }
+.pq-ping .p2-which-btn[aria-pressed="true"] { border-color: var(--p2-accent); background: var(--p2-accent-tint); }
+.pq-ping .p2-which-btn:disabled { cursor: default; opacity: .55; }
+.pq-ping .p2-which-btn[aria-pressed="true"]:disabled { opacity: 1; }
+
+/* Preview-only location dot (same as V1) */
+.pq-ping .v1-you { width: 18px; height: 18px; border-radius: 50%; background: #2f80ff; border: 3px solid #fff; box-shadow: 0 0 0 8px rgba(47, 128, 255, .18), 0 2px 6px rgba(0, 0, 0, .35); }
+/* ParQueen Ping — Refined V3. DESIGN PREVIEW ONLY.
+   Loads after refined-ping-v2.css. V3 pages carry both .pq-ping (approved V2 base)
+   and .pq-ping (these additions), so V2 pages are unaffected by this file. */
+
+.pq-ping {
+  --p3-hi-fill: rgba(82, 153, 255, 0.30);
+  --p3-hi-stroke: #5299ff;
+  --p3-neutral-icon: rgba(82, 153, 255, 0.16);
+}
+html:not(.dark) .pq-ping {
+  --p3-hi-fill: rgba(11, 99, 230, 0.20);
+  --p3-hi-stroke: #0b63e6;
+  --p3-neutral-icon: rgba(11, 99, 230, 0.10);
+}
+
+/* ─── Active Ping: start time is the dominant element ─── */
+.pq-ping .p3-car .p2-car-address { font-size: 18px; line-height: 24px; }
+.pq-ping .p3-share { padding: 16px 16px 16px; }
+.pq-ping .p3-time {
+  margin: 6px 0 0; font-size: 44px; line-height: 48px; font-weight: 750; letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums; color: var(--p2-text);
+}
+.pq-ping .p3-time-sub { margin: 2px 0 0; font-size: 15px; line-height: 20px; color: var(--p2-muted); }
+.pq-ping .p3-rules { display: grid; gap: 12px; margin-top: 2px; }
+.pq-ping .p3-rules .p2-rule { align-items: flex-start; }
+.pq-ping .p3-rules .p2-rule-main + .p2-rule-sub { margin-top: 1px; }
+
+/* ─── Stop sharing: inline confirmation (proposal) ─── */
+.pq-ping .p3-inline-confirm {
+  padding: 14px; background: var(--p2-raise); border-radius: 0;
+}
+.pq-ping .p3-inline-confirm + .p2-row { border-top: 1px solid var(--p2-line); }
+.pq-ping .p3-ic-title { margin: 0; font-size: 16px; line-height: 21px; font-weight: 700; color: var(--p2-text); }
+.pq-ping .p3-ic-sub { margin: 3px 0 0; font-size: 13.5px; line-height: 19px; color: var(--p2-muted); }
+.pq-ping .p3-ic-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.pq-ping .p3-ic-actions .p2-secondary { background: var(--p2-sheet); }
+.pq-ping .p3-danger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 12px;
+  border-radius: 14px; border: 1.5px solid var(--p2-danger); background: var(--p2-danger-soft); color: var(--p2-danger);
+  font: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+
+/* ─── End parking: neutral/blue to keep the Ping, red only to remove it ─── */
+.pq-ping .p3-choices { display: grid; gap: 10px; }
+.pq-ping .p3-choice {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 64px; padding: 14px;
+  text-align: left; font: inherit; color: var(--p2-text); cursor: pointer;
+  border-radius: 18px; background: var(--p2-raise); border: 1.5px solid var(--p2-line-strong);
+}
+.pq-ping .p3-choice .p2-row-title { font-size: 16px; line-height: 21px; font-weight: 700; }
+.pq-ping .p3-choice.is-keep .p2-row-icon { background: var(--p3-neutral-icon); color: var(--p2-accent-text); }
+.pq-ping .p3-choice.is-remove { border-color: color-mix(in srgb, var(--p2-danger) 45%, transparent); background: var(--p2-danger-soft); }
+.pq-ping .p3-choice.is-remove .p2-row-title { color: var(--p2-danger); }
+.pq-ping .p3-choice.is-remove .p2-row-icon { background: var(--p2-danger-soft); color: var(--p2-danger); }
+.pq-ping .pq-bottom-sheet .p3-choice:focus-visible { outline-offset: 2px; }
+.pq-ping .p3-confirm .p2-confirm-body { margin: -4px 0 0; }
+
+/* ─── Leaving-later default (options A and B) ─── */
+.pq-ping .p3-default-note { margin-top: 3px; font-size: 13px; line-height: 18px; color: var(--p2-muted); }
+.pq-ping .p3-result-empty { border-style: dashed; }
+.pq-ping .p3-result-empty .p2-result-value { color: var(--p2-text); }
+
+/* ─── Street side: simpler markings, whole selected curb in blue ─── */
+.pq-ping .p3-art-center { stroke: var(--p2-art-curb); stroke-opacity: .55; stroke-width: 2; stroke-dasharray: 18 14; }
+.pq-ping .p3-art-hi { fill: var(--p3-hi-fill); stroke: var(--p3-hi-stroke); stroke-width: 3; }
+.pq-ping .p3-street .p2-curb-btn::before { display: none; }
+.pq-ping .p3-street .p2-curb-btn { border-color: transparent; }
+.pq-ping .p3-street .p2-curb-btn:hover .p2-curb-chip { border-color: var(--p2-accent); }
+.pq-ping .p3-street .p2-curb-btn[aria-checked="true"] { border-color: transparent; }
+.pq-ping .p3-street .p2-curb-chip.is-selected,
+.pq-ping .p3-curb-pin.is-selected {
+  background: var(--p2-accent); border-color: var(--p2-accent); color: #fff;
+  box-shadow: 0 4px 14px -6px rgba(11, 99, 230, .7);
+}
+html:not(.dark) .pq-ping .p3-street .p2-curb-chip.is-selected,
+html:not(.dark) .pq-ping .p3-curb-pin.is-selected { background: #0b63e6; border-color: #0b63e6; }
+html.dark .pq-ping .p3-street .p2-curb-chip.is-selected,
+html.dark .pq-ping .p3-curb-pin.is-selected { background: #1462dc; border-color: #5299ff; }
+.pq-ping .p3-chip-check {
+  display: grid; place-items: center; width: 18px; height: 18px; flex: 0 0 18px; border-radius: 50%;
+  background: #fff; color: #0b56cc;
+}
+.pq-ping .p3-street .p2-curb-btn:disabled { opacity: .55; }
+.pq-ping .p3-street .p2-curb-btn[aria-checked="true"]:disabled { opacity: 1; }
+.pq-ping .p3-curb-pin.is-selected .p2-spinner { border-color: rgba(255,255,255,.35); border-top-color: #fff; }
+.pq-ping .p3-street .p2-curb-chip.is-selected .p2-spinner { border-color: rgba(255,255,255,.35); border-top-color: #fff; }
+.pq-ping .p3-confirm-btn { margin-top: 2px; }
+.pq-ping .p3-confirm-btn:disabled:not([aria-busy]) .p2-spinner { display: none; }
+
+/* Spanish labels ("Compartir ya", "Cambiar hora") fit on one line down to 360px. */
+.pq-ping .p3-share .p2-share-actions > button { padding: 0 10px; gap: 6px; white-space: nowrap; }
+@media (max-width: 374px) { .pq-ping .p3-share .p2-share-actions > button { font-size: 15px; } }
+
+/* A disabled primary action must look disabled (busy buttons with a spinner stay blue). */
+.pq-ping .p2-primary:disabled:not(:has(.p2-spinner)) {
+  background: var(--p2-disabled-bg); color: var(--p2-disabled-text); box-shadow: none; border-color: transparent;
+}
+.pq-ping .p2-result.p3-result-empty { border: 1.5px dashed var(--p2-line-strong); border-radius: 14px; padding: 10px 12px; }
+/* ParQueen Ping: FINAL preview. DESIGN PREVIEW ONLY.
+   Loads after refined-ping-v2.css and refined-ping-v3.css. Final pages carry .pq-ping,
+   .pq-ping and .pq-ping, so approved V2/V3 styling applies unchanged and this
+   file only adds the states V3 did not cover. Earlier preview pages are unaffected. */
+
+.pq-ping {
+  --p4-live: #3ddc97;
+  --p4-live-soft: rgba(61, 220, 151, 0.14);
+  --p4-ring: #38bdf8;
+}
+html:not(.dark) .pq-ping {
+  --p4-live: #0f7a4f;
+  --p4-live-soft: rgba(15, 122, 79, 0.12);
+  --p4-ring: #0284c7;            /* the app's sky ring, darkened so it reads on the light map */
+}
+
+/* The bottom navigation is hidden while a sheet is open, as in the Ping screens of the app review. */
+
+/* ─── Shared ─── */
+.pq-ping .p4-inline-error { margin: 12px 0 0; }
+.pq-ping .p4-time-label { margin: 8px 0 -4px; font-size: 14px; line-height: 18px; font-weight: 600; color: var(--p2-muted); }
+.pq-ping .p4-share-title { margin: 8px 0 0; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: -0.018em; color: var(--p2-text); }
+.pq-ping .p4-share-one { margin-top: 16px; }
+.pq-ping .p4-share-one .p2-secondary { background: var(--p2-sheet); }
+.pq-ping .p4-status-live { color: var(--p4-live); }
+.pq-ping .p4-status-live .p2-dot { background: var(--p4-live); box-shadow: 0 0 0 4px var(--p4-live-soft); }
+.pq-ping .p3-share.is-live { background: var(--p4-live-soft); border-color: color-mix(in srgb, var(--p4-live) 22%, transparent); }
+.pq-ping .p4-status-muted { color: var(--p2-muted); }
+.pq-ping .p4-status-muted .p2-dot { background: var(--p2-subtle); box-shadow: 0 0 0 4px var(--p2-line); }
+.pq-ping .p4-share-off { background: var(--p2-raise); border-color: var(--p2-line); }
+.pq-ping .p4-share-cta { margin-top: 16px; }
+.pq-ping .p2-secondary .p2-spinner, .pq-ping .p3-danger .p2-spinner { color: inherit; }
+.pq-ping .p2-primary:disabled[aria-busy="true"] { background-image: linear-gradient(180deg, var(--p2-grad-top) 0%, var(--p2-grad-bot) 100%); color: #fff; }
+.pq-ping .p2-secondary:disabled[aria-busy="true"] { color: var(--p2-text); background: var(--p2-sheet); border-color: var(--p2-line-strong); }
+.pq-ping .p3-danger:disabled { opacity: 1; cursor: default; }
+.pq-ping .p3-danger:disabled:not([aria-busy]) { opacity: .55; }
+.pq-ping .p3-choice:disabled { cursor: default; }
+.pq-ping .p3-choice:disabled:not([aria-busy]) .p2-row-text { opacity: .7; }
+
+/* Change departure time: back button + honest note about the removed Ping */
+.pq-ping .p4-head-back { display: flex; align-items: center; gap: 6px; margin-left: -8px; }
+.pq-ping .p4-back {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border: 0; border-radius: 14px;
+  background: none; color: var(--p2-text); cursor: pointer;
+}
+.pq-ping .p4-head-back .p2-title { margin: 0; }
+.pq-ping .p4-note {
+  display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 10px 12px; border-radius: 14px;
+  font-size: 14px; line-height: 19px; color: var(--p2-text); background: var(--p2-accent-tint); border: 1px solid var(--p2-accent-soft);
+}
+.pq-ping .p4-note svg { margin-top: 2px; flex: 0 0 auto; color: var(--p2-accent-text); }
+.pq-ping .p4-when-first { margin-top: 4px; }
+
+/* Success panel inside the sheet (share again, change time) */
+.pq-ping .p4-done { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 10px 0 4px; }
+.pq-ping .p4-done-icon {
+  display: grid; place-items: center; width: 64px; height: 64px; border-radius: 22px; margin-bottom: 12px;
+  color: #fff; background-image: linear-gradient(180deg, var(--p2-grad-top) 0%, var(--p2-grad-bot) 100%);
+}
+.pq-ping .p4-done-time { margin: 6px 0 0; }
+.pq-ping .p4-done-sub { margin: 6px 0 20px; max-width: 300px; font-size: 15px; line-height: 21px; color: var(--p2-muted); }
+
+/* ─── Spot Pinged: same animation, readable on both maps ─── */
+.pq-ping .p4-celebrate { padding-top: 168px; }
+.pq-ping .p4-celebrate .ping-ring { border-color: var(--p4-ring); border-width: 2px; }
+.pq-ping .p4-celebrate-text {
+  text-align: center; padding: 12px 20px; border-radius: 18px;
+  background: var(--p2-sheet); border: 1px solid var(--p2-line); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+}
+html:not(.dark) .pq-ping .p4-celebrate-text { box-shadow: 0 10px 28px rgba(15, 32, 60, 0.16); }
+.pq-ping .p4-celebrate-title { margin: 0; font-size: 24px; line-height: 30px; font-weight: 800; letter-spacing: -0.02em; color: var(--p2-text); }
+.pq-ping .p4-celebrate-sub { margin: 2px 0 0; font-size: 14px; line-height: 19px; font-weight: 500; color: var(--p2-muted); }
+
+/* ─── Reminders: running move reminder and custom picker ─── */
+.pq-ping .p4-timer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pq-ping .p4-timer-chip {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 14px;
+  font-size: 15px; font-weight: 650; color: var(--p2-accent-text); background: var(--p2-accent-tint); border: 1px solid var(--p2-accent-soft);
+}
+.pq-ping .p4-timer .p2-secondary { background: var(--p2-sheet); }
+.pq-ping .p4-custom-rem { display: grid; gap: 12px; }
+.pq-ping .p4-field { display: grid; gap: 6px; }
+.pq-ping .p4-field-label { font-size: 13.5px; line-height: 18px; font-weight: 600; color: var(--p2-muted); }
+.pq-ping .p4-custom-rem .p2-select, .pq-ping .p4-custom-rem .p2-ampm { background: var(--p2-sheet); border: 1px solid var(--p2-line-strong); }
+.pq-ping .p4-date input {
+  appearance: none; -webkit-appearance: none; width: 100%; min-height: 52px; padding: 0 14px; border: 0; background: transparent;
+  font: inherit; font-size: 17px; font-weight: 600; color: var(--p2-text); color-scheme: light;
+}
+html.dark .pq-ping .p4-date input { color-scheme: dark; }
+.pq-ping .p4-date input:focus-visible { outline: none; }
+.pq-ping .p4-compact { min-height: 44px; font-size: 15px; border-radius: 14px; padding: 0 12px; }
+.pq-ping .p4-custom-rem .p2-error { margin: 0; }
+
+/* ─── Leaving-now Ping: manage and claimed ─── */
+.pq-ping .p4-pin-icon { color: var(--p2-accent-text); background: var(--p2-accent-soft); }
+.pq-ping .p4-person {
+  display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px; border-radius: 16px; background: var(--p2-sheet);
+  border: 1px solid var(--p2-line);
+}
+.pq-ping .p4-avatar {
+  display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 14px;
+  font-size: 19px; font-weight: 750; color: #fff; background-image: linear-gradient(180deg, var(--p2-grad-top) 0%, var(--p2-grad-bot) 100%);
+}
+.pq-ping .p4-person-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pq-ping .p4-person-name { font-size: 16px; line-height: 21px; font-weight: 700; color: var(--p2-text); }
+.pq-ping .p4-person-sub { font-size: 13.5px; line-height: 18px; color: var(--p2-muted); }
+.pq-ping .p4-eta { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; flex: 0 0 auto; }
+.pq-ping .p4-eta-label { font-size: 12.5px; line-height: 16px; color: var(--p2-subtle); }
+.pq-ping .p4-eta-value { font-size: 16px; line-height: 21px; font-weight: 700; color: var(--p2-accent-text); white-space: nowrap; }
+.pq-ping .p4-danger-text { color: var(--p2-danger); background: var(--p2-sheet); }
+.pq-ping .p4-reasons { margin-top: 14px; border-radius: 16px; background: var(--p2-sheet); border: 1px solid var(--p2-line); }
+.pq-ping .p4-reason-list { display: grid; gap: 8px; margin-top: 12px; }
+.pq-ping .p4-reason {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 52px; padding: 0 14px;
+  border-radius: 14px; border: 1.5px solid color-mix(in srgb, var(--p2-danger) 40%, transparent); background: var(--p2-danger-soft);
+  font: inherit; font-size: 15.5px; font-weight: 650; text-align: left; color: var(--p2-danger); cursor: pointer;
+}
+.pq-ping .p4-reason .p2-chev { color: inherit; }
+.pq-ping .p4-reason:disabled { cursor: default; }
+.pq-ping .p4-reasons-back { margin-top: 6px; }
+
+/* Spanish and 360px: keep the two share buttons on one line */
+.pq-ping .p3-share .p2-share-actions > button { padding: 0 10px; gap: 6px; white-space: nowrap; }
+
+/* Spanish: "Seguir compartiendo" / "Dejar de compartir" don't fit side by side, so the two
+   confirmation buttons stack (full width, still 44 px) instead of wrapping inside the button. */
+html[lang="es"] .pq-ping .p3-inline-confirm .p3-ic-actions { grid-template-columns: 1fr; gap: 8px; }
+.pq-ping .p3-ic-actions > button { white-space: nowrap; }
+.pq-ping .p4-person-name { overflow-wrap: anywhere; }
