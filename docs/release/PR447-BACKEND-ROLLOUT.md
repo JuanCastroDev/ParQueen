@@ -9,7 +9,7 @@ checked by `scripts/release-preflight/verify-new-triggers.mjs`.
 
 | Function | Trigger | Retry | Runs as | Needs |
 |---|---|---|---|---|
-| `openConversation`, `startRequest`, `submitReport` | callable, App Check, max 10 | – | `parqueen-user` | Firestore |
+| `openConversation`, `startRequest`, `submitReport`, `discoverPings` | callable, App Check, max 10 | – | `parqueen-user` | Firestore |
 | `recordConversationEvents` | `spots/{spotId}` written | yes | `parqueen-system-events` | Firestore, Eventarc |
 | `syncBlockAuthority` | `users/{userId}/private/social` written | yes | `parqueen-system-events` | Firestore, Eventarc |
 | `syncPublicProfile` | `users/{userId}` written | yes | `parqueen-system-events` | Firestore, Eventarc |
@@ -43,10 +43,10 @@ reviewed fleet. Check whether its separate handoff release ran.
 6. `node scripts/retire-private-root-fields.js` (dry run), then `--apply`, then `--verify`.
 7. `node scripts/backfill-block-restrictions.js` (dry run), then `--apply`.
 8. `node scripts/backfill-public-profiles.js` (dry run), then `--apply`.
-9. Release the apps.
-10. Later, once old clients are retired: switch off `legacyPeerUserReadAllowed`,
-    `legacyClientReportCreateAllowed`, `legacyClientChatCreateAllowed`,
-    `legacyClaimedPingListAllowed` in Rules, and `LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED`.
+9. Release the apps. They need `discoverPings` (step 5) and the `spots` indexes
+   (step 3): without them the map shows no other driver's Ping.
+10. Later, once old clients are retired: the launch configuration
+    (`LAUNCH-CONFIGURATION.md`).
 
 Steps 6 to 8 write live data and need separate approval. The two new scripts' command
 wrappers have never been run; their core functions are tested.
@@ -58,8 +58,14 @@ wrappers have never been run; their core functions are tested.
 | New `sendMessage`, old rules (after step 1) | Installed apps send as before. Pair chats with history are unchanged. | A pair chat with no history takes messages only while a live Ping connects the two. |
 | New rules, old functions | Installed apps keep their queries and writes. | Per-Ping eligibility only from step 1. Block restrictions are not written. Client reports are not screened. Drivers whose root record still holds private fields appear without a name. Admin user list unchanged. |
 | New functions, before the backfills | Installed apps keep working. | Drivers without a `publicProfiles` document would appear anonymous to the new app. Historical one-way blocks are not mirrored until step 7. |
-| Final, step 1 rules | Installed and new apps both work. | A blocked driver can still list the other's available Ping. Old apps can scan without sending consent and file direct reports (limited, unverified evidence). |
-| Final, step 2 rules | New apps only. | The listing limit for available Pings remains. |
+| Final, transition rules | Installed and new apps both work. | An old or modified client can still list a blocked driver's open Ping. Old apps can scan without sending consent and file direct reports (limited, unverified evidence). |
+| Launch configuration | New apps only. | Open Pings are served only by `discoverPings`, which leaves out blocked pairs. |
+
+`discoverPings` costs more reads than the old listener, mostly from polling every
+30 seconds. Measured in the emulator (`functions/discoverPings.integration.test.js`),
+six geohash ranges, 10-minute session, three changes: 0 open Pings 9 -> 210 reads,
+10 Pings 19 -> 398, 50 Pings 59 -> 1238, plus 21 invocations each. Spending on this
+is a founder decision.
 
 Installed apps after release: a new pair chat stops accepting messages when its Ping
 completes or ends (their generic send error); a direct report needs a chat both drivers

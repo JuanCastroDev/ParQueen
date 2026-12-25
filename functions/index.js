@@ -56,6 +56,7 @@ const { submitReportHandler, anonymizeReporter, screenClientReport } = require('
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
 const { discoverPingsHandler } = require('./discoverPings');
+const { legacyClientsSupported } = require('./clientStage');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
@@ -6577,10 +6578,9 @@ const SIGN_ANALYSIS_THINKING_BUDGET = 0;
 // PQ447-10. The permission question is asked and remembered by the app
 // (utils/aiPhotoConsent). The server can only check what a request says:
 // `aiConsent` is the app's assertion, not proof that a person was asked.
-// Installed clients built before it send the image alone, so STEP 1 accepts
-// that. STEP 2 is setting this to false, once those builds are retired.
+// Installed clients built before it send the image alone, so the transition
+// accepts that. The launch configuration does not (functions/clientStage.js).
 const SCAN_CONSENT_VERSION = 'google-ai-photo-v1';
-const LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED = true;
 
 function assertScanConsent(data, legacyAllowed) {
   const stated = Object.prototype.hasOwnProperty.call(data, 'aiConsent');
@@ -6784,7 +6784,7 @@ exports.analyzeSign = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");
     await assertProductAccess(request.auth.uid);
-    assertScanConsent(request.data || {}, _callableHooks.legacyScanAllowed ?? LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED);
+    assertScanConsent(request.data || {}, _callableHooks.legacyScanAllowed ?? legacyClientsSupported());
     const { imageBase64 } = request.data || {};
     if (typeof imageBase64 !== "string" || imageBase64.length === 0) {
       throw new HttpsError("invalid-argument", "imageBase64 is required.");
