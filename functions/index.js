@@ -6761,6 +6761,21 @@ function classifyGeminiError(fn, err) {
   throw new HttpsError(code, clientMessage);
 }
 
+// PQ447-10: "right now" means nothing without the time. The model is also told
+// what it does not know, so a holiday or suspension never turns into a YES.
+function signAnalysisPrompt(now) {
+  const nycNow = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', weekday: 'long', year: 'numeric', month: 'long',
+    day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(now);
+  return `You are a NYC parking expert. Analyze this parking sign image.
+Crucially, there may be MULTIPLE stacked signs on this pole. Read all of them carefully. Resolve any conflicting rules (e.g. temporary construction signs override permanent signs).
+The current date and time in New York City is ${nycNow}. Judge "right now" against it. You are not told which holidays or emergency suspensions apply: if the answer depends on one, report "CONDITIONAL".
+Report whether a driver may park at this spot right now: "YES" only if parking is clearly permitted, "NO" if clearly prohibited, and "CONDITIONAL" whenever the answer depends on the day or time, or the sign is ambiguous or only partly legible.
+Give restrictionStartsAt and restrictionEndsAt as ISO timestamps, or null when unknown or not applicable. Keep the explanation to one sentence and the advice short, e.g. "Move car by 4 PM".`;
+}
+exports._signAnalysisPrompt = signAnalysisPrompt;
+
 exports.analyzeSign = onCall(
   { secrets: [geminiApiKey], enforceAppCheck: false, serviceAccount: 'parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
   async (request) => {
@@ -6797,10 +6812,7 @@ exports.analyzeSign = onCall(
                 // The shape is enforced by SIGN_ANALYSIS_SCHEMA, so the prompt
                 // no longer restates it — it carries the reading rules and the
                 // conservative-status rule instead.
-                text: `You are a NYC parking expert. Analyze this parking sign image.
-Crucially, there may be MULTIPLE stacked signs on this pole. Read all of them carefully. Resolve any conflicting rules (e.g. temporary construction signs override permanent signs).
-Report whether a driver may park at this spot right now: "YES" only if parking is clearly permitted, "NO" if clearly prohibited, and "CONDITIONAL" whenever the answer depends on the day or time, or the sign is ambiguous or only partly legible.
-Give restrictionStartsAt and restrictionEndsAt as ISO timestamps, or null when unknown or not applicable. Keep the explanation to one sentence and the advice short, e.g. "Move car by 4 PM".`,
+                text: signAnalysisPrompt(new Date()),
               },
             ],
           },

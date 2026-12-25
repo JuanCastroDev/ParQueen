@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 const require = createRequire(import.meta.url);
 process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo', storageBucket: 'demo.appspot.com' });
 process.env.GCLOUD_PROJECT = 'demo';
-const { _parseSignAnalysis, _signAnalysisConfig } = require('./index.js');
+const { _parseSignAnalysis, _signAnalysisConfig, _signAnalysisPrompt } = require('./index.js');
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const INDEX_SRC = readFileSync(resolve(HERE, 'index.js'), 'utf-8');
@@ -225,5 +225,18 @@ describe('unrelated Gemini callables keep their own configuration', () => {
 
   it('keeps analyzeSign on the shared model constant', () => {
     expect(INDEX_SRC).toContain('const GEMINI_MODEL = "gemini-3.5-flash";');
+  });
+});
+
+describe('signAnalysisPrompt — the model is told when "now" is', () => {
+  it('states New York local date and time on both sides of the DST change', () => {
+    expect(_signAnalysisPrompt(new Date('2026-12-25T13:30:00Z'))).toMatch(/Friday, December 25, 2026 at 8:30\sAM EST/);
+    expect(_signAnalysisPrompt(new Date('2026-07-03T03:15:00Z'))).toMatch(/Thursday, July 2, 2026 at 11:15\sPM EDT/);
+  });
+
+  it('never lets an unknown holiday or suspension become a YES', () => {
+    const prompt = _signAnalysisPrompt(new Date('2026-12-25T13:30:00Z'));
+    expect(prompt).toContain('You are not told which holidays or emergency suspensions apply');
+    expect(prompt).toContain('report "CONDITIONAL"');
   });
 });
