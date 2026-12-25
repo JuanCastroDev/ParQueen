@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { cancelParkingTimer, scheduleParkingTimer } from '../../utils/localReminders';
 
 const STORAGE_KEY = 'pq_parking_timer';
 
@@ -93,13 +94,18 @@ export function useParkingTimer() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(t));
         onExpireRef.current = onExpire ? { key: timerKey(t), fn: onExpire } : null;
         showTimer(t);
+        // A closed app cannot run the timeout below, so on a phone the system holds the alert too.
+        if (Capacitor.isNativePlatform()) void scheduleParkingTimer(t.expiresAt);
     };
 
     /** Cancel. Removes the stored timer only if it is the one this instance shows (or this instance shows
      *  none, the existing explicit-clear behavior); a newer timer saved by another screen is left untouched. */
     const clearTimer = useCallback(() => {
         const own = timerRef.current;
-        if (!own || sameTimer(readStored(), own)) localStorage.removeItem(STORAGE_KEY);
+        if (!own || sameTimer(readStored(), own)) {
+            localStorage.removeItem(STORAGE_KEY);
+            if (Capacitor.isNativePlatform()) void cancelParkingTimer();
+        }
         onExpireRef.current = null;
         showTimer(null);
     }, [showTimer]);
@@ -112,6 +118,7 @@ export function useParkingTimer() {
         const own = timerRef.current;
         if (own) cancelledTimers.add(timerKey(own));
         localStorage.removeItem(STORAGE_KEY);
+        if (Capacitor.isNativePlatform()) void cancelParkingTimer();
         onExpireRef.current = null;
         showTimer(null);
         if (typeof window !== 'undefined') window.dispatchEvent(new Event(CANCEL_EVENT));

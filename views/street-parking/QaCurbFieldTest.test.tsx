@@ -107,6 +107,9 @@ describe('QA curb field test panel', () => {
     });
     await act(async () => { buttonLabeled(renderer!, 'Test curb here')!.props.onClick(); });
     await act(async () => { buttonLabeled(renderer!, 'Northeast')!.props.onClick(); });
+    // Choosing a curb only highlights it: nothing is sent until Confirm.
+    expect(calls).toEqual([undefined]);
+    await act(async () => { renderer!.root.findByProps({ 'data-curb-action': 'confirm' }).props.onClick(); });
 
     const text = textOf(renderer!);
     expect(calls).toEqual([undefined, confirmation.curbs[1].token]);
@@ -138,7 +141,7 @@ describe('QA curb field test panel', () => {
       );
     });
     await act(async () => { buttonLabeled(renderer!, 'Test curb here')!.props.onClick(); });
-    await act(async () => { buttonLabeled(renderer!, 'Cancel')!.props.onClick(); });
+    await act(async () => { renderer!.root.findByProps({ 'data-curb-action': 'cancel' }).props.onClick(); });
     expect(textOf(renderer!)).toContain('Fail-closed: cancelled');
     expect(resolve).toHaveBeenCalledTimes(1);
 

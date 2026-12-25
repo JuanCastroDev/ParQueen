@@ -99,6 +99,8 @@ function Harness({
   return null;
 }
 
+import { t } from '../../i18n';
+
 describe('useInterestFlow handleCommitToHeading', () => {
   beforeEach(() => {
     commitClaimToHeading.mockReset();
@@ -130,10 +132,12 @@ describe('useInterestFlow handleCommitToHeading', () => {
     await act(async () => { await rejected.getFlow().handleCommitToHeading(); });
     expect(rejected.activeRouteDestinationRef.current).toBeNull();
     expect(updateDoc).not.toHaveBeenCalled();
+    expect(rejected.getFlow().interestError).toBe(t('finder.err_heading_ended'));
 
     commitClaimToHeading.mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'permission-denied' }));
     const thrown = mount();
     await act(async () => { await thrown.getFlow().handleCommitToHeading(); });
     expect(thrown.activeRouteDestinationRef.current).toBeNull();
+    expect(thrown.getFlow().interestError).toBe(t('finder.err_heading'));
   });
 });

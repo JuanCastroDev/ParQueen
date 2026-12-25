@@ -392,7 +392,7 @@ describe('handoff reachability contract', () => {
   it('anchors the handoff action card directly above the nav instead of floating mid-map', () => {
     const mobile = css.slice(css.indexOf('@media (max-width: 767px)'), css.indexOf('.mobile-primary-nav-ping {'));
     expect(mobile).toMatch(/\.mobile-map-controls \.handoff-action-card\s*\{[^}]*position:\s*fixed/);
-    expect(mobile).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 14px\)/);
+    expect(mobile).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 28px\)/);
     expect(mobile).toMatch(/right:\s*max\(82px,/);
     expect(mobile).toMatch(/pointer-events:\s*auto/);
     expect(mobile).not.toMatch(/orientation:\s*landscape/);

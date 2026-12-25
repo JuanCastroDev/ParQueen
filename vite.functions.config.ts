@@ -54,6 +54,10 @@ export default defineConfig({
       'functions/parkingCallableDeletionFence.test.js',
       // S7 PR-A (t721u): D5a revoke suspension, DR-2 finder-cancel notice, Q8 admin guard.
       'functions/s7PrAServerSecurity.integration.test.js',
+      'functions/blockAuthority.integration.test.js',
+      'functions/submitReport.integration.test.js',
+      'functions/publicProfile.integration.test.js',
+      'functions/pushDelivery.integration.test.js',
     ],
     testTimeout: 120000,
     hookTimeout: 120000,

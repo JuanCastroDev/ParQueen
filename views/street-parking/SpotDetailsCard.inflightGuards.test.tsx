@@ -123,16 +123,16 @@ describe('SpotDetailsCard in-flight claim and arrive controls', () => {
 
   it('disables the immediate claim button and marks it busy while claiming', () => {
     const idle = mount(liveAvailable);
-    const idleClaim = buttonWithText(idle, t('claim_flow.im_heading_there'));
+    const idleClaim = buttonWithText(idle, t('finder.claim'));
     expect(idleClaim.props.disabled).toBe(false);
     expect(idleClaim.props['aria-busy']).toBe(false);
     act(() => idle.unmount());
 
     const busy = mount(liveAvailable, { claiming: true });
-    const busyClaim = buttonWithText(busy, t('claim_flow.confirming_claim'));
+    const busyClaim = buttonWithText(busy, t('finder.claiming'));
     expect(busyClaim.props.disabled).toBe(true);
     expect(busyClaim.props['aria-busy']).toBe(true);
-    expect(buttonWithText(busy, t('claim_flow.im_heading_there'))).toBeUndefined();
+    expect(buttonWithText(busy, t('finder.claim'))).toBeUndefined();
     // The branded inline loader, never a generic spinner (docs/LOADING_STATES.md).
     expect(busyClaim.findAll((node) => node.props?.['data-pq-loader'] === 'inline')).toHaveLength(1);
     expect(busyClaim.findAll((node) => String(node.props?.className ?? '').includes('animate-spin'))).toHaveLength(0);
@@ -141,16 +141,16 @@ describe('SpotDetailsCard in-flight claim and arrive controls', () => {
 
   it('disables the scheduled claim button and marks it busy while claiming', () => {
     const busy = mount(scheduledAvailable, { claiming: true });
-    const claim = buttonWithText(busy, t('claim_flow.confirming_claim'));
+    const claim = buttonWithText(busy, t('finder.reserving'));
     expect(claim.props.disabled).toBe(true);
     expect(claim.props['aria-busy']).toBe(true);
-    expect(buttonWithText(busy, 'Claim for')).toBeUndefined();
+    expect(buttonWithText(busy, t('finder.reserve'))).toBeUndefined();
     act(() => busy.unmount());
   });
 
   it('disables commit-to-heading and marks it busy while claiming', () => {
     const busy = mount(myScheduledClaim, { claiming: true });
-    const commit = buttonWithText(busy, t('scheduled_claim.im_heading_there'));
+    const commit = buttonWithText(busy, t('finder.starting'));
     expect(commit.props.disabled).toBe(true);
     expect(commit.props['aria-busy']).toBe(true);
     act(() => busy.unmount());
@@ -182,10 +182,10 @@ describe('SpotDetailsCard in-flight claim and arrive controls', () => {
 
   it('still disables cancel and marks it busy while a cancel is in flight', () => {
     const busy = mount(myScheduledClaim, { cancelingClaim: true });
-    const cancel = buttonWithText(busy, t('claim_flow.canceling'));
+    const cancel = buttonWithText(busy, t('finder.cancel_busy'));
     expect(cancel.props.disabled).toBe(true);
     expect(cancel.props['aria-busy']).toBe(true);
-    const commit = buttonWithText(busy, t('scheduled_claim.im_heading_there'));
+    const commit = buttonWithText(busy, t('finder.start_heading'));
     expect(commit.props.disabled).toBe(true);
     expect(commit.props['aria-busy']).toBe(false);
     act(() => busy.unmount());
@@ -193,7 +193,7 @@ describe('SpotDetailsCard in-flight claim and arrive controls', () => {
 
   it('disables cancel while a claim or arrival is in flight without swapping in the canceling label', () => {
     const claiming = mount(myScheduledClaim, { claiming: true });
-    const claimCancel = buttonWithText(claiming, t('scheduled_claim.cancel'));
+    const claimCancel = buttonWithText(claiming, t('finder.cancel_claim'));
     expect(claimCancel.props.disabled).toBe(true);
     expect(claimCancel.props['aria-busy']).toBe(false);
     act(() => claiming.unmount());

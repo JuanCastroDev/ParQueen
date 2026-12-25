@@ -1,5 +1,5 @@
 import { doc, runTransaction, Timestamp } from 'firebase/firestore';
-import { buildHeadingUpdate, decideCommitToHeading } from '../../utils/commitToHeadingDecision';
+import { buildHeadingUpdate, decideCommitToHeading, headingDeadlineMs } from '../../utils/commitToHeadingDecision';
 
 type Firestore = any;
 
@@ -19,6 +19,8 @@ export interface CommitClaimToHeadingParams {
  * Aborts with no write unless this user still holds an interested claim in
  * claimState 'committed'. Already heading is success and does not rewrite
  * ETA or expiry, so a second device cannot stack a second heading write.
+ * Heading early keeps the promised hold: the deadline is the later of the
+ * drive window and the scheduled auto-release, capped at the Ping's expiry.
  * If auto-release already cleared the claimer, the result is 'rejected' and
  * the Ping is left as the scheduler wrote it.
  *
@@ -34,13 +36,13 @@ export async function commitClaimToHeading(
   return runTransaction(db, async (tx) => {
     const snap = await tx.get(spotRef);
     if (!snap.exists()) return 'rejected';
-    const decision = decideCommitToHeading(snap.data() as Record<string, any>, uid);
+    const spot = snap.data() as Record<string, any>;
+    const decision = decideCommitToHeading(spot, uid);
     if (decision !== 'commit') return decision;
-    const at = nowMs ?? Date.now();
-    tx.update(spotRef, buildHeadingUpdate(
-      etaMinutes,
-      Timestamp.fromMillis(at + claimMinutes * 60_000),
-    ));
+    // Read inside the transaction, so an owner's "Leave now" that landed first counts.
+    const deadlineMs = headingDeadlineMs(spot, nowMs ?? Date.now(), claimMinutes);
+    if (deadlineMs === null) return 'rejected';
+    tx.update(spotRef, buildHeadingUpdate(etaMinutes, Timestamp.fromMillis(deadlineMs)));
     return 'committed';
   });
 }

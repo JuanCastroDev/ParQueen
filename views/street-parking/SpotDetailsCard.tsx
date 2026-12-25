@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
-import { MessageSquare, MapPin, Clock, Navigation } from 'lucide-react';
+import { MessageSquare, MapPin, Clock } from 'lucide-react';
 import { MapItem } from './types';
 import { t, useLang } from '../../i18n';
-import { InlineLoader } from '../../components/LoadingScreen';
-import { getDistance, formatTimeLeft } from './utils';
+import { formatTimeLeft } from './utils';
 import { getVehicleHex, VehicleIcon } from '../../utils/vehicleIcon';
 import { getTierForTitle, TIER_VISUALS } from '../../utils/crowns';
 import { CrownBadge } from '../../utils/CrownBadge';
 import { derivePingLifecycle, timestampToMillis } from '../../utils/pingLifecycle';
-import { ArrivalGpsConfirm } from './ArrivalGpsConfirm';
+import { AvailableDetails, ClaimedByOther, OnTheWay, ReservedSpot } from './finder/DriverSheets';
 import type { ArrivalLocationReading } from './arrivalLocation';
 
 // QUICK_REPLIES moved inside SpotDetailsCardInner so they re-resolve on language change
@@ -85,22 +84,11 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     arrivalLocationRetrying = false, arrivalNowMs, maxEtaMinutes, manageMode = false, nowMs = Date.now(),
 }) => {
     useLang();
-    const claimerCancelReasons = [
-        { key: 'found_other', label: t('claim_flow.cancel_reason_found_other'), value: 'Found parking elsewhere' },
-        { key: 'traffic',     label: t('claim_flow.cancel_reason_traffic'),     value: 'Traffic is too heavy' },
-        { key: 'changed',     label: t('claim_flow.cancel_reason_changed_mind'), value: 'Changed my mind' },
-    ];
     const finderCancelReasons = [
         { key: 'cant_wait',  label: t('claim_flow.cancel_reason_cant_wait'), value: "Can't wait anymore" },
         { key: 'spot_gone',  label: t('claim_flow.cancel_reason_spot_gone'), value: 'Spot no longer available' },
     ];
-    const [showClaimerReasons, setShowClaimerReasons] = useState(false);
     const [showFinderReasons, setShowFinderReasons] = useState(false);
-    const distanceVal = userLocation ? getDistance(userLocation[1], userLocation[0], selectedItem.lat, selectedItem.lng) : null;
-    const distanceText = distanceVal
-        ? (distanceVal * 0.621371 < 0.1 ? `${Math.round(distanceVal * 1000 * 1.09361)} yd` : `${(distanceVal * 0.621371).toFixed(1)} mi`)
-        : '';
-
     const departureMs = timestampToMillis(selectedItem.reportedAt);
     const departureDate = departureMs ? new Date(departureMs) : null;
     const lifecycle = derivePingLifecycle(selectedItem, nowMs, user?.id);
@@ -139,210 +127,30 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     const finderName = selectedItem.finderName || 'Driver';
     const finderInitial = finderName.charAt(0).toUpperCase();
 
-    // Status badge config
-    const badgeConfig = state === 'my_claim'
-        ? { label: t('spot_details.badge_en_route'), color: 'text-[var(--color-accent)] bg-blue-500/10 border-blue-500/20' }
-        : spotStatus === 'available' && isScheduled
-        ? { label: t('spot_details.badge_soon'), color: 'text-[var(--color-warning)] bg-yellow-500/10 border-yellow-500/20' }
-        : spotStatus === 'available'
-        ? { label: t('spot_details.badge_free'), color: 'text-[var(--color-success)] bg-green-500/10 border-green-500/20' }
-        : { label: t('spot_details.badge_reserved'), color: 'text-[var(--color-warning)] bg-amber-500/10 border-amber-500/20' };
+    // The driver's side lives in ./finder. Keys reset local confirm steps when the Ping changes.
+    const claimerProps = {
+        spot: selectedItem, userLocation, disabled: handoffWriteInFlight, canceling: cancelingClaim,
+        error: interestError, onMessageUser, onCancel: onCancelByClaimer,
+    };
 
-    // Claimer heading to spot — finder's vehicle is the hero
     if (state === 'my_claim') {
         return (
-            <div>
-                {/* Header */}
-                <p className="text-[10px] font-semibold text-[var(--color-info)] uppercase tracking-widest text-center mb-1">{t('spot_details.on_your_way')}</p>
-                <p className="text-[18px] font-bold text-[var(--color-text)] text-center mb-1 leading-snug">{t('spot_details.heading_title')}</p>
-                <p className="text-[12px] text-[var(--color-text-secondary)] text-center mb-5 px-2 leading-relaxed">{t('spot_details.heading_subtitle')}</p>
-
-                {/* Finder card */}
-                <div className="flex items-center gap-3 bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl px-4 py-3.5 mb-4">
-                    <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 text-white font-bold text-lg"
-                        style={{ background: 'linear-gradient(135deg, var(--color-brand), var(--color-brand-2))' }}>
-                        {finderInitial}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                        <p className="text-[15px] font-bold text-[var(--color-text)] truncate">{finderName}</p>
-                        {selectedItem.finderTitle ? (() => {
-                            const ft = getTierForTitle(selectedItem.finderTitle);
-                            return (
-                                <div className="flex items-center gap-1 mt-0.5">
-                                    <CrownBadge tier={ft} size={11} />
-                                    <span className="text-[11px] font-semibold" style={{ color: TIER_VISUALS[ft].textColor }}>{selectedItem.finderTitle}</span>
-                                </div>
-                            );
-                        })() : (
-                            <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-400/20 text-[10px] font-semibold text-[var(--color-info)]">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8] shrink-0" />
-                                Trusted Driver
-                            </span>
-                        )}
-                    </div>
-                </div>
-
-                {/* Vehicle — what to look out for */}
-                {hasVehicle && (
-                    <>
-                        <p className="text-[10px] font-semibold text-[var(--color-text-secondary)] uppercase tracking-widest mb-2">{t('claim_flow.look_out_for')}</p>
-                        <div className="flex items-center gap-4 bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl px-4 py-3.5 mb-5">
-                            <div className="w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border border-white/10"
-                                style={{ background: vehicleHex + '33' }}>
-                                <VehicleIcon type={vehicleType} color={vehicleColor} size={24} />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-[15px] font-bold text-[var(--color-text)] truncate">
-                                    {[vehicleColor, vehicleBrand].filter(Boolean).join(' · ') || vehicleType}
-                                </p>
-                                {vehicleType && (vehicleColor || vehicleBrand) && (
-                                    <p className="text-[12px] text-[var(--color-text-secondary)]">{vehicleType}</p>
-                                )}
-                            </div>
-                        </div>
-                    </>
-                )}
-
-                {interestError && <p className="text-[var(--color-danger)] text-xs mb-2 text-center">{interestError}</p>}
-
-                {showClaimerReasons ? (
-                    <div>
-                        <p className="text-[11px] font-bold text-[var(--color-text-secondary)] uppercase tracking-widest text-center mb-3">{t('claim_flow.why_canceling')}</p>
-                        <div className="space-y-2 mb-2">
-                            {claimerCancelReasons.map(({ key, label, value }) => (
-                                <button key={key} onClick={() => onCancelByClaimer(value)} disabled={handoffWriteInFlight}
-                                    aria-busy={cancelingClaim}
-                                    className="w-full py-3 px-4 rounded-2xl text-sm font-semibold border border-[var(--color-border)] bg-white/5 hover:bg-white/10 transition-all active:scale-95 text-[var(--color-text)] text-left disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100">
-                                    {cancelingClaim ? t('claim_flow.canceling') : label}
-                                </button>
-                            ))}
-                        </div>
-                        <button onClick={() => setShowClaimerReasons(false)}
-                            className="w-full py-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:text-[var(--color-text)] transition-all">
-                            ← {t('ping_modal.back')}
-                        </button>
-                    </div>
-                ) : (
-                    <>
-                        <div className="grid grid-cols-2 gap-2 mb-2">
-                            <button onClick={() => setShowClaimerReasons(true)} disabled={handoffWriteInFlight}
-                                className="flex items-center justify-center gap-2 py-3.5 rounded-2xl border border-red-500/30 hover:bg-red-500/10 text-[var(--color-danger)] font-semibold text-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100">
-                                {t('claim_flow.cancel')}
-                            </button>
-                            <button onClick={() => onMessageUser(selectedItem.finderId, `Spot pinged by ${finderName}`, selectedItem.id)}
-                                className="flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-[var(--color-card)] border border-[var(--color-border)] hover:bg-white/10 text-[var(--color-text)] font-semibold text-sm transition-all active:scale-95">
-                                <MessageSquare size={15} />
-                                {t('claim_flow.message')}
-                            </button>
-                        </div>
-                        {arrivalLocation ? (
-                            <ArrivalGpsConfirm
-                                spotId={selectedItem.id}
-                                spot={{ lat: selectedItem.lat, lng: selectedItem.lng }}
-                                reading={arrivalLocation}
-                                nowMs={arrivalNowMs}
-                                arriving={arriving}
-                                handoffWriteInFlight={handoffWriteInFlight}
-                                retrying={arrivalLocationRetrying}
-                                onArrival={onArrival}
-                                onRetry={onRetryArrivalLocation}
-                            />
-                        ) : (
-                            <button onClick={onArrival} disabled={!isWithinArrivalRange || handoffWriteInFlight}
-                                aria-busy={arriving}
-                                className="w-full font-bold py-4 rounded-2xl transition-all text-sm active:scale-95 text-white disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 flex items-center justify-center gap-2"
-                                style={{ background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
-                                {isWithinArrivalRange ? t('claim_flow.ive_arrived') : (distanceText ? t('claim_flow.dist_away', { dist: distanceText }) : t('claim_flow.get_closer'))}
-                            </button>
-                        )}
-                    </>
-                )}
-            </div>
+            <OnTheWay
+                key={selectedItem.id}
+                {...claimerProps}
+                arriving={arriving}
+                isWithinArrivalRange={isWithinArrivalRange}
+                arrivalLocation={arrivalLocation}
+                arrivalLocationRetrying={arrivalLocationRetrying}
+                arrivalNowMs={arrivalNowMs}
+                onRetryArrivalLocation={onRetryArrivalLocation}
+                onArrival={onArrival}
+            />
         );
     }
 
-    // Claimer committed to a scheduled Ping — not heading there yet
     if (state === 'my_scheduled_claim') {
-        const ownerLeaving = !!selectedItem.ownerLeavingNow;
-        return (
-            <div>
-                <p className="text-[10px] font-semibold text-[var(--color-info)] uppercase tracking-widest text-center mb-1">
-                    {t('scheduled_claim.eyebrow')}
-                </p>
-                <p className="text-[18px] font-bold text-[var(--color-text)] text-center mb-1 leading-snug">
-                    {t('scheduled_claim.title')}
-                </p>
-
-                {ownerLeaving ? (
-                    <p className="text-[13px] font-semibold text-[var(--color-warning)] text-center mb-4 px-2 leading-snug">
-                        {t('scheduled_claim.owner_leaving_now', { name: finderName })}
-                    </p>
-                ) : (
-                    <p className="text-[12px] text-[var(--color-text-secondary)] text-center mb-4 px-2 leading-relaxed">
-                        {departureText ? t('scheduled_claim.opens_at', { time: departureText }) : ''}
-                    </p>
-                )}
-
-                {/* Finder card */}
-                <div className="flex items-center gap-3 bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl px-4 py-3.5 mb-4">
-                    <div className="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 text-white font-bold text-lg"
-                        style={{ background: 'linear-gradient(135deg, var(--color-brand), var(--color-brand-2))' }}>
-                        {finderInitial}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                        <p className="text-[15px] font-bold text-[var(--color-text)] truncate">{finderName}</p>
-                        {selectedItem.finderTitle ? (() => {
-                            const ft = getTierForTitle(selectedItem.finderTitle);
-                            return (
-                                <div className="flex items-center gap-1 mt-0.5">
-                                    <CrownBadge tier={ft} size={11} />
-                                    <span className="text-[11px] font-semibold" style={{ color: TIER_VISUALS[ft].textColor }}>{selectedItem.finderTitle}</span>
-                                </div>
-                            );
-                        })() : (
-                            <span className="inline-flex items-center gap-1 mt-0.5 px-2 py-0.5 rounded-full bg-blue-500/10 border border-blue-400/20 text-[10px] font-semibold text-[var(--color-info)]">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#38bdf8] shrink-0" />
-                                Trusted Driver
-                            </span>
-                        )}
-                    </div>
-                    {!ownerLeaving && departureText && (
-                        <div className="text-right shrink-0">
-                            <p className="text-[9px] font-bold text-[var(--color-text-secondary)] uppercase tracking-wide mb-0.5">{t('spot_details.leaving_at', { time: '' }).trim()}</p>
-                            <p className="text-[13px] font-bold text-[var(--color-warning)]">{departureText}</p>
-                        </div>
-                    )}
-                </div>
-
-                {!ownerLeaving && (
-                    <p className="text-[11px] text-[var(--color-text-secondary)] text-center mb-4 px-2">
-                        {t('scheduled_claim.when_ready')}
-                    </p>
-                )}
-
-                {interestError && <p className="text-[var(--color-danger)] text-xs mb-2 text-center">{interestError}</p>}
-
-                <div className="grid grid-cols-2 gap-2 mb-2">
-                    <button onClick={() => onCancelByClaimer('Changed my mind')} disabled={handoffWriteInFlight}
-                        aria-busy={cancelingClaim}
-                        className="flex items-center justify-center gap-2 py-3.5 rounded-2xl border border-red-500/30 hover:bg-red-500/10 text-[var(--color-danger)] font-semibold text-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100">
-                        {cancelingClaim ? t('claim_flow.canceling') : t('scheduled_claim.cancel')}
-                    </button>
-                    <button onClick={() => onMessageUser(selectedItem.finderId, `Spot pinged by ${finderName}`, selectedItem.id)}
-                        className="flex items-center justify-center gap-2 py-3.5 rounded-2xl bg-[var(--color-card)] border border-[var(--color-border)] hover:bg-white/10 text-[var(--color-text)] font-semibold text-sm transition-all active:scale-95">
-                        <MessageSquare size={15} />
-                        {t('claim_flow.message')}
-                    </button>
-                </div>
-                <button onClick={onCommitToHeading} disabled={handoffWriteInFlight}
-                    aria-busy={claiming}
-                    className="w-full font-bold py-4 rounded-2xl transition-all text-sm active:scale-95 text-white flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
-                    style={{ background: ownerLeaving ? 'linear-gradient(90deg, #f59e0b, #d97706)' : 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
-                    <Navigation size={14} />
-                    {t('scheduled_claim.im_heading_there')}
-                </button>
-            </div>
-        );
+        return <ReservedSpot key={selectedItem.id} {...claimerProps} claiming={claiming} onStartHeading={onCommitToHeading} />;
     }
 
     // Owner view — someone committed to a scheduled Ping
@@ -390,6 +198,8 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
                         </div>
                     </div>
                 </div>
+
+                {interestError && <p role="alert" className="text-[var(--color-danger)] text-xs mb-2 text-center">{interestError}</p>}
 
                 <div className="flex flex-col gap-2">
                     <button onClick={() => onMessageUser(selectedItem.interestedUserId, `Scheduled claim by ${claimerName}`, selectedItem.id)}
@@ -519,88 +329,21 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
         );
     }
 
-    // Someone else's ping — no address, just enough to decide
     if (state === 'available') {
         return (
-            <div>
-                <p className="text-[11px] font-bold text-[var(--color-info)] uppercase tracking-widest text-center mb-4">{t('spot_details.available')}</p>
-
-                <div className="flex items-center gap-3 mb-4">
-                    <div className="w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 text-white font-bold text-xl"
-                        style={{ background: 'linear-gradient(135deg, var(--color-brand), var(--color-brand-2))' }}>
-                        {finderInitial}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                        <p className="text-lg font-extrabold text-[var(--color-text)] truncate">{finderName}</p>
-                        {selectedItem.finderTitle && (() => {
-                            const ft = getTierForTitle(selectedItem.finderTitle);
-                            return (
-                                <div className="flex items-center gap-1 mt-0.5">
-                                    <CrownBadge tier={ft} size={11} />
-                                    <span className="text-[11px] font-semibold" style={{ color: TIER_VISUALS[ft].textColor }}>{selectedItem.finderTitle}</span>
-                                </div>
-                            );
-                        })()}
-                    </div>
-                    <span className={`text-[10px] font-bold px-2 py-1 rounded-xl border shrink-0 ${badgeConfig.color}`}>
-                        {badgeConfig.label}
-                    </span>
-                </div>
-
-                <div className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] p-4 mb-4">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            <Clock size={14} className={isScheduled ? 'text-[var(--color-warning)] shrink-0' : 'text-[var(--color-success)] shrink-0'} />
-                            <span className="text-sm font-bold text-[var(--color-text)]">
-                                {isScheduled ? t('spot_details.leaving_at', { time: departureText }) : t('spot_details.leaving_now')}
-                            </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                            {distanceText && (
-                                <span className="text-sm font-bold text-[var(--color-text-secondary)]">{distanceText}</span>
-                            )}
-                            {!isScheduled && timeLeftMs > 0 && (
-                                <span className="text-xs text-[var(--color-text-secondary)]">{t('spot_details.expires_in', { time: formatTimeLeft(timeLeftMs) })}</span>
-                            )}
-                        </div>
-                    </div>
-                </div>
-
-                {interestError && <p className="text-[var(--color-danger)] text-xs mb-3 text-center">{interestError}</p>}
-
-                <div className="flex gap-2">
-                    <button onClick={() => onMessageUser(selectedItem.finderId, `Spot pinged by ${finderName}`)}
-                        aria-label={t('spot_details.message_finder')}
-                        className="bg-white/10 hover:bg-white/20 text-[var(--color-text)] p-3.5 rounded-2xl flex items-center justify-center transition-all shrink-0 active:scale-95">
-                        <MessageSquare size={16} />
-                    </button>
-                    {isScheduled ? (
-                        <button onClick={onScheduledClaim} disabled={handoffWriteInFlight}
-                            aria-busy={claiming}
-                            className="flex-1 font-bold py-3.5 rounded-2xl transition-all text-sm active:scale-95 text-white flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
-                            style={{ background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
-                            {claiming && <InlineLoader size={14} />}
-                            {claiming
-                                ? t('claim_flow.confirming_claim')
-                                : departureText ? t('claim_flow.claim_for_time', { time: departureText }) : t('claim_flow.claim_this_spot')}
-                        </button>
-                    ) : estDriveMinutes !== null && estDriveMinutes > maxEtaMinutes ? (
-                        <span className="flex-1 text-xs text-[var(--color-text-secondary)] self-center text-center">
-                            {t('claim_flow.too_far_drive', { min: estDriveMinutes })}
-                        </span>
-                    ) : (
-                        <button onClick={onHeadingThere} disabled={handoffWriteInFlight}
-                            aria-busy={claiming}
-                            className="flex-1 font-bold py-3.5 rounded-2xl transition-all text-sm active:scale-95 text-white flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
-                            style={{ background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' }}>
-                            {claiming
-                                ? <InlineLoader size={14} />
-                                : <Navigation size={14} />}
-                            {claiming ? t('claim_flow.confirming_claim') : t('claim_flow.im_heading_there')}
-                        </button>
-                    )}
-                </div>
-            </div>
+            <AvailableDetails
+                spot={selectedItem}
+                userLocation={userLocation}
+                nowMs={nowMs}
+                claiming={claiming}
+                disabled={handoffWriteInFlight}
+                estDriveMinutes={estDriveMinutes}
+                maxEtaMinutes={maxEtaMinutes}
+                error={interestError}
+                onClaim={onHeadingThere}
+                onReserve={onScheduledClaim}
+                onMessageUser={onMessageUser}
+            />
         );
     }
 
@@ -668,23 +411,5 @@ const SpotDetailsCardInner: React.FC<Omit<SpotDetailsCardProps, 'backLabel' | 'o
     }
 
     // Third party — spot is taken
-    return (
-        <div>
-            <div className="flex items-center gap-3 mb-4">
-                <div className="w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 text-white font-bold text-xl"
-                    style={{ background: 'linear-gradient(135deg, var(--color-brand), var(--color-brand-2))' }}>
-                    {finderInitial}
-                </div>
-                <div className="flex-1 min-w-0">
-                    <p className="text-lg font-extrabold text-[var(--color-text)] truncate">{finderName}</p>
-                    {selectedItem.finderTitle && (
-                        <p className="text-[11px] font-semibold text-[var(--color-info)] mt-0.5">{selectedItem.finderTitle}</p>
-                    )}
-                </div>
-            </div>
-            <span className="flex w-full text-xs font-bold text-[var(--color-warning)] justify-center px-2 py-3 bg-amber-500/10 rounded-2xl border border-amber-500/20">
-                {t('spot_details.someone_on_way')}
-            </span>
-        </div>
-    );
+    return <ClaimedByOther spot={selectedItem} />;
 };

@@ -191,7 +191,7 @@ describe('StreetParkingView canonical curb save contract', () => {
   });
 
   it('keeps the QA field test off the saved-car write path', () => {
-    const fieldTest = between('{streetIntelQaProbe && userLocation && (', 'title="Locate Me"');
+    const fieldTest = between('{streetIntelQaProbe && userLocation && (', "title={t('map.locate_me')}");
     expect(fieldTest).toContain('<QaCurbFieldTest');
     expect(fieldTest).toContain('requestCanonicalCurb(userLocation[1], userLocation[0], candidateToken, true, onStage)');
     expect(fieldTest).not.toContain('saveMySpot');

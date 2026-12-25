@@ -21,7 +21,8 @@ describe('parking timer integration contract', () => {
   it('keeps the existing management actions and the Sign Scanner contract', () => {
     expect(map).toContain('onClick={parkingTimer.clearTimer}');
     expect(map).toMatch(/parkingTimer\.startTimer\(/);
-    expect(scanner).toContain('const { startTimer, timer } = useParkingTimer();');
+    // Scanner reminders are independent phone notifications and never take over the parking timer.
+    expect(scanner).not.toContain('useParkingTimer');
   });
 });
 

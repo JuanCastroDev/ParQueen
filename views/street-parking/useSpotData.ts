@@ -6,6 +6,7 @@ import { getDistance, NYC_CENTER } from './utils';
 import { buildGeoQueryRanges } from './geoQuery';
 import { GeoRegionSubscription } from './geoRegionSubscription';
 import { filterVisibleSpots } from './filterVisibleSpots';
+import { isPingDiscoverable } from '../../utils/pingDiscovery';
 import { parsePersistedCount } from '../../utils/persistedCount';
 
 interface UseSpotDataOptions {
@@ -26,6 +27,8 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
     const [freeSpots, setFreeSpots] = useState<MapItem[]>([]);
     const [paidListings, setPaidListings] = useState<MapItem[]>([]);
     const [activeSpots, setActiveSpots] = useState<any[]>([]);
+    // False until the first snapshot: "no active spots" must never be shown for a feed that has not answered.
+    const [feedAnswered, setFeedAnswered] = useState(false);
     const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
         return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
     });
@@ -78,6 +81,7 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
                 const rawSpots = Array.from(merged.values());
                 const spots = filterVisibleSpots(rawSpots, userIdRef.current, blockedUsersRef.current, now);
                 setActiveSpots(spots);
+                setFeedAnswered(true);
 
                 const mappedFree: MapItem[] = spots.map(s => ({
                     id: s.id,
@@ -125,7 +129,8 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
                 let newSpotsCount = 0;
                 spots.forEach(s => {
                     const reportedTime = s.reportedAt?.toMillis() || 0;
-                    if (reportedTime > lastViewedTime && s.finderId !== userIdRef.current) {
+                    if (reportedTime > lastViewedTime
+                        && isPingDiscoverable(s, { viewerId: userIdRef.current, blockedUsers: blockedUsersRef.current }, now)) {
                         newSpotsCount++;
                     }
                 });
@@ -223,6 +228,7 @@ export function useSpotData({ userId, blockedUsers, searchCenter, showFree, show
         freeSpots,
         paidListings,
         activeSpots,
+        feedAnswered,
         radiusFilteredItems,
         pendingUpdatesCount,
         setPendingUpdatesCount,
