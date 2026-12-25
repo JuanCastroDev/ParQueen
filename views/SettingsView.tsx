@@ -121,7 +121,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
         notificationRuntime,
     );
     const locSummary = permissionState
-        ? getLocationSummaryState(permissionState, user?.sharePreciseLocation ?? true)
+        ? getLocationSummaryState(permissionState)
         : null;
     const blockedSummary = blockedUsersSummary(user?.blockedUsers?.length ?? 0);
 
@@ -203,7 +203,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             <RowBody
                                 icon={<Navigation size={17} />}
                                 title={t('settings.location')}
-                                detail={locSummary && <>{t(locSummary.permissionKey)}{locSummary.preciseKey && `${t('settings.location_summary_separator')}${t(locSummary.preciseKey)}`}</>}
+                                detail={locSummary && t(locSummary.permissionKey)}
                                 trailing={<Chevron />}
                             />
                         </button>

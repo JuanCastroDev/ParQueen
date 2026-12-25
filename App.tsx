@@ -1415,7 +1415,7 @@ export default function App() {
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
-        return <LocationSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
+        return <LocationSettingsView onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
       case AppView.LANGUAGE_SETTINGS:
         return <LanguageSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.BLOCKED_USERS:

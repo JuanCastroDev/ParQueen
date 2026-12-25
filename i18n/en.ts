@@ -869,8 +869,6 @@ const en: Record<string, string> = {
     'settings.push_handoffs_detail': 'Claim reminders and updates on a spot you’re sharing or claiming',
     'settings.push_cleaning': 'Street cleaning reminders',
     'settings.push_cleaning_detail': 'Before cleaning starts where you parked',
-    'settings.precise_location': 'Precise location',
-    'settings.precise_location_subtitle': 'Used for nearby spot detection',
     'settings.appearance_system': 'Match phone',
     'settings.appearance_light': 'Light',
     'settings.appearance_dark': 'Dark',
@@ -906,8 +904,6 @@ const en: Record<string, string> = {
     'settings.location_not_allowed': 'Not allowed',
     'settings.location_blocked': 'Blocked',
     'settings.location_services_off': 'Location services off',
-    'settings.precise_on': 'Precise on',
-    'settings.precise_off': 'Precise off',
     'settings.location_summary_separator': ' · ',
     'settings.appearance': 'Appearance',
     'settings.language': 'Language',
@@ -922,8 +918,6 @@ const en: Record<string, string> = {
     'settings.location_settings_title': 'Location',
     'settings.location_settings_back_aria': 'Back to Settings',
     'settings.location_access_section': 'LOCATION ACCESS',
-    'settings.location_preference_section': 'DETECTION PREFERENCE',
-    'settings.location_precise_description': 'Improves nearby Ping detection accuracy. This is a ParQueen preference, not your device\'s location accuracy setting.',
     'settings.location_enable': 'Enable location',
     'settings.location_open_settings': 'Open Settings',
     'settings.location_check_again': 'Check again',
@@ -1887,6 +1881,7 @@ const en: Record<string, string> = {
     'settings.logout_anyway': 'Log out anyway',
     'settings.logout_return': 'Return to my handoff',
     'settings.logout_stay': 'Stay logged in',
+    'settings.location_phone_decides': 'Your phone decides how precise your location is. ParQueen doesn’t change it.',
 };
 
 export default en;

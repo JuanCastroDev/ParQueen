@@ -323,7 +323,8 @@ describe('SettingsView — preferences', () => {
     });
 
     it('Location shows the permission summary only when the app knows it', () => {
-        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed · Precise on');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).not.toContain('Precise');
         expect(textOf(render({ permissionState: 'denied_requestable' }).rowNamed('Location'))).toContain('Not allowed');
         expect(textOf(render({}).rowNamed('Location'))).toBe('Location');
     });

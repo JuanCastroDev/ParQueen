@@ -37,7 +37,7 @@ const when = (ms: number, withDay: boolean): string => new Date(ms).toLocaleStri
 /** What the driver's own Pings are doing right now. A failed read says nothing rather than guessing. */
 async function readShared(uid: string): Promise<Shared> {
   const snap = await getDocs(query(collection(db, 'spots'), where('finderId', '==', uid), orderBy('reportedAt', 'desc'), limit(5)));
-  const spots = snap.docs.map(d => ({ ...(d.data() as Record<string, any>), id: d.id }));
+  const spots: Array<Record<string, any>> = snap.docs.map(d => ({ ...d.data(), id: d.id }));
   const incoming = spots.find(s => s.status === 'interested' && s.interestedUserId);
   const scheduled = spots.find(s => s.status === 'available' && s.pingMode === 'later' && timestampToMillis(s.reportedAt) > Date.now());
   return {

@@ -869,8 +869,6 @@ const es: Record<string, string> = {
     'settings.push_handoffs_detail': 'Recordatorios y novedades de un lugar que compartes o reclamaste',
     'settings.push_cleaning': 'Recordatorios de limpieza',
     'settings.push_cleaning_detail': 'Antes de que empiece la limpieza donde estacionaste',
-    'settings.precise_location': 'Ubicación precisa',
-    'settings.precise_location_subtitle': 'Usada para detectar lugares cercanos',
     'settings.appearance_system': 'Como el teléfono',
     'settings.appearance_light': 'Clara',
     'settings.appearance_dark': 'Oscura',
@@ -906,8 +904,6 @@ const es: Record<string, string> = {
     'settings.location_not_allowed': 'No permitida',
     'settings.location_blocked': 'Bloqueada',
     'settings.location_services_off': 'Servicios de ubicación desactivados',
-    'settings.precise_on': 'Precisión activada',
-    'settings.precise_off': 'Precisión desactivada',
     'settings.location_summary_separator': ' · ',
     'settings.appearance': 'Apariencia',
     'settings.language': 'Idioma',
@@ -922,8 +918,6 @@ const es: Record<string, string> = {
     'settings.location_settings_title': 'Ubicación',
     'settings.location_settings_back_aria': 'Volver a Configuración',
     'settings.location_access_section': 'ACCESO A UBICACIÓN',
-    'settings.location_preference_section': 'PREFERENCIA DE DETECCIÓN',
-    'settings.location_precise_description': 'Mejora la precisión en la detección de Pings cercanos. Esta es una preferencia de ParQueen, no la configuración de precisión de ubicación de tu dispositivo.',
     'settings.location_enable': 'Habilitar ubicación',
     'settings.location_open_settings': 'Abrir Configuración',
     'settings.location_check_again': 'Verificar de nuevo',
@@ -1887,6 +1881,7 @@ const es: Record<string, string> = {
     'settings.logout_anyway': 'Cerrar sesión de todos modos',
     'settings.logout_return': 'Volver a mi entrega',
     'settings.logout_stay': 'Seguir con la sesión',
+    'settings.location_phone_decides': 'Tu teléfono decide qué tan precisa es tu ubicación. ParQueen no la cambia.',
 };
 
 export default es;

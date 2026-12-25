@@ -52,39 +52,32 @@ describe('getNotificationsSummaryState', () => {
 });
 
 describe('getLocationSummaryState', () => {
-  it('granted + precise on: includes permission key and precise-on key', () => {
-    const s = getLocationSummaryState('granted', true);
-    expect(s.permissionKey).toBe('settings.location_allowed');
-    expect(s.preciseKey).toBe('settings.precise_on');
+  // The "Precise location" switch did nothing and was removed (Profile & Settings PR-01), so no summary mentions it.
+  it('granted: only the permission is summarised', () => {
+    expect(getLocationSummaryState('granted')).toEqual({ permissionKey: 'settings.location_allowed' });
   });
 
-  it('granted + precise off: includes permission key and precise-off key', () => {
-    const s = getLocationSummaryState('granted', false);
-    expect(s.permissionKey).toBe('settings.location_allowed');
-    expect(s.preciseKey).toBe('settings.precise_off');
-  });
-
-  it('not_determined: correct key, no preciseKey', () => {
-    const s = getLocationSummaryState('not_determined', true);
+  it('not_determined: correct key, permission only', () => {
+    const s = getLocationSummaryState('not_determined');
     expect(s.permissionKey).toBe('settings.location_not_enabled');
-    expect(s.preciseKey).toBeUndefined();
+    expect(Object.keys(s)).toEqual(['permissionKey']);
   });
 
-  it('permanently_blocked: correct key, no preciseKey', () => {
-    const s = getLocationSummaryState('permanently_blocked', true);
+  it('permanently_blocked: correct key, permission only', () => {
+    const s = getLocationSummaryState('permanently_blocked');
     expect(s.permissionKey).toBe('settings.location_blocked');
-    expect(s.preciseKey).toBeUndefined();
+    expect(Object.keys(s)).toEqual(['permissionKey']);
   });
 
-  it('denied_requestable: correct key, no preciseKey', () => {
-    const s = getLocationSummaryState('denied_requestable', false);
+  it('denied_requestable: correct key, permission only', () => {
+    const s = getLocationSummaryState('denied_requestable');
     expect(s.permissionKey).toBe('settings.location_not_allowed');
-    expect(s.preciseKey).toBeUndefined();
+    expect(Object.keys(s)).toEqual(['permissionKey']);
   });
 
-  it('services_disabled: correct key, no preciseKey', () => {
-    const s = getLocationSummaryState('services_disabled', false);
+  it('services_disabled: correct key, permission only', () => {
+    const s = getLocationSummaryState('services_disabled');
     expect(s.permissionKey).toBe('settings.location_services_off');
-    expect(s.preciseKey).toBeUndefined();
+    expect(Object.keys(s)).toEqual(['permissionKey']);
   });
 });
