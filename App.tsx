@@ -163,7 +163,12 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [authStartupTimedOut, setAuthStartupTimedOut] = useState(false);
-  const [themePreference, setThemePreference] = useThemePreference();
+  // Onboarding 2.0, its brand transition and the location prompt keep a night palette in light appearance too.
+  const [themePreference, setThemePreference] = useThemePreference(
+    (ONBOARDING_V2_ENABLED && currentView === AppView.ONBOARDING) || !!onboardingHandoff.tx
+    || currentView === AppView.LOCATION_PROMPT || previewLocation
+    || (previewOnboarding && !previewOnboardingAccount),
+  );
   const [activeChatContext, setActiveChatContext] = useState<{ userId: string; context: string } | null>(null);
   const [chatReturnSpotId, setChatReturnSpotId] = useState<string | null>(null);
   const [pushToast, setPushToast] = useState<{ title: string; body: string; intent: NotificationIntent } | null>(null);
