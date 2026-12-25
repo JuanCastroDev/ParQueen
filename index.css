@@ -2928,6 +2928,7 @@ a.pq-settings-row:hover { background: var(--color-overlay); }
   cursor: pointer;
 }
 .pq-mycar-intel-retry:disabled { opacity: 0.5; }
+:root:not(.dark) .pq-mycar-intel-retry { color: var(--color-brand); }
 
 .pq-curb-selector,
 .pq-curb-selector-fallback {
@@ -4234,6 +4235,12 @@ a.pq-settings-row:hover { background: var(--color-overlay); }
   background: var(--pq-elev-cta);
   border-color: var(--pq-elev-border-strong);
   box-shadow: var(--pq-elev-inset), var(--pq-elev-shadow), var(--pq-elev-glow);
+}
+/* The active-Ping card is navy by default; its text uses the theme colours, so light needs a light card. */
+:root:not(.dark) .pq-mycar-ping-active {
+  background: var(--color-card);
+  border-color: var(--color-border);
+  box-shadow: none;
 }
 :root:not(.dark) .pq-mycar-btn-ghost {
   color: var(--pq-elev-text);

@@ -416,3 +416,14 @@ describe('CurbSideCrossSection', () => {
     expect(choicesIn(renderer!)).toHaveLength(0);
   });
 });
+
+describe('curb step style scope', () => {
+  it('brings the .pq-ping scope its stylesheet needs wherever it is mounted', () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<CurbSideCrossSection confirmation={confirmation} onSelect={vi.fn()} onCancel={vi.fn()} loading={false} />);
+    });
+    expect((renderer.toJSON() as TestRenderer.ReactTestRendererJSON).props.className).toBe('pq-ping');
+    act(() => renderer.unmount());
+  });
+});

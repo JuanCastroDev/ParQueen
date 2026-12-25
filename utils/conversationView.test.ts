@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canStartNewRequest, conversationStatusKey, isConversationClosed } from './conversationView';
+import { splitEventsAtDaySeparator, canStartNewRequest, conversationStatusKey, isConversationClosed } from './conversationView';
 
 const NOW = 1_000_000;
 const ended = { kind: 'ping', driverId: 'me', state: 'ended', endReason: 'driver-cancelled', members: ['a', 'me'], participants: ['a', 'me'] };
@@ -22,5 +22,17 @@ describe('conversation view', () => {
     expect(conversationStatusKey({ participants: ['a', 'me'] })).toBeNull();
     expect(isConversationClosed({ participants: ['me'], members: ['a', 'me'] })).toBe(true);
     expect(isConversationClosed({ participants: ['a', 'me'], restrictedAt: 1 })).toBe(true);
+  });
+});
+
+describe('splitEventsAtDaySeparator', () => {
+  const at = new Date(2026, 11, 24, 10, 40);
+  const today = { id: 'a', kind: 'claimed', at: new Date(2026, 11, 24, 10, 39) };
+  const yesterday = { id: 'b', kind: 'claimed', at: new Date(2026, 11, 23, 23, 0) };
+  it('keeps a same-day event under the day separator and an older one above it', () => {
+    expect(splitEventsAtDaySeparator([yesterday, today], at, true)).toEqual({ above: [yesterday], below: [today] });
+  });
+  it('leaves events in place when no separator is drawn', () => {
+    expect(splitEventsAtDaySeparator([today], at, false)).toEqual({ above: [today], below: [] });
   });
 });

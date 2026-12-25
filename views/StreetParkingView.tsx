@@ -2726,7 +2726,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                 className="pq-mycar-nav"
                             >
                                 <Navigation size={14} />
-                                <span>Navigate</span>
+                                <span>{t('ping_flow.navigate')}</span>
                             </button>
                         </section>
 
@@ -2855,30 +2855,30 @@ export const MapView: React.FC<MapViewProps> = ({
                                 aria-pressed={cleaningAvailable && reminderEnabled}
                                 className={`pq-mycar-remind-tile${cleaningAvailable && reminderEnabled ? ' is-on' : ''}`}
                             >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">On</span>
+                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
                                 <div className="pq-mycar-remind-tile-icon">
                                     <Bell size={16} />
                                 </div>
-                                <span className="pq-mycar-remind-tile-label">Cleaning alert</span>
+                                <span className="pq-mycar-remind-tile-label">{t('my_car.tile_cleaning')}</span>
                             </button>
                             <button
                                 onClick={() => setShowRemindPanel(v => !v)}
                                 aria-expanded={showRemindPanel || !!parkingTimer.timer}
                                 className={`pq-mycar-remind-tile${parkingTimer.timer || showRemindPanel ? ' is-on' : ''}`}
                             >
-                                <span className="pq-mycar-remind-on" aria-hidden="true">On</span>
+                                <span className="pq-mycar-remind-on" aria-hidden="true">{t('settings.notif_on')}</span>
                                 <div className="pq-mycar-remind-tile-icon">
                                     <Clock size={16} />
                                 </div>
                                 <span className="pq-mycar-remind-tile-label">
-                                    {parkingTimer.timer ? <>{parkingTimer.minutesRemaining}m left</> : <>Move reminder</>}
+                                    {parkingTimer.timer ? t('my_car.tile_minutes_left', { min: parkingTimer.minutesRemaining }) : t('my_car.tile_move')}
                                 </span>
                             </button>
                         </div>
 
                         {cleaningAvailable && nextCleaningAt && reminderEnabled && (
                             <p className="pq-mycar-remind-note">
-                                We'll remind you <strong>1 hour before</strong> cleaning, and again at <strong>30 minutes before</strong> street cleaning starts
+                                {t('my_car.cleaning_reminder_note')}
                             </p>
                         )}
 
@@ -2914,7 +2914,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                                         value={reminderHour}
                                                         maxLength={2}
                                                         autoFocus
-                                                        className="w-7 bg-transparent text-sm font-semibold text-white text-center focus:outline-none"
+                                                        className="w-7 bg-transparent text-sm font-semibold text-[var(--color-text)] text-center focus:outline-none"
                                                         onFocus={(e) => e.target.select()}
                                                         onChange={(e) => {
                                                             const raw = e.target.value.replace(/\D/g, '');
@@ -2936,7 +2936,7 @@ export const MapView: React.FC<MapViewProps> = ({
                                                         placeholder="00"
                                                         value={reminderMinute}
                                                         maxLength={2}
-                                                        className="w-7 bg-transparent text-sm font-semibold text-white text-center focus:outline-none"
+                                                        className="w-7 bg-transparent text-sm font-semibold text-[var(--color-text)] text-center focus:outline-none"
                                                         onFocus={(e) => e.target.select()}
                                                         onChange={(e) => {
                                                             const raw = e.target.value.replace(/\D/g, '');

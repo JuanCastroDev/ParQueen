@@ -77,8 +77,11 @@ const challengeKey = (confirmation: SideConfirmation) => confirmation.curbs.map(
  * Confirm, and a new challenge remounts this step with nothing selected, so a
  * selection can never be confirmed against another challenge.
  */
+// ping.css is scoped to .pq-ping and this step also renders outside a Ping sheet (My Car), so it brings its own scope.
 export const CurbSideCrossSection: React.FC<Props> = props => (
-  <SideStep key={challengeKey(props.confirmation)} {...props} />
+  <div className="pq-ping">
+    <SideStep key={challengeKey(props.confirmation)} {...props} />
+  </div>
 );
 
 const SideStep: React.FC<Props> = ({
