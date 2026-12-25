@@ -54,10 +54,14 @@ let chatGetDocCalls: string[][] = [];
 let chatsOnNext: ((snap: any) => void) | null = null;
 let chatsUnsubCount = 0;
 
+let chatsOnError: ((err: unknown) => void) | null = null;
 interface MessagesSnapshotCall {
     constraints: any[];
     onNext: (snap: any) => void;
+    onError?: (err: unknown) => void;
 }
+// getDocFromServer answers: whether the server holds a message / which blocks it lists.
+let serverDoc: (path: string[]) => Promise<any> = async () => ({ exists: () => false, data: () => undefined });
 let messagesSnapshotCalls: MessagesSnapshotCall[] = [];
 let messagesUnsubCount = 0;
 
@@ -109,13 +113,15 @@ vi.mock('firebase/firestore', () => ({
             spotSnapshotCalls.push(call);
             return () => { call.unsubscribed = true; };
         }
-        const onNext = args[0];
+        // The view asks for metadata changes: (query, options, next, error).
+        const [onNext, onError] = typeof args[0] === 'function' ? args : args.slice(1);
         if (Array.isArray(q.__col) && q.__col.length === 1 && q.__col[0] === 'chats') {
             chatsOnNext = onNext;
+            chatsOnError = onError;
             return () => { chatsUnsubCount++; };
         }
         if (Array.isArray(q.__col) && q.__col.length === 3 && q.__col[0] === 'chats' && q.__col[2] === 'messages') {
-            messagesSnapshotCalls.push({ constraints: q.__constraints, onNext });
+            messagesSnapshotCalls.push({ constraints: q.__constraints, onNext, onError });
             return () => { messagesUnsubCount++; };
         }
         onNext({ docs: [] });
@@ -171,6 +177,8 @@ vi.mock('firebase/firestore', () => ({
         // 'pending' — the test resolves/rejects explicitly.
     }),
     writeBatch: () => ({ delete: () => {}, commit: async () => {} }),
+    getDocFromServer: (ref: any) => serverDoc(ref.__doc),
+    arrayUnion: (...values: unknown[]) => ({ __arrayUnion: values }),
     updateDoc: async () => {},
     serverTimestamp: () => ({ __serverTimestamp: true }),
 }));
@@ -318,6 +326,17 @@ function openConversationAt(renderer: TestRenderer.ReactTestRenderer, index: num
 function goBackToInbox(renderer: TestRenderer.ReactTestRenderer) {
     const btn = renderer.root.findAll(n => n.type === 'button' && n.props['aria-label'] === 'Back to inbox')[0];
     act(() => { btn.props.onClick(); });
+}
+
+function sendStates(renderer: TestRenderer.ReactTestRenderer): string[] {
+    return renderer.root.findAll(n => n.type === 'div' && n.props['data-send-state'] !== undefined)
+        .map(n => n.props['data-send-state']);
+}
+// Buttons under an unsent or unconfirmed message: an icon followed by the label.
+function clickSendAction(renderer: TestRenderer.ReactTestRenderer, key: string) {
+    const btn = renderer.root.findAll(n => n.type === 'button' && n.props.className === 'pq-send-action'
+        && [n.props.children].flat().includes(t(key)))[0];
+    btn.props.onClick();
 }
 
 function openDeleteConfirm(renderer: TestRenderer.ReactTestRenderer) {
@@ -689,7 +708,7 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         await typeAndSend(renderer, 'retry me');
-        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(1);
+        expect(sendStates(renderer)).toEqual(['unknown']);
 
         await act(async () => {
             renderer.update(React.createElement(MessagesView, {
@@ -708,6 +727,8 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         openFirstConversation(renderer);
 
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(0);
+        // F-06: signing out removed that account's unconfirmed send from the device.
+        expect(sendStates(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -1552,6 +1573,7 @@ describe('MessagesView — bounded message history pagination', () => {
 
 describe('MessagesView — critical-action failure reporting', () => {
     beforeEach(() => {
+        localStorage.clear();
         userDocCalls = [];
         chatsOnNext = null;
         chatsUnsubCount = 0;
@@ -1652,16 +1674,69 @@ describe('MessagesView — critical-action failure reporting', () => {
         act(() => renderer.unmount());
     });
 
-    it('user-facing failure behavior for sendMessage is unchanged: shows the existing toast, and the input keeps its text for retry', async () => {
+    it('a block left unconfirmed by an earlier visit keeps messaging paused and offers to check or repeat it', async () => {
+        localStorage.setItem('pq_messages_v1_me', JSON.stringify({ pendingBlocks: ['alice'] }));
+        const renderer = await renderInsideAConversation();
+        expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(1);
+
+        serverDoc = async () => ({ exists: () => true, data: () => ({ blockedUsers: ['alice'] }) });
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(0);
+        serverDoc = async () => ({ exists: () => false, data: () => undefined });
+        act(() => renderer.unmount());
+    });
+
+    it('a send with no answer is shown as unconfirmed, keeps its text, and is never called failed', async () => {
         callableImpl = async () => { throw Object.assign(new Error('internal'), { code: 'internal' }); };
         const renderer = await renderInsideAConversation();
 
         await typeAndSend(renderer, 'hello');
 
-        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed')).length).toBe(1);
-        // Unlike the success path (which clears inputText), a failure must not
-        // discard what the user typed — this is pre-existing behavior, unchanged.
+        expect(sendStates(renderer)).toEqual(['unknown']);
+        expect(messageBubbleTexts(renderer)).toEqual(['hello']);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(0);
+        // An offline callable says only "internal"; that word is never shown to the driver.
+        expect(renderer.root.findAll(n => typeof n.type === 'string' && [n.props.children].flat().includes('internal'))).toHaveLength(0);
+        expect(getMessageInput(renderer).props.value).toBe('');
+        act(() => renderer.unmount());
+    });
+
+    it('a refused send is marked not sent; Retry reuses the same message id and Edit returns the text', async () => {
+        callableImpl = async () => { throw Object.assign(new Error('nope'), { code: 'functions/permission-denied' }); };
+        const renderer = await renderInsideAConversation();
+        await typeAndSend(renderer, 'hello');
+        expect(sendStates(renderer)).toEqual(['failed']);
+
+        await act(async () => { clickSendAction(renderer, 'messages.retry'); await flush(); });
+        const ids = callableCalls.filter(c => c.name === 'sendMessage').map(c => c.payload.clientRequestId);
+        expect(ids).toHaveLength(2);
+        expect(ids[1]).toBe(ids[0]);
+
+        await act(async () => { clickSendAction(renderer, 'messages.edit'); await flush(); });
         expect(getMessageInput(renderer).props.value).toBe('hello');
+        expect(sendStates(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('Check again asks the server: held means sent, missing allows a retry, no answer stays unconfirmed', async () => {
+        callableImpl = async () => { throw Object.assign(new Error('timeout'), { code: 'functions/deadline-exceeded' }); };
+        const renderer = await renderInsideAConversation();
+        await typeAndSend(renderer, 'hello');
+        const id = callableCalls.find(c => c.name === 'sendMessage')!.payload.clientRequestId;
+
+        serverDoc = async () => { throw new Error('offline'); };
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(sendStates(renderer)).toEqual(['unknown']);
+
+        const asked: string[][] = [];
+        serverDoc = async (path) => { asked.push(path); return { exists: () => true }; };
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(asked).toEqual([['chats', 'me_alice', 'messages', id]]);
+        expect(sendStates(renderer)).toEqual([]);
+        // Asking never sends.
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toHaveLength(1);
+        serverDoc = async () => ({ exists: () => false, data: () => undefined });
         act(() => renderer.unmount());
     });
 });
@@ -1775,8 +1850,8 @@ describe('MessagesView — refined presentation', () => {
         const renderer = await inbox([chatDoc('me_alice', ['me', 'alice'])]);
         openFirstConversation(renderer);
         await typeAndSend(renderer, 'hello');
-        const toast = renderer.root.find(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'));
-        expect(toast.props.className).toContain('pq-inline-note--error');
+        const state = renderer.root.find(n => n.type === 'div' && n.props['data-send-state'] === 'unknown');
+        expect(textOf(state)).toContain(t('messages.unconfirmed'));
         act(() => renderer.unmount());
     });
 
@@ -2207,8 +2282,10 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
 
         // A failed send, then a manual retry.
         await typeAndSend(renderer, 'Fictional reply one');
-        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        await act(async () => { clickSendAction(renderer, 'messages.retry'); await flush(); });
         expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening()[1].payload.clientRequestId).toBe(beyondOpening()[0].payload.clientRequestId);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2686,6 +2763,7 @@ describe('MessagesView — safety: block, restriction and report', () => {
     it('a restricted conversation stays readable but has no composer', async () => {
         const renderer = await openThread({ restrictedAt: tsAt(T0) });
         expect(renderer.root.findAllByType('input')).toHaveLength(0);
+        expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.closed_title'))).toHaveLength(1);
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === 'rude words')).toHaveLength(1);
     });

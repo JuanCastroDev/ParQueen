@@ -3,6 +3,7 @@ import { getApp } from 'firebase/app';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '../firebase';
+import { isRefusal } from '../utils/messageStore';
 import { AccessibleModal } from './AccessibleModal';
 import { pickReportEvidence, reportEvidenceHash, REPORT_NOTE_MAX, REPORT_SELECT_MAX, type EvidenceSource } from '../utils/reportEvidence';
 import { t } from '../i18n';
@@ -45,6 +46,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
   const [outside, setOutside] = useState(false);
   const [note, setNote] = useState('');
   const [needsReview, setNeedsReview] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -77,6 +79,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
     }
     sendingRef.current = true;
     setSending(true);
+    setUnconfirmed(false);
     try {
       const selected = evidence.filter(m => m.selected).map(m => m.id);
       const key = JSON.stringify([reason, selected, sentNote]);
@@ -108,6 +111,10 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
     } catch (e: any) {
       if (e?.details?.code === 'evidence-changed') {
         setNeedsReview(true);
+      } else if (e?.code?.startsWith?.('functions/') && !isRefusal(e)) {
+        // No answer is not a refusal. Sending again reuses the operation id, so it files once.
+        console.error('Report not confirmed:', e);
+        setUnconfirmed(true);
       } else {
         console.error('Error reporting user:', e);
         onFailed();
@@ -196,6 +203,9 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
 
       {needsReview && (
         <p role="alert" className="pq-inline-note pq-inline-note--error mt-2">{t('messages.report_review')}</p>
+      )}
+      {unconfirmed && (
+        <p role="alert" className="pq-inline-note pq-inline-note--error mt-2">{t('messages.report_unconfirmed')}</p>
       )}
       <button type="button" onClick={send} disabled={!reason || sending} aria-busy={sending}
         className="w-full mt-3 py-3 rounded-2xl font-bold text-sm bg-[#38bdf8] text-[#04121f] disabled:opacity-50">

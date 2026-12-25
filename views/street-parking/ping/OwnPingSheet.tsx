@@ -22,6 +22,8 @@ export interface OwnPingStop {
 
 export interface OwnPingSheetProps {
   ping: any;
+  /** The claimer is blocked either way: the claim stays, their details and Message do not. */
+  restricted?: boolean;
   address: string;
   nowMs: number;
   disabled: boolean;
@@ -42,7 +44,7 @@ const CANCEL_REASONS = [
 
 /** The sharer's own Ping: when drivers see it, who claimed it, and how to stop. */
 export const OwnPingSheet: React.FC<OwnPingSheetProps> = ({
-  ping, address, nowMs, disabled, cancelingClaim, error, stop, onEdit, onMessage, onLeaveNow, onCancelHandoff,
+  ping, restricted, address, nowMs, disabled, cancelingClaim, error, stop, onEdit, onMessage, onLeaveNow, onCancelHandoff,
 }) => {
   useLang();
   const [reasons, setReasons] = useState(false);
@@ -64,7 +66,7 @@ export const OwnPingSheet: React.FC<OwnPingSheetProps> = ({
   const view = pingView(ping, nowMs);
   const claimed = ping.status === 'interested' && !!ping.interestedUserId;
   const scheduledClaim = claimed && ping.claimState === 'committed';
-  const name = (ping.interestedUserName || '').trim() || pt('driver');
+  const name = (!restricted && (ping.interestedUserName || '').trim()) || pt('driver');
   const relative = view.startsAt ? fromNow(view.startsAt, nowMs) : null;
   const vehicle = [ping.interestedUserVehicleColor, ping.interestedUserVehicleBrand, ping.interestedUserVehicleType]
     .filter(Boolean).join(' · ');
@@ -99,11 +101,12 @@ export const OwnPingSheet: React.FC<OwnPingSheetProps> = ({
             {scheduledClaim ? t('scheduled_claim.owner_title', { name }) : t('en_route.title')}
           </h3>
           <p className="p3-time-sub">
-            {!scheduledClaim ? t('en_route.subtitle')
+            {restricted ? t('messages.restricted_claim')
+              : !scheduledClaim ? t('en_route.subtitle')
               : ping.ownerLeavingNow ? t('scheduled_claim.owner_waiting', { name })
                 : view.startsAt ? t('scheduled_claim.owner_subtitle', { time: fmtTime(view.startsAt) }) : ''}
           </p>
-          <div className="p4-person">
+          {!restricted && <div className="p4-person">
             <span className="p4-avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
             <span className="p4-person-text">
               <span className="p4-person-name">{name}</span>
@@ -115,13 +118,13 @@ export const OwnPingSheet: React.FC<OwnPingSheetProps> = ({
                 <span className="p4-eta-value">{etaText}</span>
               </span>
             )}
-          </div>
+          </div>}
           {error && <InlineError inline>{error}</InlineError>}
           {!reasons ? (
             <>
               <div className="p2-share-actions">
-                <button type="button" className="p2-primary" onClick={message}>
-                  <MessageSquare size={17} strokeWidth={2.3} aria-hidden="true" /><span>{t('claim_flow.message')}</span></button>
+                {!restricted && <button type="button" className="p2-primary" onClick={message}>
+                  <MessageSquare size={17} strokeWidth={2.3} aria-hidden="true" /><span>{t('claim_flow.message')}</span></button>}
                 <button type="button" className="p2-secondary p4-danger-text" onClick={() => setReasons(true)} disabled={disabled}>
                   <span>{t('scheduled_claim.owner_cancel')}</span></button>
               </div>
