@@ -1,110 +1,79 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ChevronLeft, MapPin, Clock, ChevronDown, Handshake, ParkingSquare } from 'lucide-react';
-import { db } from '../firebase';
-import { collection, query, where, getDocs } from 'firebase/firestore';
+import { ChevronLeft, MapPin, Clock, ChevronDown, Handshake, ParkingSquare, Crown } from 'lucide-react';
 import { t, useLang, getLang } from '../i18n';
 import { InlineLoader, SectionLoader } from '../components/LoadingScreen';
-
-interface HistoryItem {
-  id: string;
-  role: 'finder' | 'driver';
-  rawAddress: string;
-  status: string;
-  statusLabelKey: string;
-  timestamp: number;
-}
+import { createActivityFeed, ACTIVITY_LABEL_KEYS, type ActivityEvent, type ActivityKind } from '../utils/activityHistory';
 
 const PAGE_SIZE = 20;
 
-function formatStatusKey(role: string, spotStatus: string, outcome?: string): { status: string; statusLabelKey: string } {
-  if (role === 'driver') {
-    if (outcome === 'success') return { status: 'success', statusLabelKey: 'activity.status_parked' };
-    if (outcome === 'failed') return { status: 'failed', statusLabelKey: 'activity.status_unsuccessful' };
-    return { status: 'completed', statusLabelKey: 'activity.status_completed' };
-  }
-  if (spotStatus === 'occupied') return { status: 'success', statusLabelKey: 'activity.status_helped_driver' };
-  if (spotStatus === 'interested') return { status: 'active', statusLabelKey: 'activity.status_in_progress' };
-  if (spotStatus === 'available') return { status: 'active', statusLabelKey: 'activity.status_active' };
-  return { status: 'expired', statusLabelKey: 'activity.status_expired' };
-}
-
-const STATUS_STYLES: Record<string, string> = {
-  success: 'bg-green-500/10 text-[var(--color-success)] border-green-500/20',
-  failed: 'bg-red-500/10 text-[var(--color-danger)] border-red-500/20',
-  active: 'bg-blue-500/10 text-[var(--color-accent)] border-blue-500/20',
-  completed: 'bg-gray-500/10 text-[var(--color-text-secondary)] border-[var(--color-border)]',
-  expired: 'bg-gray-500/10 text-[var(--color-text-secondary)] border-[var(--color-border)]',
+const SUCCESS = 'bg-green-500/10 text-[var(--color-success)] border-green-500/20';
+const ACTIVE = 'bg-blue-500/10 text-[var(--color-accent)] border-blue-500/20';
+const NEUTRAL = 'bg-gray-500/10 text-[var(--color-text-secondary)] border-[var(--color-border)]';
+const BADGES: Record<ActivityKind, { key: string; style: string }> = {
+  live: { key: 'activity.status_active', style: ACTIVE },
+  scheduled: { key: 'activity.status_scheduled', style: ACTIVE },
+  pending: { key: 'activity.status_pending', style: ACTIVE },
+  helped: { key: 'activity.status_helped_driver', style: SUCCESS },
+  parked: { key: 'activity.status_parked', style: SUCCESS },
+  not_confirmed: { key: 'activity.status_not_confirmed', style: NEUTRAL },
+  ended: { key: 'activity.status_completed', style: NEUTRAL },
+  completed: { key: 'activity.status_completed', style: NEUTRAL },
+  unsuccessful: { key: 'activity.status_unsuccessful', style: 'bg-red-500/10 text-[var(--color-danger)] border-red-500/20' },
 };
+
+type Filter = 'all' | 'shared' | 'parked';
+const FILTERS: Filter[] = ['all', 'shared', 'parked'];
 
 export const ActivitiesView = ({ user, onBack }: { user: any; onBack: () => void }) => {
   useLang();
-  const [items, setItems] = useState<HistoryItem[]>([]);
+  const [items, setItems] = useState<ActivityEvent[]>([]);
+  const [filter, setFilter] = useState<Filter>('all');
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  // Full history is fetched once and cached here; "Load More" pages through
-  // this cache client-side instead of re-querying both collections from
-  // scratch on every tap (the previous design re-downloaded the user's
-  // entire spots + spotFeedback history again just to reveal 20 more
-  // already-known items).
-  const allHistoryRef = useRef<HistoryItem[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const feedRef = useRef<ReturnType<typeof createActivityFeed> | null>(null);
 
-  const showPage = (count: number) => {
-    const all = allHistoryRef.current;
-    setItems(all.slice(0, count));
-    setHasMore(all.length > count);
-  };
-
-  const fetchHistory = async () => {
-    if (!user?.id) return;
-
+  /** One page. A failure keeps the rows already shown and is never reported as "no history". */
+  const loadPage = async (feed: ReturnType<typeof createActivityFeed>) => {
+    setFailed(false);
     try {
-      const spotsQ = query(collection(db, 'spots'), where('finderId', '==', user.id));
-      const spotsSnap = await getDocs(spotsQ);
-
-      const finderItems: HistoryItem[] = spotsSnap.docs.map(d => {
-        const s = d.data();
-        const ts = s.reportedAt?.toMillis?.() || 0;
-        const { status, statusLabelKey } = formatStatusKey('finder', s.status);
-        return { id: `finder-${d.id}`, role: 'finder' as const, rawAddress: s.address || '', status, statusLabelKey, timestamp: ts };
-      });
-
-      const feedbackQ = query(collection(db, 'spotFeedback'), where('userId', '==', user.id));
-      const feedbackSnap = await getDocs(feedbackQ);
-
-      const driverItems: HistoryItem[] = feedbackSnap.docs.map(d => {
-        const f = d.data();
-        const ts = f.createdAt?.toMillis?.() || 0;
-        const { status, statusLabelKey } = formatStatusKey('driver', '', f.outcome);
-        return { id: `driver-${d.id}`, role: 'driver' as const, rawAddress: f.address || '', status, statusLabelKey, timestamp: ts };
-      });
-
-      allHistoryRef.current = [...finderItems, ...driverItems].sort((a, b) => b.timestamp - a.timestamp);
-      showPage(PAGE_SIZE);
+      const page = await feed.next();
+      if (feedRef.current !== feed) return;
+      setItems(current => [...current, ...page]);
+      setHasMore(feed.hasMore());
     } catch (err) {
-      console.error('Error fetching parking history', err);
-    } finally {
+      console.error('Error fetching parking history', (err as { code?: string })?.code ?? 'unknown');
+      if (feedRef.current === feed) setFailed(true);
+    }
+    if (feedRef.current === feed) {
       setLoading(false);
       setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    allHistoryRef.current = [];
-    fetchHistory();
-  }, [user?.id]);
+    if (!user?.id) return;
+    feedRef.current = createActivityFeed(user.id, PAGE_SIZE);
+    setItems([]);
+    setHasMore(false);
+    setLoading(true);
+    void loadPage(feedRef.current);
+  }, [user?.id, attempt]);
 
   const handleLoadMore = () => {
-    if (loadingMore) return;
+    if (loadingMore || !feedRef.current) return;
     setLoadingMore(true);
-    showPage(items.length + PAGE_SIZE);
-    setLoadingMore(false);
+    void loadPage(feedRef.current);
   };
+
+  const visible = filter === 'all' ? items : items.filter(item => item.role === filter);
 
   return (
     <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] pt-4 pb-20 px-4 max-w-md mx-auto">
       <div className="flex items-center gap-4 mb-6">
-        <button onClick={onBack} aria-label={t('activity.back_aria')} className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
+        <button onClick={onBack} aria-label={t('activity.back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
           <ChevronLeft size={20} />
         </button>
         <div>
@@ -113,9 +82,32 @@ export const ActivitiesView = ({ user, onBack }: { user: any; onBack: () => void
         </div>
       </div>
 
+      {!loading && items.length > 0 && (
+        <div role="group" aria-label={t('activity.filter_aria')} className="grid grid-cols-3 gap-1 p-1 mb-3 rounded-2xl bg-[var(--color-card)] border border-[var(--color-border)]">
+          {FILTERS.map(value => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={filter === value}
+              onClick={() => setFilter(value)}
+              className={`min-h-[44px] rounded-xl text-xs font-semibold ${filter === value ? 'bg-[var(--color-overlay)] text-[var(--color-text)] border border-[var(--color-border)]' : 'text-[var(--color-text-secondary)]'}`}
+            >
+              {t(`activity.filter_${value}`)}
+            </button>
+          ))}
+        </div>
+      )}
+
       {loading ? (
         <SectionLoader label={t('common.loading')} className="p-10" />
-      ) : items.length === 0 ? (
+      ) : failed && items.length === 0 ? (
+        <div className="text-center p-10 bg-[var(--color-card)] border border-[var(--color-border)] rounded-2xl">
+          <p role="alert" className="text-sm mb-4">{t('activity.load_error')}</p>
+          <button type="button" onClick={() => setAttempt(n => n + 1)} className="w-full min-h-[44px] rounded-xl bg-[var(--color-brand)] text-white text-sm font-semibold">
+            {t('activity.retry')}
+          </button>
+        </div>
+      ) : items.length === 0 && !hasMore ? (
         <div className="text-center p-10 text-[var(--color-text-secondary)] bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-2xl">
           <MapPin className="mx-auto mb-3.5 opacity-80" size={32} />
           <p className="text-sm">{t('activity.no_history')}</p>
@@ -123,48 +115,62 @@ export const ActivitiesView = ({ user, onBack }: { user: any; onBack: () => void
         </div>
       ) : (
         <div className="space-y-2.5">
-          {items.map(item => {
+          {visible.length === 0 && (
+            <p className="py-6 text-center text-sm text-[var(--color-text-secondary)]">{t('activity.filter_empty')}</p>
+          )}
+          {visible.map(item => {
             const locale = getLang() === 'es' ? 'es' : 'en-US';
-            const displayDate = item.timestamp ? new Date(item.timestamp).toLocaleString(locale) : '—';
-            const displayAddress = item.rawAddress || t(item.role === 'finder' ? 'activity.address_fallback_finder' : 'activity.address_fallback_driver');
+            const displayDate = item.ts ? new Date(item.ts).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+            const displayAddress = item.address || t(item.role === 'shared' ? 'activity.address_fallback_finder' : 'activity.address_fallback_driver');
+            const badge = BADGES[item.kind];
             return (
-              <div key={item.id} className="bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-2xl p-3.5 flex items-center gap-3.5">
-                <div className={`p-2 rounded-xl shrink-0 ${item.role === 'finder' ? 'bg-yellow-400/15 text-[var(--color-warning)]' : 'bg-green-500/10 text-[var(--color-success)]'}`}>
-                  {item.role === 'finder' ? <Handshake size={18} /> : <ParkingSquare size={18} />}
+              <div key={item.key} className="bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-2xl p-3.5 flex items-center gap-3.5">
+                <div className={`p-2 rounded-xl shrink-0 ${item.role === 'shared' ? 'bg-yellow-400/15 text-[var(--color-warning)]' : 'bg-green-500/10 text-[var(--color-success)]'}`}>
+                  {item.role === 'shared' ? <Handshake size={18} /> : <ParkingSquare size={18} />}
                 </div>
                 <div className="flex-1 min-w-0">
                   <h2 data-activity-address className="font-semibold text-sm text-[var(--color-text)] truncate">{displayAddress}</h2>
-                  <p className="text-[10px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-0.5">
+                  <p className="text-xs text-[var(--color-text)] mt-0.5">{t(ACTIVITY_LABEL_KEYS[item.kind])}</p>
+                  <p className="text-[11px] text-[var(--color-text-secondary)] flex items-center gap-1.5 mt-0.5">
                     <Clock size={11} className="shrink-0" />
                     <span>{displayDate}</span>
-                    <span className="mx-0.5">·</span>
-                    <span>{item.role === 'finder' ? t('activity.you_pinged') : t('activity.you_parked')}</span>
                   </p>
                 </div>
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-lg border shrink-0 ${STATUS_STYLES[item.status] || STATUS_STYLES.completed}`}>
-                  {t(item.statusLabelKey)}
+                <span className="shrink-0 flex flex-col items-end gap-1">
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-lg border ${badge.style}`}>
+                    {t(badge.key)}
+                  </span>
+                  {item.crowns > 0 && (
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--color-warning)]">
+                      <Crown size={11} aria-hidden="true" />
+                      {t(item.crowns === 1 ? 'profile.crowns_singular' : 'profile.crowns_plural', { count: `+${item.crowns}` })}
+                    </span>
+                  )}
                 </span>
               </div>
             );
           })}
 
+          {failed && <p role="alert" className="text-center text-xs text-[var(--color-danger)]">{t('activity.load_more_error')}</p>}
           {hasMore && (
             <button
               onClick={handleLoadMore}
               disabled={loadingMore}
               aria-busy={loadingMore}
-              className="w-full py-2.5 rounded-xl text-xs font-semibold bg-white/5 border border-[var(--color-border)] hover:bg-white/10 transition-all text-[var(--color-text-secondary)] flex items-center justify-center gap-1.5"
+              data-activity-more
+              className="w-full min-h-[44px] rounded-xl text-xs font-semibold bg-white/5 border border-[var(--color-border)] hover:bg-white/10 transition-all text-[var(--color-text-secondary)] flex items-center justify-center gap-1.5"
             >
               {loadingMore ? (
                 <InlineLoader size={16} label={t('common.loading')} className="text-[var(--color-brand)]" />
               ) : (
                 <>
                   <ChevronDown size={14} />
-                  {t('activity.load_more')}
+                  {t(failed ? 'activity.retry' : 'activity.load_more')}
                 </>
               )}
             </button>
           )}
+          <p className="text-center text-[11px] text-[var(--color-text-secondary)] pt-1">{t('activity.not_listed')}</p>
         </div>
       )}
     </div>

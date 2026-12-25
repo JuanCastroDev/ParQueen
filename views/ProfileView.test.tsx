@@ -245,11 +245,12 @@ describe('ProfileView — RecentActivity bounded queries', () => {
         expect(queryFor('spotFeedback').some((c: any) => c.field === 'outcome')).toBe(false);
     });
 
-    it('4: the Spots found count query — userId == and outcome == success, no orderBy, no limit', async () => {
+    it('4: the Spots found count query — spots received and confirmed by the server, no orderBy, no limit', async () => {
         await renderProfile({ id: 'me' });
+        expect(countQueryLog[0].name).toBe('spots');
         expect(countQueryLog[0].constraints).toEqual([
-            { __kind: 'where', field: 'userId', op: '==', value: 'me' },
-            { __kind: 'where', field: 'outcome', op: '==', value: 'success' },
+            { __kind: 'where', field: 'interestedUserId', op: '==', value: 'me' },
+            { __kind: 'where', field: 'claimState', op: '==', value: 'completed_success' },
         ]);
     });
 
