@@ -3,12 +3,16 @@
 // Handoff pushes, driven by documents other code already commits.
 // The push is a side effect: it never writes claim, handoff or chat state.
 //
-// A trigger may run twice or late. Each push is reserved once in
-// notificationDeliveries, and an event older than MAX_EVENT_AGE_MS is dropped,
-// because "the driver has arrived" an hour later is false.
-const { Timestamp } = require('firebase-admin/firestore');
+// A trigger may run twice or late. Each push is leased in
+// notificationDeliveries (see pushDelivery), and an event older than
+// MAX_EVENT_AGE_MS is dropped, because "the driver has arrived" an hour later
+// is false.
+//
+// A spotNotifications document is a claim that something happened, and
+// installed clients write some of them. No push is sent until the Ping and the
+// feedback the server holds agree with it.
 const { createHash } = require('crypto');
-const { sendToUser } = require('./pushDelivery');
+const { finishDelivery, reserveDelivery, sendToUser } = require('./pushDelivery');
 
 const MAX_EVENT_AGE_MS = 10 * 60 * 1000;
 const DELAY_WINDOW_MS = 3 * 60 * 1000;
@@ -34,27 +38,18 @@ function eventIsFresh(event, nowMs) {
   return Number.isFinite(at) && nowMs - at <= MAX_EVENT_AGE_MS;
 }
 
-async function reserveDelivery(db, id, record) {
-  const ref = db.doc(`notificationDeliveries/${id}`);
-  return db.runTransaction(async (tx) => {
-    if ((await tx.get(ref)).exists) return false;
-    tx.set(ref, { ...record, status: 'reserved', reservedAt: Timestamp.now() });
-    return true;
-  });
-}
-
 async function sendOnce(id, record, message, deps) {
-  if (!(await reserveDelivery(deps.db, id, record))) return { status: 'skipped', reason: 'duplicate' };
+  const ref = deps.db.doc(`notificationDeliveries/${id}`);
+  const state = await reserveDelivery(deps.db, ref, record, deps.now());
+  if (state === 'done') return { status: 'skipped', reason: 'duplicate' };
+  if (state === 'busy') throw new Error('push delivery in flight');
   const result = await sendToUser(record.recipientUserId, {
     ...message,
     fromUid: record.actorUserId,
+    collapseKey: id.slice(0, 64),
     data: { ...message.data, deliveryId: id },
   }, deps);
-  await deps.db.doc(`notificationDeliveries/${id}`).update({
-    status: result.status,
-    completedAt: Timestamp.now(),
-    failureCode: result.code || result.reason || null,
-  });
+  await finishDelivery(ref, result);
   return result;
 }
 
@@ -101,6 +96,51 @@ async function pushHandoffProgress(event, deps) {
   );
 }
 
+const SUCCESS_OUTCOMES = ['participant_success', 'success'];
+
+// Does the server's own state back what this notice says? Returns how often
+// this kind of push may repeat, or null when it must not be sent.
+async function verifyNotice(db, notice, actor, eventMs) {
+  const { type, spotId, targetUserId: target } = notice;
+  if (spotId.includes('/') || !spotId) return null;
+  const snap = await db.doc(`spots/${spotId}`).get();
+  const spot = snap.exists ? snap.data() : null;
+  const every = (ms) => Math.floor(eventMs / ms);
+  const claim = () => spot.claimGenerationId || spot.claimStartedAt?.toMillis?.() || 'legacy';
+
+  // Server-only types: refused if the claim they say ended is still held.
+  if (type === 'cancelled' || type === 'scheduled_claim_auto_released') {
+    return spot?.interestedUserId === target ? null : [every(MAX_EVENT_AGE_MS)];
+  }
+  if (type === 'scheduled_claim_released_owner') {
+    return spot && actor && spot.interestedUserId === actor ? null : [every(MAX_EVENT_AGE_MS)];
+  }
+  if (!actor) return null;
+  if (type === 'handoff_success') {
+    if (actor.includes('/')) return null;
+    const feedback = (await db.doc(`spotFeedback/${spotId}_${actor}`).get()).data();
+    if (!feedback || feedback.userId !== actor || feedback.finderId !== target
+      || !SUCCESS_OUTCOMES.includes(feedback.outcome)) return null;
+    if (spot && (spot.finderId !== target || spot.interestedUserId !== actor)) return null;
+    return []; // one per finder, driver and Ping, ever.
+  }
+  if (!spot) return null;
+  if (type === 'claimer_cancelled') {
+    return spot.finderId === target && spot.interestedUserId !== actor ? [every(MAX_EVENT_AGE_MS)] : null;
+  }
+  // delayed and owner_leaving_now: only the owner, only to the driver holding the Ping.
+  if (spot.finderId !== actor || spot.interestedUserId !== target) return null;
+  if (type === 'owner_leaving_now') {
+    return spot.status === 'interested' && spot.ownerLeavingNow === true ? [claim()] : null;
+  }
+  if (type === 'delayed') {
+    const live = ['interested', 'occupied'].includes(spot.status)
+      && !['completed_success', 'unconfirmed'].includes(spot.claimState);
+    return live ? [claim(), every(DELAY_WINDOW_MS)] : null;
+  }
+  return null;
+}
+
 async function pushHandoffNotice(event, deps) {
   const notice = event.data?.data?.();
   const copy = notice && Object.prototype.hasOwnProperty.call(NOTICE_COPY, notice.type) ? NOTICE_COPY[notice.type] : null;
@@ -114,11 +154,12 @@ async function pushHandoffNotice(event, deps) {
   const data = notice.type === 'cancelled'
     ? { navigationVersion: '1', navigationType: 'notifications' }
     : pingData(notice.spotId);
+  const repeat = await verifyNotice(deps.db, notice, actor, Date.parse(event.time));
+  if (!repeat) return { status: 'skipped', reason: 'unverified' };
   // Clients may write some of these types under any id, as often as they like.
   // The key is what happened, not the document, so repeats stay quiet.
-  const window = Math.floor(Date.parse(event.time) / (notice.type === 'delayed' ? DELAY_WINDOW_MS : MAX_EVENT_AGE_MS));
   return sendOnce(
-    deliveryIdOf('notice', notice.type, notice.spotId, notice.targetUserId, actor, window),
+    deliveryIdOf('notice', notice.type, notice.spotId, notice.targetUserId, actor, ...repeat),
     { functionName: 'pushHandoffNotice', spotId: notice.spotId, actorUserId: actor, recipientUserId: notice.targetUserId },
     { category: 'handoffs', titleKey: `${copy}_title`, bodyKey: `${copy}_body`, data },
     deps,

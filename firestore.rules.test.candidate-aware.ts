@@ -3327,8 +3327,14 @@ describe('reports — create schema (TM-08)', () => {
         type: 'behavior',
         reason: 'User was rude.',
         status: 'pending',
+        conversationId: 'tm08-chat',
         createdAt: Timestamp.now(),
     };
+    // PQ447-04: a direct report names a conversation the two drivers share, so
+    // each denial below is for its own reason and not for a missing chat.
+    beforeEach(async () => {
+        await seed('chats', 'tm08-chat', { id: 'tm08-chat', participants: [OWNER_UID, OTHER_UID] });
+    });
 
     it('TM08-A: valid report create succeeds', async () => {
         await assertSucceeds(addDoc(collection(ownerDb(), 'reports'), validReport));

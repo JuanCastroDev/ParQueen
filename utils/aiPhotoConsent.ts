@@ -7,6 +7,9 @@ import { getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { AI_PHOTO_CONSENT_KEY_PREFIX } from './deviceStatePolicy';
 
+/** What analyzeSign is told. A change to what the question asks needs a new value here and in functions/index.js. */
+export const AI_PHOTO_CONSENT_VERSION = 'google-ai-photo-v1';
+
 export function signedInAccountId(): string | null {
   try {
     return getAuth(getApp()).currentUser?.uid ?? null;

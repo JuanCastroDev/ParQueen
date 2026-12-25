@@ -4,10 +4,11 @@
 // id: only that there is a message. Tapping it opens the Messages inbox.
 
 const { membersOf } = require('./conversations');
+const { finishDelivery, reserveDelivery } = require('./pushDelivery');
 
 const MAX_AGE_MS = 10 * 60_000; // a delivery that is retried much later is no longer news.
 
-function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDenies, now = () => Date.now() }) {
+function createMessagePush({ db, stableId, sendToUser, userRecordDenies, now = () => Date.now() }) {
   return async function notifyNewMessage(event) {
     const { chatId, messageId } = event.params || {};
     const message = event.data && event.data.data && event.data.data();
@@ -29,17 +30,14 @@ function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDeni
     const blocks = snap => (snap.exists && Array.isArray(snap.data().blockedUsers) ? snap.data().blockedUsers : []);
     if (blocks(social).includes(message.senderId) || blocks(senderSocial).includes(recipientId)) return 'blocked';
 
-    // One push per message, however often the event is delivered.
+    // One push per message, however often the event is delivered. A send that
+    // was interrupted or wholly refused is tried again (see pushDelivery).
     const deliveryRef = db.doc(`notificationDeliveries/message_${stableId(chatId, messageId, recipientId)}`);
-    const reserved = await db.runTransaction(async tx => {
-      if ((await tx.get(deliveryRef)).exists) return false;
-      tx.set(deliveryRef, {
-        functionName: 'notifyNewMessage', eventId: event.id, spotId: null, actorUserId: message.senderId, recipientUserId: recipientId,
-        status: 'reserved', reservedAt: Timestamp.now(),
-      });
-      return true;
-    });
-    if (!reserved) return 'duplicate';
+    const state = await reserveDelivery(db, deliveryRef, {
+      functionName: 'notifyNewMessage', eventId: event.id, spotId: null, actorUserId: message.senderId, recipientUserId: recipientId,
+    }, now());
+    if (state === 'done') return 'duplicate';
+    if (state === 'busy') throw new Error('push delivery in flight');
 
     let result;
     try {
@@ -51,9 +49,8 @@ function createMessagePush({ db, Timestamp, stableId, sendToUser, userRecordDeni
     } catch {
       result = null;
     }
-    const sent = !!result && result.sent > 0;
-    await deliveryRef.update({ status: result ? (sent ? 'sent' : 'skipped') : 'failed', completedAt: Timestamp.now() });
-    return sent ? 'sent' : 'not_sent';
+    await finishDelivery(deliveryRef, result);
+    return result && result.sent > 0 ? 'sent' : 'not_sent';
   };
 }
 

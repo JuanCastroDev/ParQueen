@@ -205,7 +205,49 @@ async function submitReportHandler(request, deps) {
   });
 }
 
-// Account deletion keeps a filed report (F-04) and removes who filed it.
+// PQ447-04. An installed client writes its report straight to `reports`.
+// Firestore Rules check that reporter and reported share the conversation it
+// names; no message is copied, so it is marked as having no server evidence.
+// The same hourly limit as the callable applies, after the fact: once this has
+// counted the limit, Rules refuse further direct reports until the hour ends.
+// Reports already in flight get through and are marked overLimit.
+const HOUR_MS = REPORT_LIMIT.windowSec * 1000;
+
+async function screenClientReport(db, reportId, nowMs = Date.now()) {
+  const reportRef = db.doc(`reports/${reportId}`);
+  return db.runTransaction(async (tx) => {
+    const report = (await tx.get(reportRef)).data();
+    // A submitReport report has requestHash; a counted one has source.
+    if (!report || report.requestHash || report.source) return 'skipped';
+    const mark = { source: 'client_unverified', evidenceCount: 0 };
+    const uid = report.reporterId;
+    if (!docId(uid, 128) || uid === '[deleted]') {
+      tx.update(reportRef, mark);
+      return 'marked';
+    }
+    const throttleRef = db.doc(`legacyReportThrottle/${uid}`);
+    const [life, throttle] = await Promise.all([tx.get(db.doc(`accountLifecycle/${uid}`)), tx.get(throttleRef)]);
+    const windowStart = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+    const count = throttle.data()?.windowStart === windowStart ? throttle.data().count + 1 : 1;
+    const overLimit = count > REPORT_LIMIT.limit;
+    tx.update(reportRef, overLimit ? { ...mark, overLimit } : mark);
+    if (!life.exists) {
+      tx.set(throttleRef, {
+        windowStart,
+        count,
+        blockedUntil: Timestamp.fromMillis(count >= REPORT_LIMIT.limit ? windowStart + HOUR_MS : 0),
+        expiresAt: Timestamp.fromMillis(windowStart + 2 * HOUR_MS),
+      });
+    }
+    return overLimit ? 'over_limit' : 'marked';
+  });
+}
+
+// PQ447-08. Account deletion keeps a filed report (F-04) and removes who filed
+// it: the account id wherever it is a field or part of a chat id, and the
+// address of the reporter's own Ping. What the reporter wrote (reason, note,
+// their quoted messages) stays as part of the report. A report *about* the
+// deleted account is not touched, as the deletion notice says.
 async function anonymizeReportEvidence(db, uid) {
   for (;;) {
     const page = await db.collection('reportEvidence').where('reporterId', '==', uid).limit(200).get();
@@ -218,7 +260,7 @@ async function anonymizeReportEvidence(db, uid) {
       batch.update(doc.ref, {
         reporterId: '[deleted]',
         messages,
-        ...(spot?.finderId === uid ? { 'spot.finderId': '[deleted]' } : {}),
+        ...(spot?.finderId === uid ? { 'spot.finderId': '[deleted]', 'spot.address': null } : {}),
         // An older chat id is made of both account ids.
         ...(conversationId?.includes(uid) ? { conversationId: conversationId.replace(uid, '[deleted]') } : {}),
       });
@@ -227,10 +269,34 @@ async function anonymizeReportEvidence(db, uid) {
   }
 }
 
+// Safe to run again after an interruption: every page is found by the id it
+// removes, and the evidence is done first, while its report still names the
+// reporter.
+async function anonymizeReporter(db, uid) {
+  await anonymizeReportEvidence(db, uid);
+  for (;;) {
+    const page = await db.collection('reports').where('reporterId', '==', uid).limit(200).get();
+    if (page.empty) break;
+    const batch = db.batch();
+    for (const doc of page.docs) {
+      const { conversationId } = doc.data();
+      batch.update(doc.ref, {
+        reporterId: '[deleted]',
+        reporterDeletedAt: Timestamp.now(),
+        ...(conversationId?.includes?.(uid) ? { conversationId: conversationId.replace(uid, '[deleted]') } : {}),
+      });
+    }
+    await batch.commit();
+  }
+  await db.doc(`legacyReportThrottle/${uid}`).delete();
+}
+
 module.exports = {
   REPORT_REASONS,
   anonymizeReportEvidence,
+  anonymizeReporter,
   evidenceHash,
   pickEvidence,
+  screenClientReport,
   submitReportHandler,
 };

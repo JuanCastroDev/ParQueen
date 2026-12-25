@@ -12,6 +12,7 @@ const consent = vi.hoisted(() => ({ uid: 'driver-1' as string | null, granted: t
 vi.mock('../utils/aiPhotoConsent', () => ({
   signedInAccountId: () => consent.uid,
   hasAiPhotoConsent: () => consent.granted,
+  AI_PHOTO_CONSENT_VERSION: 'google-ai-photo-v1',
 }));
 
 import {
@@ -66,7 +67,7 @@ describe('analyzeParkingSign response shape', () => {
   it('passes imageBase64 to the callable', async () => {
     mockCallable.mockResolvedValue({ data: { status: 'NO', explanation: 'No parking 7-9am.' } });
     await analyzeParkingSign('abc123==');
-    expect(mockCallable).toHaveBeenCalledWith({ imageBase64: 'abc123==' });
+    expect(mockCallable).toHaveBeenCalledWith({ imageBase64: 'abc123==', aiConsent: 'google-ai-photo-v1' });
   });
 
   it('returns the data object from the callable result', async () => {
@@ -165,6 +166,13 @@ describe('sign photo permission (send path)', () => {
     consent.granted = false;
     expect(await analyzeParkingSign('img')).toEqual({ ok: false, reason: 'consent' });
     expect(mockCallable).not.toHaveBeenCalled();
+  });
+
+  it('asks again when the server says the permission statement is missing', async () => {
+    mockCallable.mockRejectedValue(Object.assign(new Error('Permission is required.'), {
+      code: 'functions/failed-precondition', details: { code: 'scan-consent-required' },
+    }));
+    expect(await analyzeParkingSign('img')).toEqual({ ok: false, reason: 'consent' });
   });
 
   it('sends nothing when nobody is signed in', async () => {

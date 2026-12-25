@@ -52,7 +52,7 @@ const { createCompleteHandoffSuccessHandler } = require('./completeHandoffSucces
 const { releasedInterestPatch } = require('./activeIncomingClaimLogic');
 const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs, forgetBlockedAccount } = require('./blockAuthority');
-const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
+const { submitReportHandler, anonymizeReporter, screenClientReport } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
 const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
 const { deletionStatus } = require('./deletionStatus');
@@ -3865,13 +3865,7 @@ async function deleteAccountHandler(request) {
         });
 
         // Reports filed by user — anonymize reporter; retain doc for compliance
-        await step('reports', async () => {
-            await paginatedUpdate(
-                db.collection('reports').where('reporterId', '==', uid),
-                { reporterId: '[deleted]', reporterDeletedAt: Timestamp.now() }
-            );
-            await anonymizeReportEvidence(db, uid);
-        });
+        await step('reports', () => anonymizeReporter(db, uid));
 
         // Push delivery records: the send-once key stays, the account ids go.
         await step('notificationDeliveries', async () => {
@@ -6577,6 +6571,41 @@ const SIGN_ANALYSIS_SCHEMA = {
 const SIGN_ANALYSIS_MAX_OUTPUT_TOKENS = 512;
 const SIGN_ANALYSIS_THINKING_BUDGET = 0;
 
+// PQ447-10. The permission question is asked and remembered by the app
+// (utils/aiPhotoConsent). The server can only check what a request says:
+// `aiConsent` is the app's assertion, not proof that a person was asked.
+// Installed clients built before it send the image alone, so STEP 1 accepts
+// that. STEP 2 is setting this to false, once those builds are retired.
+const SCAN_CONSENT_VERSION = 'google-ai-photo-v1';
+const LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED = true;
+
+function assertScanConsent(data, legacyAllowed) {
+  const stated = Object.prototype.hasOwnProperty.call(data, 'aiConsent');
+  if (stated ? data.aiConsent === SCAN_CONSENT_VERSION : legacyAllowed) return;
+  throw new HttpsError(
+    "failed-precondition",
+    "Permission to send the photo to the AI service is required.",
+    { code: "scan-consent-required" },
+  );
+}
+
+// The model's verdict and its own words can disagree. A "YES" whose sentence or
+// advice forbids parking, or says the sign could not be read, is not a yes.
+const SIGN_PROHIBITION = /\b(no (parking|standing|stopping)(?! (restrictions?|limits?)\b)|(not|isn'?t) (permitted|allowed|legal)|(cannot|can'?t|may not|do not|don'?t) park|prohibited|tow[- ]away|(will|may) be (towed|ticketed)|move (your |the )?(car|vehicle))\b/i;
+const SIGN_UNCERTAINTY = /\b(unclear|ambiguous|illegible|unreadable|partly|partially|obscured|blurry|cut off|cannot (be )?(read|determine[d]?|tell)|can'?t (read|determine|tell)|not (clear|clearly|visible|legible)|might|depends)\b/i;
+const SIGN_PERMISSION = /\b(you (can|may) park|parking is (allowed|permitted)|free to park|safe to park)\b/i;
+const SIGN_QUALIFIER = /\b(after|until|till|from|before|except|only|once|when|unless|outside|on (mon|tue|wed|thu|fri|sat|sun|week))/i;
+
+function _reconcileSignVerdict(status, explanation, advice) {
+  const words = `${explanation} ${advice ?? ""}`;
+  const verdict = status === "YES" && (SIGN_PROHIBITION.test(words) || SIGN_UNCERTAINTY.test(words))
+    ? "CONDITIONAL" : status;
+  // Unqualified permission is never shown beside a verdict that is not a yes.
+  const unqualified = verdict !== "YES" && advice !== null
+    && SIGN_PERMISSION.test(advice) && !SIGN_QUALIFIER.test(advice);
+  return { status: verdict, actionableAdvice: unqualified ? null : advice };
+}
+
 /**
  * Turns raw model text into the client contract, or a conservative ERROR.
  *
@@ -6609,12 +6638,15 @@ function _parseSignAnalysis(text) {
   if (!ALLOWED_STATUS.has(parsed.status) || explanation === "") {
     return { status: "ERROR", explanation: "Could not parse sign analysis response." };
   }
+  const { status, actionableAdvice } = _reconcileSignVerdict(
+    parsed.status, explanation, boundStr(parsed.actionableAdvice, 150),
+  );
   return {
-    status: parsed.status,
+    status,
     explanation,
     restrictionStartsAt: boundStr(parsed.restrictionStartsAt, 40),
     restrictionEndsAt: boundStr(parsed.restrictionEndsAt, 40),
-    actionableAdvice: boundStr(parsed.actionableAdvice, 150),
+    actionableAdvice,
   };
 }
 
@@ -6734,6 +6766,7 @@ exports.analyzeSign = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Must be signed in.");
     await assertProductAccess(request.auth.uid);
+    assertScanConsent(request.data || {}, _callableHooks.legacyScanAllowed ?? LEGACY_SCAN_WITHOUT_CONSENT_ALLOWED);
     const { imageBase64 } = request.data || {};
     if (typeof imageBase64 !== "string" || imageBase64.length === 0) {
       throw new HttpsError("invalid-argument", "imageBase64 is required.");
@@ -7036,6 +7069,12 @@ exports.submitReport = onCall(
   (request) => submitReportHandler(request, { db }),
 );
 
+// PQ447-04: marks a report an installed client wrote itself, and limits how many.
+exports.screenClientReport = onDocumentCreated(
+  { document: 'reports/{reportId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => screenClientReport(db, event.params.reportId),
+);
+
 // BC-10: pushes driven by documents other code already commits. They must run
 // as parqueen-messaging, the only one of these identities that can send.
 const pushDeps = () => ({
@@ -7043,7 +7082,9 @@ const pushDeps = () => ({
   now: () => Date.now(),
   sendEach: (pushes) => _pingNotificationHooks.sendEach?.(pushes) ?? getMessaging().sendEach(pushes),
 });
-const PUSH_TRIGGER = { region: 'us-central1', serviceAccount: 'parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com' };
+// retry: an interrupted or refused send is delivered again; each push is leased
+// in notificationDeliveries and events older than ten minutes are dropped.
+const PUSH_TRIGGER = { region: 'us-central1', retry: true, serviceAccount: 'parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com' };
 exports.pushHandoffProgress = onDocumentUpdated(
   { document: 'spots/{spotId}', ...PUSH_TRIGGER },
   (event) => pushHandoffProgress(event, pushDeps()),
@@ -7079,6 +7120,6 @@ exports.recordConversationEvents = onDocumentWritten(
 exports.notifyNewMessage = onDocumentCreated(
   { document: 'chats/{chatId}/messages/{messageId}', ...PUSH_TRIGGER },
   (event) => createMessagePush({
-    db, Timestamp, stableId, userRecordDenies, sendToUser: (uid, message) => sendToUser(uid, message, pushDeps()),
+    db, stableId, userRecordDenies, sendToUser: (uid, message) => sendToUser(uid, message, pushDeps()),
   })(event),
 );
