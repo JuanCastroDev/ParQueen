@@ -40,7 +40,7 @@ const windowListeners = vi.hoisted(() => {
   return listeners;
 });
 
-vi.mock('../../utils/savedSpot', () => ({ readSavedSpot: mocks.savedSpot }));
+vi.mock('../../hooks/useSavedSpotSession', () => ({ useSavedSpotSession: () => ({ restore: mocks.savedSpot }) }));
 vi.mock('../../utils/geolocation', () => ({ checkLocationPermission: mocks.permission, getCurrentPosition: mocks.position }));
 vi.mock('../../services/geminiService', () => ({ analyzeParkingSign: (...args: any[]) => analyzeParkingSign(...args) }));
 vi.mock('../../services/cleaningSuspensions', () => ({ findCleaningSuspension: mocks.findSuspension }));

@@ -16,7 +16,8 @@ import { toNYCDateKey } from '../../utils/streetIntelligence';
 import { SignScannerArt, StackedSignsGlyph, UnreadableGlyph } from './SignScannerArt';
 import { SignReminder, SignReminderList } from './SignReminders';
 import { SignAtCar, type AtCarAnswer } from './SignAtCar';
-import { readSavedSpot, type SavedSpot } from '../../utils/savedSpot';
+import type { SavedSpot } from '../../utils/savedSpot';
+import { useSavedSpotSession } from '../../hooks/useSavedSpotSession';
 import { compareSignWithParking, currentFixIfAllowed, metersElsewhere, readSessionCleaning, type PhoneFix } from '../../utils/parkingSignLink';
 import {
   describeSign, formatClock, formatDate, formatRange, formatScanTime, isNextNewYorkDay, isSameNewYorkDay,
@@ -99,6 +100,8 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
   /** The parked car this photo might belong to, and where the phone was. Kept in memory only. */
   const [parking, setParking] = useState<{ spot: SavedSpot; fix?: PhoneFix | null } | null>(null);
   const [atCar, setAtCar] = useState<AtCarAnswer>('ask');
+  /** Read only: the scanner never changes the parking session. */
+  const parkingSession = useSavedSpotSession(signedInAccountId());
   const askingConsentRef = useRef(askingConsent);
   askingConsentRef.current = askingConsent;
   const declineRef = useRef<HTMLButtonElement>(null);
@@ -229,7 +232,7 @@ export const SignScannerView = ({ onBack, androidBackRef }: SignScannerViewProps
     setCameraMissed(false);
     const requestId = ++requestIdRef.current;
     inFlightRef.current = false;
-    const spot = readSavedSpot(Date.now(), signedInAccountId());
+    const spot = parkingSession.restore();
     setParking(spot ? { spot } : null);
     setAtCar('ask');
     if (spot) {
