@@ -29,6 +29,9 @@ const PUSH_COPY = Object.freeze({
   delayed_body: { en: 'Open the Ping you claimed for details.', es: 'Abre el Ping que reclamaste para ver los detalles.' },
   handoff_success_title: { en: 'Handoff complete', es: 'Entrega completada' },
   handoff_success_body: { en: 'Open ParQueen to see the result.', es: 'Abre ParQueen para ver el resultado.' },
+
+  message_new_title: { en: 'New parking message', es: 'Nuevo mensaje de estacionamiento' },
+  message_new_body: { en: 'Open ParQueen to view.', es: 'Abre ParQueen para verlo.' },
 });
 
 function pushCopy(key, lang, params = {}) {

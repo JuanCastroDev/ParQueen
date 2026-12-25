@@ -24,7 +24,7 @@ vi.mock('../services/geminiService', () => new Proxy({}, {
         return undefined;
     },
 }));
-vi.mock('../utils/moderation', () => ({ moderateMessage: () => null }));
+vi.mock('../utils/messageModeration', () => ({ classifyMessage: () => null }));
 interface CallableCall { name: string; payload: any }
 let callableCalls: CallableCall[] = [];
 // When null, every callable invocation resolves immediately with a generic
@@ -718,8 +718,9 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
         await act(async () => {
-            clickButtonWithText(renderer, t('messages.block_user'));
+            clickButtonWithText(renderer, t('messages.block_confirm'));
             await flush();
         });
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_blocked'))).toHaveLength(1);
@@ -755,8 +756,9 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
         await act(async () => {
-            clickButtonWithText(renderer, t('messages.block_user'));
+            clickButtonWithText(renderer, t('messages.block_confirm'));
             await flush();
         });
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_blocked'))).toHaveLength(1);
@@ -2047,7 +2049,9 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         vi.useRealTimers();
     });
 
-    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat');
+    // Opening from a Ping calls openConversation (D-01); "nothing was sent" means nothing beyond that.
+    const beyondOpening = () => callableCalls.filter(call => call.name !== 'openConversation');
+    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat' && call.name !== 'openConversation');
     function expectNoAiProcessing() {
         expect(aiCalls()).toEqual([]);
         expect(callableCalls.some(call => call.name === 'generateSmartReplies')).toBe(false);
@@ -2204,7 +2208,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         // A failed send, then a manual retry.
         await typeAndSend(renderer, 'Fictional reply one');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2290,12 +2294,12 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await act(async () => { await flush(); });
         expect(getMessageInput(renderer).props.value).toBe('On my way!');
         expect(scrollMock.focus).toHaveBeenCalled();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         // q-filled / q-typing: with text in the box the replies step aside, so nothing can overwrite it.
         expect(quickReplyGroup(renderer)).toBeUndefined();
         typeDraft(renderer, 'On my way! Blue car');
         expect(quickReplyGroup(renderer)).toBeUndefined();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2315,8 +2319,8 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await typeAndSend(renderer, 'Fictional manual message');
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
-        expect(callableCalls.map(call => call.payload)).toEqual([
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.payload)).toEqual([
             expect.objectContaining({ chatId: pingChatId, text: 'Fictional manual message' }),
             expect.objectContaining({ chatId: pingChatId, text: 'Which car?' }),
         ]);
@@ -2333,7 +2337,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         expect(quickReplies(renderer)).toEqual(['¿Sigue disponible el lugar?', '¿A qué hora te vas?', '¿Cuál es tu carro?']);
         tapQuickReply(renderer, '¿Cuál es tu carro?');
         expect(getMessageInput(renderer).props.value).toBe('¿Cuál es tu carro?');
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2347,7 +2351,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
         // Server-side moderation still refuses; the draft is kept and the failure shows.
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage']);
         expect(getMessageInput(renderer).props.value).toBe('Which car?');
         expect(renderer.root.findAll(n => n.props.role === 'alert')).toHaveLength(1);
         typeDraft(renderer, '');
@@ -2364,7 +2368,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         // Empty or whitespace text is never sent, from the box or anywhere else.
         typeDraft(renderer, '   ');
         expect(getSendButton(renderer).props.disabled).toBe(true);
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2559,7 +2563,8 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
     it('scope · blocking: the same pair reopened later from the inbox inherits no Ping', async () => {
         const renderer = await openFromPingWithReplies();
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
-        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); await flush(); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_confirm')); await flush(); });
         expect(isInConversationDetail(renderer)).toBe(false);
         // Unblocked again (the mock keeps blockedUsers empty), the thread is in the inbox.
         emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
@@ -2657,5 +2662,48 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         for (const key of ['lastReadChat_' + JSON.stringify(['me', pingChatId])]) stored.push(String(localStorage.getItem(key)));
         expect(stored.join('')).not.toContain(SECRET);
         act(() => renderer.unmount());
+    });
+});
+
+describe('MessagesView — safety: block, restriction and report', () => {
+    async function openThread(extra: Record<string, any> = {}) {
+        const renderer = await renderMessages();
+        const base = chatDoc('alice_me', ['me', 'alice']);
+        emitChats([{ id: base.id, data: () => ({ ...base.data(), ...extra }) }]);
+        await act(async () => { await flush(); });
+        openFirstConversation(renderer);
+        const doc = messageDoc('m1', { senderId: 'alice', text: 'rude words', ms: T0 });
+        emitMessages(messagesSnapshotCalls.length - 1, [doc], [{ type: 'added', doc }]);
+        return renderer;
+    }
+    const openReport = async (renderer: TestRenderer.ReactTestRenderer) => {
+        clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_user')); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_spam')); });
+    };
+    const reportCalls = () => callableCalls.filter(c => c.name === 'submitReport');
+
+    it('a restricted conversation stays readable but has no composer', async () => {
+        const renderer = await openThread({ restrictedAt: tsAt(T0) });
+        expect(renderer.root.findAllByType('input')).toHaveLength(0);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.closed_title'))).toHaveLength(1);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === 'rude words')).toHaveLength(1);
+    });
+
+    it('newly selected messages are reviewed before they are sent, then go by id with their preview hash', async () => {
+        callableCalls = [];
+        const renderer = await openThread();
+        await openReport(renderer);
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_select')); });
+        await act(async () => { renderer.root.findAll(n => n.type === 'input' && n.props.type === 'checkbox')[0].props.onChange(); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_send')); await flush(); });
+        expect(reportCalls()).toHaveLength(0);
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_send')); await flush(); await new Promise(r => setTimeout(r, 20)); });
+        expect(reportCalls()).toHaveLength(1);
+        expect(reportCalls()[0].payload).toMatchObject({
+            targetUid: 'alice', conversationId: 'alice_me', reason: 'Spam', selectedMessageIds: ['m1'],
+            previewHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(JSON.stringify(reportCalls()[0].payload)).not.toContain('rude words');
     });
 });

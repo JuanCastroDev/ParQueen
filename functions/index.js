@@ -54,10 +54,13 @@ const { releaseClaimsOfDeletedUser } = require('./deletedUserClaimRelease');
 const { applyBlockChange, blockedUsersOf, withoutBlockedPairs } = require('./blockAuthority');
 const { submitReportHandler, anonymizeReportEvidence } = require('./submitReport');
 const { syncPublicProfile } = require('./publicProfile');
+const { createConversationHandlers, assertConversationOpen, isPingConversation } = require('./conversations');
 const { deletionStatus } = require('./deletionStatus');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
 const { pushHandoffNotice, pushHandoffProgress } = require('./handoffPush');
+const { sendToUser } = require('./pushDelivery');
+const { createMessagePush } = require('./messagePush');
 const {
   LOCK_MATCH,
   expectedClaimFromSpot,
@@ -2129,7 +2132,10 @@ async function deleteChatHandler(request) {
   if (!alreadyDeleting && typeof exports._productAccessHooks.beforeProtectedWrite === 'function') {
     await exports._productAccessHooks.beforeProtectedWrite({ uid, op: 'deleteChat' });
   }
-  await markChatDeletingAndRecursiveDelete(chatRef, uid);
+  // A per-Ping conversation is removed for this driver only (F-03); legacy pair
+  // chats keep their behaviour (FD-02).
+  if (isPingConversation(chatData)) await conversations().removeForDriver(chatRef, uid);
+  else await markChatDeletingAndRecursiveDelete(chatRef, uid);
   return { success: true };
 }
 
@@ -2170,7 +2176,7 @@ async function sendMessageHandler(request) {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
   await assertProductAccess(request.auth.uid);
 
-  const { chatId, clientRequestId, text } = request.data || {};
+  const { chatId, clientRequestId, text, attempt } = request.data || {};
   if (
     typeof chatId !== 'string' || chatId.length === 0 || chatId.length > 200 ||
     typeof clientRequestId !== 'string' || !SEND_MESSAGE_ID_RE.test(clientRequestId) ||
@@ -2237,6 +2243,12 @@ async function sendMessageHandler(request) {
       // not erase that historical message.
       return { id: messageRef.id };
     }
+    // A block closes the pair's conversations for good (BC-04): unblocking
+    // never clears restrictedAt. The answer is the same as for a block.
+    if (chatData.restrictedAt) {
+      throw new HttpsError('permission-denied', "You can't message this user.", { code: 'conversation-unavailable' });
+    }
+    await assertConversationOpen({ tx, db, chat: chatData, uid, attempt, HttpsError, nowMs: Date.now() });
     if (!participantIdIsUsable(uid)) {
       throw new HttpsError('permission-denied', 'Not a participant in this chat.');
     }
@@ -7015,4 +7027,34 @@ exports.pushHandoffProgress = onDocumentUpdated(
 exports.pushHandoffNotice = onDocumentCreated(
   { document: 'spotNotifications/{notificationId}', ...PUSH_TRIGGER },
   (event) => pushHandoffNotice(event, pushDeps()),
+);
+
+// WP-50 / WP-51: one conversation per Ping and pair of drivers (FD-02). Legacy
+// pair chats are untouched by these.
+const conversations = () => createConversationHandlers({
+  db, HttpsError, FieldValue, Timestamp, checkRateLimit, assertProductAccess, throwIfDeleting, userRecordDenies, usersAreBlocked,
+  hooks: exports._productAccessHooks,
+});
+exports.openConversation = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => conversations().openConversation(request),
+);
+exports.startRequest = onCall(
+  { region: 'us-central1', enforceAppCheck: true, maxInstances: 10, serviceAccount: 'parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (request) => conversations().startRequest(request),
+);
+exports.recordConversationEvents = onDocumentWritten(
+  { document: 'spots/{spotId}', region: 'us-central1', retry: true, serviceAccount: 'parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com' },
+  (event) => conversations().recordSpotChange(
+    event.params.spotId, event.data?.before?.data() ?? null, event.data?.after?.data() ?? null, Date.parse(event.time) || Date.now(),
+  ),
+);
+
+// WP-54: "new message" push. A trigger, never part of sendMessage, so a push
+// problem can never fail or delay a send.
+exports.notifyNewMessage = onDocumentCreated(
+  { document: 'chats/{chatId}/messages/{messageId}', ...PUSH_TRIGGER },
+  (event) => createMessagePush({
+    db, Timestamp, stableId, userRecordDenies, sendToUser: (uid, message) => sendToUser(uid, message, pushDeps()),
+  })(event),
 );

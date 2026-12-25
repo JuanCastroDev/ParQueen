@@ -462,18 +462,29 @@ describe('sendMessage — authoritative chat message write path', () => {
         await db.collection('users').doc(uidA).collection('private').doc('social').delete().catch(() => {});
     });
 
-    it('SM-26: removing the block restores permitted messaging with no other cleanup', async () => {
+    it('SM-26: removing the block restores messaging only outside the conversations the block closed (BC-04)', async () => {
         await setBlocked(uidA, uidB);
         const denied = await callDirect(uidB, { chatId, clientRequestId: testId('denied'), text: 'still blocked' });
         expect(denied.error.code).toBe('permission-denied');
+        // The block trigger stamps the pair's conversation; stamp it here too so the check does not depend on timing.
+        await db.collection('chats').doc(chatId).update({ restrictedAt: Timestamp.now() });
         await db.collection('users').doc(uidA).collection('private').doc('social').set({ blockedUsers: [] });
+        for (const sender of [uidA, uidB]) {
+            const closed = await callDirect(sender, { chatId, clientRequestId: testId('closed'), text: 'after unblock' });
+            expect(closed.error.code).toBe('permission-denied');
+        }
+        expect(await messageCount(chatId)).toBe(0);
+
+        const freshChatId = testId('chat-after');
+        await createChat(freshChatId, [uidA, uidB]);
         const clientRequestId = testId('restored');
-        const { result, error } = await callDirect(uidB, { chatId, clientRequestId, text: 'after unblock' });
+        const { result, error } = await callDirect(uidB, { chatId: freshChatId, clientRequestId, text: 'after unblock' });
         expect(error).toBeUndefined();
         expect(result.success).toBe(true);
-        const doc = await db.collection('chats').doc(chatId).collection('messages').doc(clientRequestId).get();
+        const doc = await db.collection('chats').doc(freshChatId).collection('messages').doc(clientRequestId).get();
         expect(doc.data().text).toBe('after unblock');
         expect(doc.data().senderId).toBe(uidB);
+        await cleanupChat(freshChatId);
     });
 
     it('SM-27: a block does not destroy history, and a retry of an already-sent id does not create another message', async () => {

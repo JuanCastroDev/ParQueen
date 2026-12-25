@@ -61,14 +61,14 @@ function checkContactInfo(text) {
   return false;
 }
 
-// Chat-message-specific combinator: banned words + contact/solicitation
-// patterns — the exact pair moderateContent already applies when
-// type === 'message'. Does not include checkImpersonation (username-only,
-// stays in index.js).
+// Chat messages use word-level matching (messageModeration.js): the compact
+// substring match above is right for usernames, but refused ordinary parking
+// messages such as "this hit" or "buenas tardes".
+const { classifyMessage } = require('./messageModeration');
+const MESSAGE_REASONS = { abuse: 'inappropriate_content', contact: 'contact_info' };
 function moderateMessageServer(text) {
-  if (checkBannedWords(text)) return { allowed: false, reason: 'inappropriate_content' };
-  if (checkContactInfo(text)) return { allowed: false, reason: 'contact_info' };
-  return { allowed: true, reason: null };
+  const refusal = classifyMessage(text);
+  return { allowed: refusal === null, reason: refusal ? MESSAGE_REASONS[refusal] : null };
 }
 
 module.exports = { checkBannedWords, checkContactInfo, normalizeText, moderateMessageServer };
