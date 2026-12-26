@@ -61,7 +61,7 @@ describe('NotificationEnableCard', () => {
     );
     const rendered = text(renderer);
     expect(rendered).toContain('Parking alerts aren’t available yet on iPhone');
-    expect(rendered).toContain('not enabled in this TestFlight yet');
+    expect(rendered).toContain('not enabled in this version yet');
     expect(rendered).not.toContain('Add to Home Screen');
     expect(rendered).not.toContain('Safari');
     expect(renderer.root.findAllByProps({ 'data-notification-action': 'enable' })).toHaveLength(0);

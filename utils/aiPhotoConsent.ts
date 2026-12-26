@@ -33,3 +33,11 @@ export function grantAiPhotoConsent(uid: string | null = signedInAccountId()): v
     localStorage.setItem(AI_PHOTO_CONSENT_KEY_PREFIX + uid, '1');
   } catch { /* storage refused: the question is asked again */ }
 }
+
+/** Withdrawal from Settings. The Scanner asks again before it sends another photo. */
+export function revokeAiPhotoConsent(uid: string | null = signedInAccountId()): void {
+  if (!uid) return;
+  try {
+    localStorage.removeItem(AI_PHOTO_CONSENT_KEY_PREFIX + uid);
+  } catch { /* storage refused: nothing was stored either */ }
+}

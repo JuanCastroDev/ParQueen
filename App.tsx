@@ -72,6 +72,7 @@ import { nearbyPermissionState, type LocationCallbacks } from './utils/nearbyAct
 import { checkLocationPermission, requestLocationPermission } from './utils/geolocation';
 import { resolveGeolocationPath } from './utils/geolocationPlatform';
 import { t } from './i18n';
+import { titleText } from './views/street-parking/finder/format';
 import { clearDeviceState } from './utils/deviceStatePolicy';
 import { languageSync } from './utils/languageSync';
 import { useThemePreference } from './utils/themePreference';
@@ -1518,8 +1519,8 @@ export default function App() {
       {titleUnlock && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--color-glass)] backdrop-blur-xl border border-yellow-500/30 rounded-2xl px-6 py-4 shadow-2xl text-center pointer-events-none">
           <div className="text-3xl mb-1">👑</div>
-          <p className="text-sm font-bold text-[var(--color-text)]">New Title Unlocked!</p>
-          <p className="text-base font-extrabold text-[var(--color-warning)] mt-0.5">{titleUnlock}</p>
+          <p className="text-sm font-bold text-[var(--color-text)]">{t('profile.title_unlocked')}</p>
+          <p className="text-base font-extrabold text-[var(--color-warning)] mt-0.5">{titleText(titleUnlock)}</p>
         </div>
       )}
 

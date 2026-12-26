@@ -14,6 +14,7 @@ import { getInitials } from '../utils/profileAvatar';
 import { validateAvatarUpload } from '../utils/avatarUploadValidation';
 import { deriveImpactCounts } from '../utils/profileImpact';
 import { t, useLang, getLang } from '../i18n';
+import { titleText } from './street-parking/finder/format';
 import { InlineLoader } from '../components/LoadingScreen';
 import { NavigationBar } from './street-parking/NavigationBar';
 
@@ -203,7 +204,7 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
   const journey = describeJourney(crowns);
   const initials = getInitials(user?.username, user?.fullName);
   // Derived from Crowns, never from the stored title, so header, badge and progress agree.
-  const currentTitle = journey.tier === 0 ? t('profile.newcomer') : TITLE_THRESHOLDS[journey.tier].title;
+  const currentTitle = journey.tier === 0 ? t('profile.newcomer') : titleText(TITLE_THRESHOLDS[journey.tier].title);
   // pingsShared and successfulHandoffs are the durable users/{uid} counters App.tsx keeps live.
   const counts = deriveImpactCounts({
     pingsShared: user?.impactStats?.pingsShared,
@@ -226,7 +227,10 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
 
   const vehicleColor = user?.vehicleColor ? (colorLabels[user.vehicleColor] ?? user.vehicleColor) : '';
   const vehicleType = user?.vehicleType ? (typeLabels[user.vehicleType] ?? user.vehicleType) : '';
-  const vehicleName = [vehicleColor, user?.vehicleBrand].filter(Boolean).join(' ');
+  // Spanish puts the colour after the make: "Honda azul".
+  const vehicleName = (getLang() === 'es'
+    ? [user?.vehicleBrand, vehicleColor.toLocaleLowerCase('es')]
+    : [vehicleColor, user?.vehicleBrand]).filter(Boolean).join(' ');
   const hasVehicle = !!(user?.vehicleBrand || user?.vehicleColor || user?.vehicleType);
   // Only the parts that exist: "Yellow Alfa Romeo" over "Compact", or just the type.
   const vehiclePrimary = vehicleName || vehicleType;
@@ -361,7 +365,7 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
                     <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">{t('profile.next_label')}</p>
                     <p className="flex items-center justify-end gap-1.5 mt-0.5 text-[13.5px] font-semibold text-[var(--color-text-secondary)]">
                       <CrownBadge tier={journey.next.tier} size={13} />
-                      <span className="truncate">{journey.next.title}</span>
+                      <span className="truncate">{titleText(journey.next.title)}</span>
                     </p>
                   </div>
                 </div>
@@ -371,7 +375,7 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
                   aria-valuemin={journey.from}
                   aria-valuemax={journey.to}
                   aria-valuenow={crowns}
-                  aria-valuetext={t('profile.progress_valuetext', { count: crowns, total: journey.to, title: journey.next.title })}
+                  aria-valuetext={t('profile.progress_valuetext', { count: crowns, total: journey.to, title: titleText(journey.next.title) })}
                   className="pq-progress-track mt-3.5"
                 >
                   <div className="pq-progress-fill" style={{ width: `${journey.pct}%` }} />
