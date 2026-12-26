@@ -35,7 +35,7 @@ export function ActiveClaimRecovery({
   if (claims.length === 0 && !error && !ack) return null;
   return (
     <div
-      className="absolute top-4 left-0 right-0 z-30 flex justify-center px-4 pointer-events-none"
+      className="absolute top-[calc(env(safe-area-inset-top,0px)+1rem)] left-0 right-0 z-30 flex justify-center px-4 pointer-events-none"
       role="region"
       aria-label={t('finder.recovery_label')}
     >

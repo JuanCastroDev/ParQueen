@@ -11,3 +11,11 @@ describe('page headers keep clear of the status bar', () => {
     expect(source).not.toMatch(/min-h-full bg-\[var\(--color-bg\)\] text-\[var\(--color-text\)\] pt-4/);
   });
 });
+
+describe('messages pinned to the top keep clear of the status bar', () => {
+  it.each(['views/StreetParkingView.tsx', 'views/street-parking/ActiveClaimRecovery.tsx', 'components/ForegroundNotificationToast.tsx'])('%s', (file) => {
+    const source = readFileSync(path.resolve(__dirname, '..', file), 'utf8');
+    expect(source).toContain('top-[calc(env(safe-area-inset-top,0px)+1rem)]');
+    expect(source).not.toMatch(/(absolute|fixed) top-4 left-/);
+  });
+});
