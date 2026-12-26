@@ -92,13 +92,13 @@ describe('open scheduled Ping card transition', () => {
         vi.setSystemTime(scheduledAt - 1_000);
         let renderer: TestRenderer.ReactTestRenderer;
         act(() => { renderer = TestRenderer.create(<ClockedCard ping={selectedItem} />); });
-        expect(JSON.stringify(renderer!.toJSON())).toContain('Reserve this spot');
+        expect(JSON.stringify(renderer!.toJSON())).toContain('Claim for later');
 
         act(() => { vi.advanceTimersByTime(1_000); });
         const liveMarkup = JSON.stringify(renderer!.toJSON());
         expect(liveMarkup).toContain('Claim this spot');
         expect(liveMarkup).toContain('Available now');
-        expect(liveMarkup).not.toContain('Reserve this spot');
+        expect(liveMarkup).not.toContain('Claim for later');
         act(() => renderer!.unmount());
     });
 
@@ -118,7 +118,7 @@ describe('open scheduled Ping card transition', () => {
 
         act(() => { vi.advanceTimersByTime(1_000); });
         expect(renders).toBe(rendersAfterReschedule);
-        expect(JSON.stringify(renderer!.toJSON())).toContain('Reserve this spot');
+        expect(JSON.stringify(renderer!.toJSON())).toContain('Claim for later');
         act(() => renderer!.unmount());
     });
 
@@ -127,7 +127,7 @@ describe('open scheduled Ping card transition', () => {
 
         expect(markup).toContain('Upcoming');
         expect(markup).toContain('plans to leave at');
-        expect(markup).toContain('Reserve this spot');
+        expect(markup).toContain('Claim for later');
         expect(markup).not.toContain('Claim this spot');
     });
 
@@ -137,7 +137,7 @@ describe('open scheduled Ping card transition', () => {
         expect(markup).toContain('Available now');
         expect(markup).toContain('Ping ends');
         expect(markup).toContain('Claim this spot');
-        expect(markup).not.toContain('Reserve this spot');
+        expect(markup).not.toContain('Claim for later');
     });
 
     it('uses the same phase behavior in Spanish', () => {
@@ -186,8 +186,8 @@ describe('open scheduled Ping card transition', () => {
 
         const before = renderClaimed(scheduledAt - 1);
         const after = renderClaimed(scheduledAt + 1);
-        expect(before).toContain('Reserved for you');
-        expect(after).toContain('Reserved for you');
+        expect(before).toContain('Your claim');
+        expect(after).toContain('Your claim');
         expect(after).toContain('Start heading there');
     });
 
