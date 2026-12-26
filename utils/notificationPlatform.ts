@@ -14,14 +14,12 @@ export const readNotificationPlatformEnv = (): NotificationPlatformEnv => ({
 });
 
 /**
- * Web/PWA keep Firebase Web Messaging. Capacitor Android uses the official
- * `@capacitor/push-notifications` plugin. Capacitor iOS stays on the browser
- * path and does not register for APNs. Native-shell availability is classified
- * separately so the installed app does not inherit Safari Home Screen guidance.
+ * Web/PWA keep Firebase Web Messaging. The Android and iOS apps use the official
+ * `@capacitor/push-notifications` plugin; on iOS the AppDelegate hands it the FCM token.
  */
 export const resolveNotificationPath = (
   env: NotificationPlatformEnv = readNotificationPlatformEnv(),
 ): NotificationPath => {
   if (streetIntelQaBuild()) return 'browser';
-  return env.isNative && env.platform === 'android' ? 'native' : 'browser';
+  return env.isNative && (env.platform === 'android' || env.platform === 'ios') ? 'native' : 'browser';
 };

@@ -6,11 +6,7 @@ describe('resolveNotificationPath', () => {
     expect(resolveNotificationPath({ isNative: false, platform: 'web' })).toBe('browser');
   });
 
-  it('selects the native Capacitor path only on Capacitor Android', () => {
-    expect(resolveNotificationPath({ isNative: true, platform: 'android' })).toBe('native');
-  });
-
-  it('keeps Capacitor iOS off the native push path', () => {
-    expect(resolveNotificationPath({ isNative: true, platform: 'ios' })).toBe('browser');
+  it.each(['android', 'ios'])('selects the native Capacitor path in the %s app', (platform) => {
+    expect(resolveNotificationPath({ isNative: true, platform })).toBe('native');
   });
 });

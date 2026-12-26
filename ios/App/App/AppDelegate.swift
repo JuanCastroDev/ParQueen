@@ -3,6 +3,7 @@ import Capacitor
 import FirebaseAuth
 import FirebaseAppCheck
 import FirebaseCore
+import FirebaseMessaging
 
 private final class ParQueenAppCheckProviderFactory: NSObject, AppCheckProviderFactory {
     func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
@@ -38,10 +39,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         guard FirebaseApp.app() != nil else { return }
         Auth.auth().setAPNSToken(deviceToken, type: .unknown)
+
+        // Push alerts are sent through Firebase Cloud Messaging, so the app needs the FCM token, not the APNs one.
+        // The push plugin receives it only while the web app is registering for alerts.
+        Messaging.messaging().apnsToken = deviceToken
+        Messaging.messaging().token { token, error in
+            if let token = token {
+                NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: token)
+            } else if let error = error {
+                NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+            }
+        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        _ = (error as NSError).domain
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
     }
 
     func application(

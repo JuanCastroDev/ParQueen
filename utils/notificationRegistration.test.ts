@@ -211,10 +211,10 @@ describe('notification registration service', () => {
     expect(inspectBrowserNotificationPlatform({ isNative: true, platform: 'ios' })).not.toBe('ios_install_required');
   });
 
-  it('does not register native push from the Capacitor iOS shell', async () => {
+  it('uses the native plugin in the iOS app and asks only when the driver enables alerts', async () => {
     const plugin = {
       checkPermissions: vi.fn(async () => ({ receive: 'prompt' })),
-      requestPermissions: vi.fn(async () => ({ receive: 'granted' })),
+      requestPermissions: vi.fn(async () => ({ receive: 'denied' })),
       register: vi.fn(async () => undefined),
       unregister: vi.fn(async () => undefined),
       createChannel: vi.fn(async () => undefined),
@@ -222,23 +222,16 @@ describe('notification registration service', () => {
     } satisfies NativePushPlugin;
     const env = { isNative: true, platform: 'ios' as const };
     const path = resolveNotificationPath(env);
-    expect(path).toBe('browser');
+    expect(path).toBe('native');
     const service = createParQueenNotificationRegistration(path, plugin, env);
 
-    await expect(service.inspect()).resolves.toEqual({
-      capability: 'ios_native_unavailable',
-      permission: 'unavailable',
-      registration: 'not_registered',
-    });
-    await expect(service.enable('user-a')).resolves.toMatchObject({
-      capability: 'ios_native_unavailable',
-      registration: 'not_registered',
-    });
+    await expect(service.inspect()).resolves.toMatchObject({ capability: 'supported', registration: 'not_registered' });
     await service.refreshGranted('user-a', true);
-
-    expect(plugin.register).not.toHaveBeenCalled();
     expect(plugin.requestPermissions).not.toHaveBeenCalled();
-    expect(plugin.checkPermissions).not.toHaveBeenCalled();
+
+    await expect(service.enable('user-a')).resolves.toMatchObject({ permission: 'denied' });
+    expect(plugin.requestPermissions).toHaveBeenCalledTimes(1);
+    expect(plugin.register).not.toHaveBeenCalled();
   });
 
   it('keeps Android on the native plugin path without registering during inspect', async () => {
