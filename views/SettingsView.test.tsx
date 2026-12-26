@@ -21,6 +21,8 @@ const store = vi.hoisted(() => {
     return map;
 });
 
+const appInfo = vi.hoisted(() => vi.fn(async (): Promise<{ version: string; build: string } | null> => null));
+vi.mock('../utils/nativeBridge', () => ({ getAppInfo: appInfo }));
 vi.mock('../hooks/useFocusOnMount', () => ({ useFocusOnMount: vi.fn() }));
 vi.mock('../firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({ doc: vi.fn(), updateDoc: vi.fn() }));
@@ -36,11 +38,11 @@ import { setLang } from '../i18n';
 const textOf = (n: any): string => typeof n === 'string' ? n : (n?.children ?? []).map(textOf).join('');
 
 function render(props: Partial<React.ComponentProps<typeof SettingsView>> = {}) {
-    const spies = { setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(), toggleTheme: vi.fn() };
+    const spies = { setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(), onThemeChange: vi.fn() };
     let r!: TestRenderer.ReactTestRenderer;
     act(() => {
         r = TestRenderer.create(
-            <SettingsView user={{ email: 'driver@example.com', emailVerified: true, notificationRadius: 2 }} theme="dark" {...spies} {...props} />,
+            <SettingsView user={{ email: 'driver@example.com', emailVerified: true, notificationRadius: 2 }} themePreference="dark" {...spies} {...props} />,
         );
     });
     const rowNamed = (label: string) => r.root.findAll(n => (n.type === 'button' || n.type === 'a') && (n.props['aria-label'] === label || textOf(n).includes(label)))[0];
@@ -294,15 +296,18 @@ describe('SettingsView — structure and navigation', () => {
 });
 
 describe('SettingsView — preferences', () => {
-    it('Dark theme is a real switch with name and state, and toggles', () => {
-        const { r, spies } = render({ theme: 'dark' });
-        const sw = r.root.findByProps({ role: 'switch', 'aria-label': 'Dark theme' });
-        expect(sw.props['aria-label']).toBe('Dark theme');
-        expect(sw.props['aria-checked']).toBe(true);
-        act(() => sw.props.onClick());
-        expect(spies.toggleTheme).toHaveBeenCalledTimes(1);
-        const light = render({ theme: 'light' });
-        expect(light.r.root.findByProps({ role: 'switch', 'aria-label': 'Dark theme' }).props['aria-checked']).toBe(false);
+    it('Appearance is a named radio group with three options, one checked, and selects', () => {
+        const { r, spies } = render({ themePreference: 'dark' });
+        expect(r.root.findByProps({ role: 'radiogroup' }).props['aria-labelledby']).toBe('pq-set-appearance');
+        const options = (view: TestRenderer.ReactTestRenderer) => view.root.findAllByProps({ role: 'radio' });
+        const checked = (view: TestRenderer.ReactTestRenderer) => options(view).filter(o => o.props['aria-checked']).map(textOf);
+        expect(options(r).map(textOf)).toEqual(['Match phone', 'Light', 'Dark']);
+        expect(checked(r)).toEqual(['Dark']);
+        act(() => options(r)[1].props.onClick());
+        expect(spies.onThemeChange).toHaveBeenCalledTimes(1);
+        expect(spies.onThemeChange).toHaveBeenCalledWith('light');
+        expect(checked(render({ themePreference: 'light' }).r)).toEqual(['Light']);
+        expect(checked(render({ themePreference: 'system' }).r)).toEqual(['Match phone']);
     });
 
     it('Notifications shows the derived status and radius when ready', () => {
@@ -318,7 +323,8 @@ describe('SettingsView — preferences', () => {
     });
 
     it('Location shows the permission summary only when the app knows it', () => {
-        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed · Precise on');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).toContain('Allowed');
+        expect(textOf(render({ permissionState: 'granted' }).rowNamed('Location'))).not.toContain('Precise');
         expect(textOf(render({ permissionState: 'denied_requestable' }).rowNamed('Location'))).toContain('Not allowed');
         expect(textOf(render({}).rowNamed('Location'))).toBe('Location');
     });
@@ -329,28 +335,31 @@ describe('SettingsView — preferences', () => {
 });
 
 describe('SettingsView — account', () => {
+    const badge = (r: TestRenderer.ReactTestRenderer, tone: string) =>
+        r.root.find(n => typeof n.props.className === 'string' && n.props.className.includes(`pq-badge--${tone}`));
+
     it('a verified email shows the address and a text + icon badge', () => {
-        const { rowNamed } = render();
-        const row = rowNamed('Email address');
-        expect(textOf(row)).toContain('driver@example.com');
-        const badge = row.find(n => typeof n.props.className === 'string' && n.props.className.includes('pq-badge--ok'));
-        expect(textOf(badge)).toBe('Verified');
+        const { r } = render();
+        expect(textOf(r.toJSON())).toContain('driver@example.com');
+        expect(textOf(badge(r, 'ok'))).toBe('Verified');
     });
 
     it('an unverified email says so in words', () => {
-        const { rowNamed } = render({ user: { email: 'driver@example.com', emailVerified: false } });
-        const badge = rowNamed('Email address').find(n => typeof n.props.className === 'string' && n.props.className.includes('pq-badge--warn'));
-        expect(textOf(badge)).toBe('Unverified');
+        const { r } = render({ user: { email: 'driver@example.com', emailVerified: false } });
+        expect(textOf(badge(r, 'warn'))).toBe('Unverified');
     });
 
-    it('no email offers "Add email" and opens the existing labelled input', () => {
-        const { r, rowNamed } = render({ user: {} });
-        const row = rowNamed('Email address');
-        expect(textOf(row)).toContain('Add email');
-        act(() => row.props.onClick());
-        const input = r.root.findByType('input');
-        expect(input.props['aria-label']).toBe('Email address');
-        expect(input.props.placeholder).toBe('you@example.com');
+    it('a saved email is read-only and says what it is not used for', () => {
+        const { r, rowNamed } = render();
+        expect(rowNamed('Email address')).toBeUndefined();
+        expect(r.root.findAllByType('input').filter(n => n.props.type === 'email')).toHaveLength(0);
+        expect(textOf(r.root.find(n => n.props.className === 'block mt-1'))).toContain('isn’t used to log in');
+    });
+
+    it('no saved email means no Email row and no prompt to add one', () => {
+        const { r } = render({ user: {} });
+        expect(r.root.findAll(n => typeof n.props.className === 'string' && n.props.className.includes('pq-settings-email'))).toHaveLength(0);
+        expect(textOf(r.root)).not.toMatch(/email/i);
     });
 
     it('a long email truncates on one line with the full address available', () => {
@@ -403,5 +412,37 @@ describe('SettingsView — localisation and theming', () => {
         const { r } = render();
         const classes = r.root.findAll(n => typeof n.props.className === 'string').map(n => n.props.className).join(' ');
         for (const c of ['pq-group', 'pq-settings-row', 'pq-row-icon', 'pq-switch', 'pq-plain-list', 'pq-icon-btn']) expect(classes).toContain(c);
+    });
+});
+
+describe('SettingsView — version row (D-18)', () => {
+    it('shows the installed version and build only when the phone reports them', async () => {
+        const web = render();
+        await act(async () => {});
+        expect(textOf(web.r.root)).not.toContain('ParQueen version');
+        appInfo.mockResolvedValueOnce({ version: '1.0', build: '22' });
+        const native = render();
+        await act(async () => {});
+        expect(textOf(native.r.root)).toContain('ParQueen version 1.0 (22)');
+    });
+});
+
+describe('SettingsView — phone number', () => {
+    it('is masked until its owner asks to see it, and absent without one', () => {
+        const props = {
+            user: {}, setView: vi.fn(), onBack: vi.fn(), onLogout: vi.fn(), onDeleteAccount: vi.fn(),
+            themePreference: 'system' as const, onThemeChange: vi.fn(),
+        };
+        let renderer!: TestRenderer.ReactTestRenderer;
+        act(() => { renderer = TestRenderer.create(<SettingsView {...props} phoneNumber="+15555551234" />); });
+        const text = () => JSON.stringify(renderer.toJSON());
+        expect(text()).toContain('+1 ••• ••• 1234');
+        expect(text()).not.toContain('+15555551234');
+        act(() => { renderer.root.find(n => n.type === 'button' && n.children.includes('Show')).props.onClick(); });
+        expect(text()).toContain('+15555551234');
+
+        act(() => { renderer.update(<SettingsView {...props} />); });
+        expect(text()).not.toContain('Phone number');
+        act(() => renderer.unmount());
     });
 });

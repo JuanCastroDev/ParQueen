@@ -8,6 +8,7 @@ import {
     type ArrivalLocationReading,
     type ArrivalRangeStabilityMemory,
 } from './arrivalLocation';
+import { Btn, Note } from './finder/parts';
 
 interface ArrivalGpsConfirmProps {
     spotId: string;
@@ -20,12 +21,9 @@ interface ArrivalGpsConfirmProps {
     retrying: boolean;
     onArrival: () => void;
     onRetry?: () => void;
+    /** The Navigate button, placed beside I've arrived and emphasised while the driver is still away. */
+    navigate?: (emphasis: 'primary' | 'secondary') => React.ReactNode;
 }
-
-const primaryClass = 'w-full font-bold py-4 rounded-2xl transition-all text-sm active:scale-95 text-white disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100 flex items-center justify-center gap-2';
-const primaryStyle = { background: 'linear-gradient(90deg, var(--color-brand), var(--color-brand-2))' };
-const overrideClass = 'w-full font-bold py-4 rounded-2xl transition-all text-sm active:scale-95 text-white bg-amber-600 hover:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100';
-const secondaryClass = 'w-full font-semibold py-3.5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-card)] hover:bg-white/10 text-[var(--color-text)] text-sm transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100';
 
 function useArrivalClock(frozenNowMs: number | undefined): number {
     const [now, setNow] = useState(() => frozenNowMs ?? Date.now());
@@ -34,7 +32,8 @@ function useArrivalClock(frozenNowMs: number | undefined): number {
         const id = window.setInterval(() => setNow(Date.now()), 1000);
         return () => window.clearInterval(id);
     }, [frozenNowMs]);
-    return frozenNowMs ?? now;
+    // A fix that lands between ticks is newer than the last tick; reading it against that tick called it stale.
+    return frozenNowMs ?? Math.max(now, Date.now());
 }
 
 /**
@@ -52,6 +51,7 @@ export const ArrivalGpsConfirm: React.FC<ArrivalGpsConfirmProps> = ({
     retrying,
     onArrival,
     onRetry,
+    navigate,
 }) => {
     const nowMs = useArrivalClock(frozenNowMs);
     const [rangeMemory, setRangeMemory] = useState<{ spotId: string; value: ArrivalRangeStabilityMemory }>({
@@ -136,68 +136,39 @@ export const ArrivalGpsConfirm: React.FC<ArrivalGpsConfirmProps> = ({
     const [ackedToken, setAckedToken] = useState<string | null>(null);
     const acknowledged = ackedToken === decisionToken;
 
-    if (visibleDecision.kind === 'arrive') {
+    if (visibleDecision.kind === 'arrive' || visibleDecision.kind === 'pending') {
+        const arrived = visibleDecision.kind === 'arrive';
         return (
-            <button
-                onClick={onArrival}
-                disabled={handoffWriteInFlight}
-                aria-busy={arriving}
-                className={primaryClass}
-                style={primaryStyle}
-            >
-                {t('claim_flow.ive_arrived')}
-            </button>
-        );
-    }
-
-    if (visibleDecision.kind === 'pending') {
-        return (
-            <button type="button" disabled className={primaryClass} style={primaryStyle}>
-                {t('claim_flow.arrival_checking')}
-            </button>
+            <div className={navigate ? 'pqf-row2 is-drive' : 'pqf-stack'}>
+                {navigate?.(arrived ? 'secondary' : 'primary')}
+                <Btn
+                    kind={arrived ? 'primary' : 'secondary'}
+                    onClick={arrived ? onArrival : undefined}
+                    disabled={!arrived || handoffWriteInFlight}
+                    busy={arrived && arriving}
+                >
+                    {t(arrived ? 'claim_flow.ive_arrived' : 'claim_flow.arrival_checking')}
+                </Btn>
+            </div>
         );
     }
 
     if (visibleDecision.kind === 'out_of_range') {
         return (
-            <div>
-                <div role="alert" className="mb-3 rounded-2xl border-2 border-amber-500 bg-amber-500/20 px-4 py-3.5">
-                    <p className="flex items-center justify-center gap-2 text-[15px] font-bold text-[var(--color-warning)] text-center">
-                        <AlertTriangle size={16} aria-hidden="true" />
-                        {t('claim_flow.arrival_far_title')}
-                    </p>
-                    <p className="text-[12px] font-semibold text-[var(--color-text)] text-center mt-1.5 leading-relaxed">
-                        {t('claim_flow.arrival_far_body')}
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => onRetry?.()}
-                    disabled={retrying || handoffWriteInFlight || !onRetry}
-                    aria-busy={retrying}
-                    className={`${secondaryClass} mb-2`}
-                >
+            <div className="pqf-stack">
+                {navigate?.('primary')}
+                <Note tone="warn" role="alert" icon={<AlertTriangle size={18} aria-hidden="true" />} title={t('claim_flow.arrival_far_title')}>
+                    {t('claim_flow.arrival_far_body')}
+                </Note>
+                <Btn kind="secondary" onClick={() => onRetry?.()} disabled={retrying || handoffWriteInFlight || !onRetry} busy={retrying}>
                     {retrying ? t('claim_flow.arrival_retrying') : t('claim_flow.arrival_retry')}
-                </button>
+                </Btn>
                 {acknowledged ? (
-                    <button
-                        type="button"
-                        onClick={onArrival}
-                        disabled={handoffWriteInFlight}
-                        aria-busy={arriving}
-                        className={overrideClass}
-                    >
-                        {t('claim_flow.im_here_anyway')}
-                    </button>
+                    <Btn onClick={onArrival} disabled={handoffWriteInFlight} busy={arriving}>{t('claim_flow.im_here_anyway')}</Btn>
                 ) : (
-                    <button
-                        type="button"
-                        onClick={() => setAckedToken(decisionToken)}
-                        disabled={handoffWriteInFlight}
-                        className={secondaryClass}
-                    >
+                    <Btn kind="link" onClick={() => setAckedToken(decisionToken)} disabled={handoffWriteInFlight}>
                         {t('claim_flow.arrival_ack_far')}
-                    </button>
+                    </Btn>
                 )}
             </div>
         );
@@ -210,34 +181,17 @@ export const ArrivalGpsConfirm: React.FC<ArrivalGpsConfirmProps> = ({
             : 'claim_flow.arrival_unavailable_body';
 
     return (
-        <div>
-            <div role="alert" className="mb-3 rounded-2xl border border-amber-500/50 bg-amber-500/10 px-4 py-3.5">
-                <p className="text-[14px] font-bold text-[var(--color-warning)] text-center">
-                    {t('claim_flow.arrival_override_title')}
-                </p>
-                <p className="text-[12px] font-semibold text-[var(--color-text)] text-center mt-1.5 leading-relaxed">
-                    {t(bodyKey)}
-                </p>
-            </div>
+        <div className="pqf-stack">
+            {navigate?.('primary')}
+            <Note tone="warn" role="alert" icon={<AlertTriangle size={18} aria-hidden="true" />} title={t('claim_flow.arrival_override_title')}>
+                {t(bodyKey)}
+            </Note>
             {acknowledged ? (
-                <button
-                    type="button"
-                    onClick={onArrival}
-                    disabled={handoffWriteInFlight}
-                    aria-busy={arriving}
-                    className={overrideClass}
-                >
-                    {t('claim_flow.arrival_override')}
-                </button>
+                <Btn onClick={onArrival} disabled={handoffWriteInFlight} busy={arriving}>{t('claim_flow.arrival_override')}</Btn>
             ) : (
-                <button
-                    type="button"
-                    onClick={() => setAckedToken(decisionToken)}
-                    disabled={handoffWriteInFlight}
-                    className={secondaryClass}
-                >
+                <Btn kind="secondary" onClick={() => setAckedToken(decisionToken)} disabled={handoffWriteInFlight}>
                     {t('claim_flow.arrival_ack_override')}
-                </button>
+                </Btn>
             )}
         </div>
     );

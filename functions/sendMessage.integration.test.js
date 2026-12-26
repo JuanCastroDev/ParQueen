@@ -30,6 +30,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
+const { applyBlockChange } = require('./blockAuthority');
 const PROJECT_ID = requireEmulatorProjectId();
 const REGION = 'us-central1';
 const FUNCTIONS_BASE = `http://localhost:5001/${PROJECT_ID}/${REGION}`;
@@ -80,7 +81,16 @@ async function callDirect(uid, data) {
     }
 }
 
+// A recipient must be a real, active account (PQ447-07). Keeps any record a test already wrote.
+async function ensureAccounts(uids) {
+    await Promise.all(uids.map(uid => db.doc(`users/${uid}`).create({ status: 'Active' }).catch((error) => {
+        if (error.code !== 6) throw error; // 6: already exists
+    })));
+}
+
+// A pair chat with history, as every conversation that predates this release is.
 async function createChat(chatId, participants) {
+    await ensureAccounts(participants.filter(uid => typeof uid === 'string' && !uid.includes('/')));
     await db.collection('chats').doc(chatId).set({
         id: chatId,
         participants,
@@ -462,18 +472,31 @@ describe('sendMessage — authoritative chat message write path', () => {
         await db.collection('users').doc(uidA).collection('private').doc('social').delete().catch(() => {});
     });
 
-    it('SM-26: removing the block restores permitted messaging with no other cleanup', async () => {
+    it('SM-26: removing the block restores messaging only outside the conversations the block closed (BC-04)', async () => {
         await setBlocked(uidA, uidB);
         const denied = await callDirect(uidB, { chatId, clientRequestId: testId('denied'), text: 'still blocked' });
         expect(denied.error.code).toBe('permission-denied');
+        // Run the block authority itself, so the check does not depend on the trigger's timing.
+        await applyBlockChange(db, uidA, [], [uidB]);
+        expect((await db.collection('chats').doc(chatId).get()).data().restrictedAt).toBeDefined();
         await db.collection('users').doc(uidA).collection('private').doc('social').set({ blockedUsers: [] });
+        await applyBlockChange(db, uidA, [uidB], []);
+        for (const sender of [uidA, uidB]) {
+            const closed = await callDirect(sender, { chatId, clientRequestId: testId('closed'), text: 'after unblock' });
+            expect(closed.error.code).toBe('permission-denied');
+        }
+        expect(await messageCount(chatId)).toBe(0);
+
+        const freshChatId = testId('chat-after');
+        await createChat(freshChatId, [uidA, uidB]);
         const clientRequestId = testId('restored');
-        const { result, error } = await callDirect(uidB, { chatId, clientRequestId, text: 'after unblock' });
+        const { result, error } = await callDirect(uidB, { chatId: freshChatId, clientRequestId, text: 'after unblock' });
         expect(error).toBeUndefined();
         expect(result.success).toBe(true);
-        const doc = await db.collection('chats').doc(chatId).collection('messages').doc(clientRequestId).get();
+        const doc = await db.collection('chats').doc(freshChatId).collection('messages').doc(clientRequestId).get();
         expect(doc.data().text).toBe('after unblock');
         expect(doc.data().senderId).toBe(uidB);
+        await cleanupChat(freshChatId);
     });
 
     it('SM-27: a block does not destroy history, and a retry of an already-sent id does not create another message', async () => {
@@ -554,5 +577,156 @@ describe('sendMessage — authoritative chat message write path', () => {
         expect(msg.data().senderId).toBe(uidA);
         expect(msg.data().text).toBe('hi');
         await adminAuth.deleteUser(uidA).catch(() => {});
+    });
+});
+
+// PQ447-01 / PQ447-07, end to end through the handlers.
+describe('pair and per-Ping conversation eligibility', () => {
+    let sharer, driver, pairId, pingId;
+    const spotRef = () => db.doc(`spots/${pingId}`);
+    const openPing = (overrides = {}) => spotRef().set({
+        finderId: sharer, status: 'available', address: '1 Main St',
+        reportedAt: Timestamp.fromMillis(Date.now() - 1000), expiresAt: Timestamp.fromMillis(Date.now() + 600_000),
+        ...overrides,
+    });
+    // Exactly what an installed client (and the current client's fallback) writes: utils/chatShell.ts.
+    const clientShell = () => db.doc(`chats/${pairId}`).set({
+        id: pairId, participants: [driver, sharer], relatedSpotTitle: 'Spot pinged by someone',
+    });
+    const send = (uid, chatId = pairId, clientRequestId = testId('m')) =>
+        callDirect(uid, { chatId, clientRequestId, text: 'hello there' });
+    const messages = async (chatId = pairId) => (await db.collection(`chats/${chatId}/messages`).get()).size;
+    const call = async (name, uid, data) => {
+        try {
+            return { result: await indexModule[name].run(fakeRequest(uid, data)) };
+        } catch (err) {
+            return { error: { code: err.code, reason: err.details?.code } };
+        }
+    };
+    const openConversation = () => call('openConversation', driver, { pingId, otherUserId: sharer });
+    const unavailable = { code: 'permission-denied' };
+    const ended = { code: 'failed-precondition' };
+
+    beforeEach(async () => {
+        sharer = testUid('sharer');
+        driver = testUid('driver');
+        pairId = [driver, sharer].sort().join('_');
+        pingId = testId('ping');
+        await ensureAccounts([sharer, driver]);
+    });
+
+    afterEach(async () => {
+        indexModule._productAccessHooks.beforeProtectedWrite = null;
+        await spotRef().delete();
+    });
+
+    it('old client: a new pair chat takes no message without a live Ping between the two', async () => {
+        await clientShell();
+        for (const uid of [driver, sharer]) expect((await send(uid)).error).toMatchObject(ended);
+        await openPing({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+        expect((await send(driver)).error).toMatchObject(ended);
+        await openPing({ status: 'interested', interestedUserId: 'another-driver' });
+        expect((await send(driver)).error).toMatchObject(ended);
+        expect(await messages()).toBe(0);
+    });
+
+    it('old client: a driver asks about an open Ping, the sharer can then answer, and it closes with the Ping', async () => {
+        await clientShell();
+        await openPing();
+        // A sharer never writes first about an unclaimed Ping.
+        expect((await send(sharer)).error).toMatchObject(ended);
+        expect((await send(driver)).result.success).toBe(true);
+        expect((await db.doc(`chats/${pairId}`).get()).data().pingGate).toEqual({ pingId });
+        expect((await send(sharer)).result.success).toBe(true);
+        await spotRef().delete();
+        for (const uid of [driver, sharer]) expect((await send(uid)).error).toMatchObject(ended);
+        expect(await messages()).toBe(2);
+    });
+
+    it('old client: both sides can write while the claim holds the Ping, including after arrival', async () => {
+        await clientShell();
+        await openPing({ status: 'interested', interestedUserId: driver, claimState: 'heading' });
+        expect((await send(sharer)).result.success).toBe(true);
+        expect((await send(driver)).result.success).toBe(true);
+        await openPing({ status: 'occupied', interestedUserId: driver, claimState: 'arrived_pending_outcome' });
+        expect((await send(driver)).result.success).toBe(true);
+        await openPing({ status: 'occupied', interestedUserId: driver, claimState: 'completed_success' });
+        expect((await send(driver)).error).toMatchObject(ended);
+    });
+
+    it('a chat with history from before this release keeps working with no Ping (FD-02)', async () => {
+        await createChat(pairId, [driver, sharer]);
+        expect((await send(driver)).result.success).toBe(true);
+        expect((await send(sharer)).result.success).toBe(true);
+        expect((await db.doc(`chats/${pairId}`).get()).data().pingGate).toBeUndefined();
+    });
+
+    it('new client: the per-Ping conversation sends, and a pair chat cannot reopen what that conversation closed', async () => {
+        await openPing();
+        const { result } = await openConversation();
+        expect((await send(driver, result.conversationId)).result.success).toBe(true);
+        // The sharer removes it; the same Ping is still open.
+        expect((await call('deleteChat', sharer, { chatId: result.conversationId })).result).toEqual({ success: true });
+        await clientShell();
+        for (const uid of [driver, sharer]) expect((await send(uid)).error).toBeDefined();
+        expect(await messages()).toBe(0);
+    });
+
+    it.each([
+        ['deletion fence', () => db.doc(`accountLifecycle/${sharer}`).set({ decision: 'delete' })],
+        ['removed account', () => db.doc(`users/${sharer}`).delete()],
+        ['suspension', () => db.doc(`users/${sharer}`).set({ status: 'Suspended' })],
+        ['access block', () => db.doc(`users/${sharer}`).set({ productAccessBlocked: true })],
+    ])('a recipient %s that commits before the write stops a new conversation and a send', async (_label, end) => {
+        await openPing();
+        indexModule._productAccessHooks.beforeProtectedWrite = end;
+        expect((await openConversation()).error).toMatchObject({ reason: 'conversation-unavailable' });
+        expect((await db.collection('chats').where('pingId', '==', pingId).get()).size).toBe(0);
+        indexModule._productAccessHooks.beforeProtectedWrite = null;
+        // The same race for a send into an existing conversation, starting from an active recipient again.
+        await db.doc(`accountLifecycle/${sharer}`).delete();
+        await db.doc(`users/${sharer}`).set({ status: 'Active' });
+        await createChat(pairId, [driver, sharer]);
+        expect((await send(driver)).result.success).toBe(true);
+        await db.collection(`chats/${pairId}/messages`).get().then(sent => Promise.all(sent.docs.map(d => d.ref.delete())));
+        indexModule._productAccessHooks.beforeProtectedWrite = end;
+        expect((await send(driver)).error).toMatchObject(unavailable);
+        expect(await messages()).toBe(0);
+    });
+
+    it('keeps history, repeat opens and retries of a sent message after the recipient starts deleting', async () => {
+        await openPing();
+        const { result } = await openConversation();
+        const sentId = testId('kept');
+        expect((await send(driver, result.conversationId, sentId)).result.success).toBe(true);
+        indexModule._productAccessHooks.beforeProtectedWrite = () => db.doc(`accountLifecycle/${sharer}`).set({ decision: 'delete' });
+        expect((await send(driver, result.conversationId)).error).toMatchObject(unavailable);
+        indexModule._productAccessHooks.beforeProtectedWrite = null;
+        expect((await openConversation()).result).toEqual({ conversationId: result.conversationId, created: false });
+        expect((await send(driver, result.conversationId, sentId)).result).toMatchObject({ id: sentId, success: true });
+        expect(await messages(result.conversationId)).toBe(1);
+    });
+
+    it('refuses a repeat request to a deleting sharer, and still answers a repeat of a started one', async () => {
+        await openPing();
+        const { result } = await openConversation();
+        const { conversationId } = result;
+        const cancelled = () => db.doc(`chats/${conversationId}`).update({
+            state: 'ended', endReason: 'driver-cancelled', endedAt: Timestamp.now(),
+            events: [{ id: 'release-1', kind: 'driver-cancelled', at: Timestamp.now(), attempt: 1 }],
+        });
+        await cancelled();
+        const fence = db.doc(`accountLifecycle/${sharer}`);
+        indexModule._productAccessHooks.beforeProtectedWrite = () => fence.set({ decision: 'delete' });
+        expect((await call('startRequest', driver, { conversationId, opId: 'operation-1' })).error)
+            .toMatchObject({ reason: 'request-ineligible' });
+        expect((await db.doc(`chats/${conversationId}`).get()).data().repeat).toBeUndefined();
+
+        indexModule._productAccessHooks.beforeProtectedWrite = null;
+        await fence.delete();
+        const started = { status: 'started', attempt: 2 };
+        expect((await call('startRequest', driver, { conversationId, opId: 'operation-1' })).result).toEqual(started);
+        await fence.set({ decision: 'delete' });
+        expect((await call('startRequest', driver, { conversationId, opId: 'operation-1' })).result).toEqual(started);
     });
 });

@@ -185,13 +185,16 @@ describe('StreetParkingView canonical curb save contract', () => {
   it('gates Cleaning Alert on a usable future cleaning time, not segment presence', () => {
     expect(source).toContain('setCleaningAvailable(r.cleaningAvailable)');
     expect(source).toContain('setNextCleaningAt(r.nextCleaningAt)');
-    expect(source).toContain('disabled={!cleaningAvailable || !nextCleaningAt}');
-    expect(source).toContain('cleaningAvailable && nextCleaningAt && reminderEnabled');
+    // The approved sheet moved the reminder controls into ParkingReminders; the gates moved with them.
+    const reminders = readFileSync(join(__dirname, 'ping', 'ParkingReminders.tsx'), 'utf8');
+    expect(reminders).toContain('disabled={!cleaningAvailable || !nextCleaningAt}');
+    expect(reminders).toContain('cleaningAvailable && nextCleaningAt && reminderEnabled');
+    expect(source).toContain('if (!cleaningAvailable || !nextCleaningAt) return;');
     expect(source).not.toContain('disabled={!savedSpot.segmentId}');
   });
 
   it('keeps the QA field test off the saved-car write path', () => {
-    const fieldTest = between('{streetIntelQaProbe && userLocation && (', 'title="Locate Me"');
+    const fieldTest = between('{streetIntelQaProbe && userLocation && (', "title={t('map.locate_me')}");
     expect(fieldTest).toContain('<QaCurbFieldTest');
     expect(fieldTest).toContain('requestCanonicalCurb(userLocation[1], userLocation[0], candidateToken, true, onStage)');
     expect(fieldTest).not.toContain('saveMySpot');

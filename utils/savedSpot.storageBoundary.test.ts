@@ -1,3 +1,4 @@
+import { DEVICE_STATE_INVENTORY } from './deviceStatePolicy';
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -75,10 +76,16 @@ describe('saved-spot storage boundary', () => {
   it('logout and account deletion clear the saved spot with all account-scoped storage', () => {
     const logout = section(read('database.ts'), 'export const logoutUser', 'await signOut(auth);');
     const deletion = section(read('App.tsx'), 'const clearLocalAccountState', '};');
+    expect(logout).toContain("clearDeviceState('logout')");
+    expect(deletion).toContain("clearDeviceState('deletion')");
+    // The shared policy clears everything first, then puts back only its keep-list.
+    expect(read('utils/deviceStatePolicy.ts')).toContain('storage.clear();');
     for (const body of [logout, deletion]) {
-      expect(body).toContain('localStorage.clear();');
       const restored = [...body.matchAll(/localStorage\.setItem\('([^']+)'/g)].map(m => m[1]);
       expect(restored.every(k => ['theme', 'parqueen_lang', 'hasSeenOnboarding', 'parqueen_fcm_owner_uid'].includes(k))).toBe(true);
+    }
+    for (const entry of DEVICE_STATE_INVENTORY.filter(e => e.keepOn.length > 0)) {
+      expect('pq_saved_spot'.startsWith(entry.key)).toBe(false);
     }
   });
 });

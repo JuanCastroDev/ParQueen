@@ -16,6 +16,8 @@ export type StreetIntelligenceCautionReason =
 export interface StreetIntelligencePresentation {
   state: StreetIntelligencePresentationState;
   source: StreetIntelligenceSource | null;
+  /** Every origin behind the shown rules. Empty when nothing is shown. */
+  sources: StreetIntelligenceSource[];
   lastSourceSync: string | null;
   /** Empty when state is 'supported'. Most significant first. */
   reasons: StreetIntelligenceCautionReason[];
@@ -121,6 +123,7 @@ export function classifyStreetIntelligence(
   const unknown: StreetIntelligencePresentation = {
     state: 'unknown',
     source: null,
+    sources: [],
     lastSourceSync: null,
     reasons: [],
   };
@@ -139,6 +142,7 @@ export function classifyStreetIntelligence(
     return {
       state: 'supported',
       source: distinctSources.length === 1 ? distinctSources[0] : null,
+      sources: distinctSources,
       lastSourceSync: latestSourceSync(rules),
       reasons: [],
     };
@@ -177,6 +181,7 @@ export function classifyStreetIntelligence(
   return {
     state: reasons.length > 0 ? 'caution' : 'supported',
     source,
+    sources: ruleSources,
     lastSourceSync,
     reasons,
   };

@@ -19,12 +19,14 @@ const store = vi.hoisted(() => {
 vi.mock('../hooks/useFocusOnMount', () => ({ useFocusOnMount: vi.fn() }));
 vi.mock('../firebase', () => ({ db: { name: 'db' } }));
 vi.mock('firebase/firestore', () => ({
-    doc: vi.fn((_db: unknown, _col: string, uid: string) => ({ id: uid })),
+    doc: vi.fn((_db: unknown, col: string, uid: string) => ({ id: uid, col })),
     getDoc: vi.fn(),
+    getDocFromServer: vi.fn(),
 }));
+vi.mock('../components/AccessibleModal', () => ({ AccessibleModal: ({ children }: { children: React.ReactNode }) => <div data-sheet>{children}</div> }));
 vi.mock('../utils/unblockUser', () => ({ unblockUser: vi.fn() }));
 
-import { getDoc } from 'firebase/firestore';
+import { getDoc, getDocFromServer } from 'firebase/firestore';
 import { BlockedUsersView } from './BlockedUsersView';
 import { unblockUser } from '../utils/unblockUser';
 import { setLang } from '../i18n';
@@ -42,6 +44,12 @@ function render(blockedUsers: string[] = []) {
     return { r, onBack };
 }
 
+/** Tap the row's Unblock, then confirm in the sheet. */
+async function confirmUnblock(r: TestRenderer.ReactTestRenderer, label: string) {
+    act(() => { r.root.findByProps({ 'aria-label': label }).props.onClick(); });
+    await act(async () => { r.root.find(n => n.type === 'button' && n.props['data-confirm-unblock'] !== undefined).props.onClick(); });
+}
+
 async function flush() {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
@@ -52,7 +60,7 @@ beforeEach(() => {
     vi.mocked(unblockUser).mockReset();
     vi.mocked(getDoc).mockImplementation((async (ref: { id?: string }) => {
         if (ref.id === 'secret-uid') {
-            return { exists: () => true, data: () => ({ username: 'parkpal', avatarUrl: 'https://cdn.example/a.png', email: 'hidden@example.com' }) };
+            return { exists: () => true, data: () => ({ displayName: 'parkpal', avatarUrl: 'https://cdn.example/a.png', email: 'hidden@example.com' }) };
         }
         return { exists: () => false, data: () => ({}) };
     }) as typeof getDoc);
@@ -73,15 +81,20 @@ describe('BlockedUsersView', () => {
         expect(img.props.alt).toBe('');
     });
 
+    it('reads only the public profile of a blocked driver, never users/{uid}', async () => {
+        render(['secret-uid', 'missing-uid']);
+        await flush();
+        expect(vi.mocked(getDoc).mock.calls.map(([ref]) => (ref as any).col)).toEqual(['publicProfiles', 'publicProfiles']);
+    });
+
     it('BU-06: a missing profile still offers Unblock under a generic name', async () => {
         const { r } = render(['missing-uid']);
         await flush();
         const text = textOf(r.toJSON());
-        expect(text).toContain('Blocked user');
+        expect(text).toContain('Anonymous');
         expect(text).not.toContain('missing-uid');
-        const button = r.root.findByProps({ 'aria-label': 'Unblock Blocked user' });
         vi.mocked(unblockUser).mockResolvedValue(undefined);
-        await act(async () => { button.props.onClick(); });
+        await confirmUnblock(r, 'Unblock Anonymous');
         expect(unblockUser).toHaveBeenCalledWith({ name: 'db' }, 'me', 'missing-uid');
     });
 
@@ -89,12 +102,11 @@ describe('BlockedUsersView', () => {
         const { r } = render(['secret-uid']);
         await flush();
         vi.mocked(unblockUser).mockRejectedValueOnce(new Error('nope'));
-        const button = () => r.root.findByProps({ 'aria-label': 'Unblock parkpal' });
-        await act(async () => { button().props.onClick(); });
+        await confirmUnblock(r, 'Unblock parkpal');
         expect(textOf(r.toJSON())).toContain('parkpal');
         expect(r.root.findByProps({ role: 'alert' }).children).toContain('Failed to unblock. Try again.');
         vi.mocked(unblockUser).mockResolvedValueOnce(undefined);
-        await act(async () => { button().props.onClick(); });
+        await confirmUnblock(r, 'Unblock parkpal');
         expect(unblockUser).toHaveBeenCalledTimes(2);
         expect(r.root.findByProps({ role: 'status' }).children).toContain('User unblocked.');
     });
@@ -113,13 +125,37 @@ describe('BlockedUsersView', () => {
         let release!: () => void;
         vi.mocked(unblockUser).mockImplementation(() => new Promise(resolve => { release = resolve; }));
         const button = () => r.root.findByProps({ 'aria-label': 'Unblock parkpal' });
-        act(() => { button().props.onClick(); });
-        act(() => { button().props.onClick(); });
+        await confirmUnblock(r, 'Unblock parkpal');
+        await confirmUnblock(r, 'Unblock parkpal');
         expect(unblockUser).toHaveBeenCalledTimes(1);
         expect(button().props.disabled).toBe(true);
         expect(button().props['aria-busy']).toBe(true);
         await act(async () => { release(); });
         expect(button().props.disabled).toBe(false);
+    });
+
+    it('asks first, saying what unblocking does', async () => {
+        const { r } = render(['secret-uid']);
+        await flush();
+        act(() => { r.root.findByProps({ 'aria-label': 'Unblock parkpal' }).props.onClick(); });
+        const text = textOf(r.toJSON());
+        expect(text).toContain('Unblock parkpal?');
+        expect(text).toContain('old conversation stays closed');
+        expect(unblockUser).not.toHaveBeenCalled();
+    });
+
+    it('says an unacknowledged unblock is not confirmed, and checks the server again', async () => {
+        const { r } = render(['secret-uid']);
+        await flush();
+        vi.useFakeTimers();
+        vi.mocked(unblockUser).mockImplementation(() => new Promise(() => {}));
+        await confirmUnblock(r, 'Unblock parkpal');
+        await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+        vi.useRealTimers();
+        expect(textOf(r.toJSON())).toContain('couldn’t confirm');
+        vi.mocked(getDocFromServer).mockResolvedValue({ data: () => ({ blockedUsers: ['secret-uid'] }) } as never);
+        await act(async () => { r.root.find(n => n.type === 'button' && n.children.includes('Check again')).props.onClick(); });
+        expect(textOf(r.toJSON())).toContain('still blocked');
     });
 
     it('names the heading and the back control', () => {

@@ -91,3 +91,29 @@ describe('FCM token logout and deletion cleanup', () => {
     );
   });
 });
+
+describe('logging out', () => {
+  it('waits only a short time for an offline cleanup', async () => {
+    vi.useFakeTimers();
+    mocks.updateDoc.mockReturnValue(new Promise(() => {}));
+    const done = logoutUser();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(done).resolves.toBeUndefined();
+    expect(mocks.signOut).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('keeps this phone as it was when signing out fails', async () => {
+    values.set('pq_saved_spot', 'my car');
+    mocks.signOut.mockRejectedValue(new Error('no'));
+    await expect(logoutUser()).rejects.toThrow('no');
+    expect(values.get('pq_saved_spot')).toBe('my car');
+    expect(values.get('parqueen_fcm_owner_uid')).toBe('user-a');
+  });
+
+  it('removes what a screen wrote while the session was closing', async () => {
+    mocks.signOut.mockImplementation(async () => { values.set('lastReadChat_x', 'late'); });
+    await logoutUser();
+    expect(values.has('lastReadChat_x')).toBe(false);
+  });
+});

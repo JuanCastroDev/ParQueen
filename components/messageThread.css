@@ -1,0 +1,120 @@
+/* Messages Treatment A additions: inbox status line, Ping card, send states. */
+.pq-thread-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+.pq-thread-status-label { flex-shrink: 0; font-weight: 700; }
+.pq-thread-status.is-now .pq-thread-status-label,
+.pq-thread-status.is-now svg,
+.pq-thread-status.is-claim .pq-thread-status-label,
+.pq-thread-status.is-claim svg { color: #38bdf8; }
+.pq-thread-status.is-up .pq-thread-status-label,
+.pq-thread-status.is-up svg { color: #fbbf24; }
+
+.pq-ping-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 8px 12px 0;
+  padding: 8px 8px 8px 12px;
+  border-radius: 18px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.pq-ping-card-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-overlay);
+}
+.pq-ping-card-icon.is-now,
+.pq-ping-card-icon.is-claim { color: #fff; background: var(--color-brand); }
+.pq-ping-card-icon.is-up { color: #fbbf24; }
+.pq-ping-card-action {
+  min-height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #38bdf8;
+}
+
+.pq-bubble--me.is-failed,
+.pq-bubble--me.is-unknown {
+  color: var(--color-text);
+  background: transparent;
+  box-shadow: none;
+  border: 1.5px solid #f87171;
+}
+.pq-bubble--me.is-unknown { border-color: #fbbf24; }
+.pq-send-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; }
+.pq-send-state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+.pq-send-state.is-failed { color: #f87171; }
+.pq-send-state.is-unknown { color: var(--color-text); }
+.pq-send-state.is-unknown svg { color: #fbbf24; }
+.pq-send-action {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+.pq-send-action:disabled { opacity: 0.5; }
+
+.pq-composer-textarea {
+  resize: none;
+  padding: 10px 0;
+  line-height: 24px;
+  max-height: 128px;
+}
+.pq-offline-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--color-text-secondary);
+}
+
+:root:not(.dark) .pq-thread-status.is-now .pq-thread-status-label,
+:root:not(.dark) .pq-thread-status.is-now svg,
+:root:not(.dark) .pq-thread-status.is-claim .pq-thread-status-label,
+:root:not(.dark) .pq-thread-status.is-claim svg,
+:root:not(.dark) .pq-ping-card-action { color: #0b6aa8; }
+:root:not(.dark) .pq-thread-status.is-up .pq-thread-status-label,
+:root:not(.dark) .pq-thread-status.is-up svg,
+:root:not(.dark) .pq-ping-card-icon.is-up,
+:root:not(.dark) .pq-send-state.is-unknown svg { color: #92600a; }
+:root:not(.dark) .pq-send-state.is-failed { color: #c0392b; }
+
+/* The address is what says which place this is: it wraps, and "View place" drops below it at large text. */
+.pq-ping-card { flex-wrap: wrap; }
+.pq-ping-card-text { flex: 1 1 7em; min-width: 0; }
+.pq-ping-card-action { margin-left: auto; }

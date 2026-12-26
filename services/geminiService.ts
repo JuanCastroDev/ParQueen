@@ -1,11 +1,13 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
+import { AI_PHOTO_CONSENT_VERSION, hasAiPhotoConsent, signedInAccountId } from "../utils/aiPhotoConsent";
 
 // All Gemini calls are proxied through Cloud Functions.
 // The API key lives in Secret Manager and never reaches the browser bundle.
 
 const getFns = () => getFunctions(getApp());
 
+/** The analyzeSign v1 response. The model writes its text in English. */
 export interface SignAnalysisResult {
   status: "YES" | "NO" | "CONDITIONAL" | "ERROR";
   explanation: string;
@@ -14,35 +16,55 @@ export interface SignAnalysisResult {
   actionableAdvice?: string | null;
 }
 
-/** ERROR explanation when the callable itself failed (quota, rate limit, outage) — not the photo's fault. */
-export const SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION =
-  "Assistant temporarily unavailable\nThe AI service is temporarily unavailable. Please try again shortly.";
-/** ERROR explanation for any other failure; a retake is the most useful next step. */
-export const SIGN_ANALYSIS_UNREADABLE_EXPLANATION =
-  "Couldn't read this sign\nTry taking another photo with the full sign visible and in focus.";
+/** Why a reading did not arrive. Each one has its own screen, because the useful next step differs. */
+export type SignReadingFailure =
+  | "consent" | "network" | "timeout" | "unavailable" | "rate" | "account" | "too-large" | "unsupported-image" | "invalid";
+
+export type SignReading =
+  | { ok: true; result: SignAnalysisResult & { status: "YES" | "NO" | "CONDITIONAL" } }
+  | { ok: false; reason: SignReadingFailure };
+
+/** The Firebase SDK reports callable failures as "functions/<code>". */
+function signReadingFailure(error: unknown): SignReadingFailure {
+  const { code: rawCode, message: rawMessage } = (error ?? {}) as { code?: unknown; message?: unknown };
+  const code = String(rawCode ?? "").replace(/^functions\//, "");
+  const message = String(rawMessage ?? "");
+  // The server asks for the permission statement; the screen asks the driver.
+  if ((error as { details?: { code?: unknown } } | null)?.details?.code === "scan-consent-required") return "consent";
+  switch (code) {
+    case "deadline-exceeded": return "timeout";
+    case "unauthenticated": return "account";
+    // analyzeSign uses this code both for the hourly limit and when the AI service is busy.
+    case "resource-exhausted": return /too many requests/i.test(message) ? "rate" : "unavailable";
+    case "invalid-argument":
+      if (/too large/i.test(message)) return "too-large";
+      return /unsupported/i.test(message) ? "unsupported-image" : "invalid";
+    // The SDK reports a request that never completed as code and message "internal".
+    case "internal": return message === "internal" ? "network" : "unavailable";
+    default: return "unavailable";
+  }
+}
 
 /**
- * True when an ERROR result came from the service being unavailable rather than from the photo.
- * Lets the scanner lead with "Try again" (same photo) instead of "Retake" without adding a field
- * to the analyzeSign response contract.
+ * Sends the photo to analyzeSign, with a statement of the permission given.
+ * Nothing is sent unless the signed-in account has agreed to Google's AI service.
  */
-export const isSignAnalysisUnavailable = (result: SignAnalysisResult): boolean =>
-  result.status === "ERROR" && result.explanation === SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION;
-
-export const analyzeParkingSign = async (imageBase64: string): Promise<SignAnalysisResult> => {
+export const analyzeParkingSign = async (imageBase64: string): Promise<SignReading> => {
+  const uid = signedInAccountId();
+  if (!uid) return { ok: false, reason: "account" };
+  if (!hasAiPhotoConsent(uid)) return { ok: false, reason: "consent" };
   try {
-    const fn = httpsCallable<{ imageBase64: string }, SignAnalysisResult>(getFns(), "analyzeSign");
-    const result = await fn({ imageBase64 });
-    return result.data;
-  } catch (error: any) {
-    console.error("Gemini Vision Error:", error);
-    // The Firebase SDK reports callable failures as "functions/<code>"; a dropped
-    // connection arrives as "functions/internal".
-    const code = String(error?.code ?? error?.details?.code ?? "").replace(/^functions\//, "");
-    if (code === "resource-exhausted" || code === "failed-precondition" || code === "unavailable" || code === "internal") {
-      return { status: "ERROR", explanation: SIGN_ANALYSIS_UNAVAILABLE_EXPLANATION };
+    const fn = httpsCallable<{ imageBase64: string; aiConsent: string }, SignAnalysisResult>(getFns(), "analyzeSign");
+    const { data } = await fn({ imageBase64, aiConsent: AI_PHOTO_CONSENT_VERSION });
+    const status = data?.status;
+    if ((status !== "YES" && status !== "NO" && status !== "CONDITIONAL") || typeof data.explanation !== "string") {
+      return { ok: false, reason: "invalid" };
     }
-    return { status: "ERROR", explanation: SIGN_ANALYSIS_UNREADABLE_EXPLANATION };
+    return { ok: true, result: { ...data, status } };
+  } catch (error) {
+    const reason = signReadingFailure(error);
+    console.error("Sign reading failed:", reason);
+    return { ok: false, reason };
   }
 };
 

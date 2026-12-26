@@ -1,6 +1,8 @@
+import { t as translate } from '../../i18n';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import { cancelParkingTimer, parkingTimerArmed, scheduleParkingTimer } from '../../utils/localReminders';
 
 const STORAGE_KEY = 'pq_parking_timer';
 
@@ -93,13 +95,18 @@ export function useParkingTimer() {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(t));
         onExpireRef.current = onExpire ? { key: timerKey(t), fn: onExpire } : null;
         showTimer(t);
+        // A closed app cannot run the timeout below, so on a phone the system holds the alert too.
+        if (Capacitor.isNativePlatform()) void scheduleParkingTimer(t.expiresAt);
     };
 
     /** Cancel. Removes the stored timer only if it is the one this instance shows (or this instance shows
      *  none, the existing explicit-clear behavior); a newer timer saved by another screen is left untouched. */
     const clearTimer = useCallback(() => {
         const own = timerRef.current;
-        if (!own || sameTimer(readStored(), own)) localStorage.removeItem(STORAGE_KEY);
+        if (!own || sameTimer(readStored(), own)) {
+            localStorage.removeItem(STORAGE_KEY);
+            if (Capacitor.isNativePlatform()) void cancelParkingTimer();
+        }
         onExpireRef.current = null;
         showTimer(null);
     }, [showTimer]);
@@ -112,6 +119,7 @@ export function useParkingTimer() {
         const own = timerRef.current;
         if (own) cancelledTimers.add(timerKey(own));
         localStorage.removeItem(STORAGE_KEY);
+        if (Capacitor.isNativePlatform()) void cancelParkingTimer();
         onExpireRef.current = null;
         showTimer(null);
         if (typeof window !== 'undefined') window.dispatchEvent(new Event(CANCEL_EVENT));
@@ -137,8 +145,9 @@ export function useParkingTimer() {
             expiredTimers.add(key);
             const withinTolerance = Date.now() - t.expiresAt <= LATE_NOTIFY_TOLERANCE_MS;
             if (withinTolerance && !notifiedTimers.has(key) && 'Notification' in window && Notification.permission === 'granted') {
-                new Notification('ParQueen — Time to check your car', {
-                    body: `Your parking reminder is up${t.address ? ` at ${t.address}` : ''}.`,
+                // The same words as the phone's reminder, in the driver's language and without the address.
+                new Notification(translate('reminder.os_title'), {
+                    body: translate('reminder.os_body_timer'),
                     icon: '/Parqueen_Logo.png',
                 });
             }
@@ -220,7 +229,24 @@ export function useParkingTimer() {
         return () => { removed = true; if (handle) void handle.remove(); };
     }, [timer, reconcile]);
 
+    // True once a phone says it will not alert for this timer. Re-checked when the user comes back,
+    // for example from turning notifications on in the phone's settings.
+    const [alertOff, setAlertOff] = useState(false);
+    useEffect(() => {
+        setAlertOff(false);
+        if (!timer || !Capacitor.isNativePlatform()) return;
+        let stale = false;
+        const check = () => {
+            if (timer.expiresAt <= Date.now()) return;
+            void parkingTimerArmed(timer.expiresAt).then(armed => { if (!stale) setAlertOff(!armed); });
+        };
+        check();
+        const onVisibility = () => { if (document.visibilityState === 'visible') check(); };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => { stale = true; document.removeEventListener('visibilitychange', onVisibility); };
+    }, [timer]);
+
     const minutesRemaining = minutesLeft(timer);
 
-    return { timer, minutesRemaining, startTimer, clearTimer, cancelCurrentReminder };
+    return { timer, minutesRemaining, alertOff, startTimer, clearTimer, cancelCurrentReminder };
 }

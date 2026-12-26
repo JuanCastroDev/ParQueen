@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getAuth, onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
 import { db } from '../firebase';
@@ -8,18 +8,10 @@ import { ChevronLeft, ChevronRight, Check, X } from 'lucide-react';
 
 import { moderateUsername, moderateDisplayName } from '../utils/moderation';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
-import { t, useLang } from '../i18n';
+import { t, useLang, getLang } from '../i18n';
+import { profileSaveError, usernameLockedUntil } from '../utils/profileErrors';
 import { InlineLoader, LoadingScreen } from '../components/LoadingScreen';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
-import {
-  isDirty,
-  resolveGenderFromStored,
-  buildPublicProfileUpdates,
-  buildPrivateProfileUpdates,
-  AGE_RANGES,
-  AGE_PREFER_NOT,
-  type EditProfileDraft,
-} from '../utils/editProfileForm';
 
 const USERNAME_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*$/;
 
@@ -28,7 +20,7 @@ function validateUsername(val: string): string | null {
   if (val.length > 20) return t('edit_profile.username_max_length');
   if (!USERNAME_REGEX.test(val)) return t('edit_profile.username_invalid_chars');
   if (/__/.test(val)) return t('edit_profile.username_no_double_underscores');
-  return moderateUsername(val);
+  return moderateUsername(val) ? t('edit_profile.username_rejected') : null;
 }
 
 // text-[16px], not text-sm: iOS Safari zooms the page when a focused input is
@@ -43,6 +35,9 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   const [uid, setUid] = useState('');
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [changedAtMs, setChangedAtMs] = useState<number | null>(null);
 
   // Public profile
   const [displayName, setDisplayName] = useState('');
@@ -52,18 +47,8 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
   const [usernameAvailability, setUsernameAvailability] = useState<'idle' | 'checking' | 'available' | 'taken' | 'invalid' | 'unchanged'>('idle');
   const [usernameError, setUsernameError] = useState('');
 
-  // Parking background
-  const [homeArea, setHomeArea] = useState('');
-  const [driverType, setDriverType] = useState('');
-
-  // Demographics
-  const [ageRange, setAgeRange] = useState('');
-  const [ageRangeTouched, setAgeRangeTouched] = useState(false);
-  const [genderSelect, setGenderSelect] = useState('');
-  const [genderCustom, setGenderCustom] = useState('');
-
   // Form state
-  const [initial, setInitial] = useState<EditProfileDraft | null>(null);
+  const [initial, setInitial] = useState<{ displayName: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -81,38 +66,28 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
       if (fbUser) {
         setUid(fbUser.uid);
         try {
-          const [snap, privateSnap] = await Promise.all([
-            getDoc(doc(db, 'users', fbUser.uid)),
-            getDoc(doc(db, 'users', fbUser.uid, 'private', 'profile')),
-          ]);
+          const snap = await getDoc(doc(db, 'users', fbUser.uid));
           if (snap.exists()) {
             const d = snap.data();
-            // pd = private doc; fall back to public doc fields for one-time migration of existing users
-            const pd = privateSnap.exists() ? privateSnap.data() : {};
             const uname = d.username || '';
             const dname = d.fullName || '';
-            const area = pd.homeArea ?? '';
-            const dtype = pd.driverType ?? '';
-            const ar = pd.ageRange ?? '';
-            const { genderSelect: gs, genderCustom: gc } = resolveGenderFromStored(pd.gender);
             setUsername(uname);
             setOriginalUsername(uname);
             setDisplayName(dname);
-            setHomeArea(area);
-            setDriverType(dtype);
-            setAgeRange(ar);
-            setGenderSelect(gs);
-            setGenderCustom(gc);
-            setInitial({ displayName: dname, homeArea: area, driverType: dtype, ageRange: ar, genderSelect: gs, genderCustom: gc });
+            setInitial({ displayName: dname });
+            setChangedAtMs(d.usernameChangedAt?.toMillis?.() ?? null);
+          } else {
+            setLoadFailed(true);
           }
         } catch (e) {
-          console.warn('Failed to load profile', e);
+          console.warn('Failed to load profile', (e as { code?: string })?.code ?? 'unknown');
+          setLoadFailed(true);
         }
       }
       setLoading(false);
     });
     return () => unsub();
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     if (!usernameEditOpen) return;
@@ -133,11 +108,13 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [username, originalUsername, usernameEditOpen]);
 
-  const currentDraft: EditProfileDraft = { displayName, homeArea, driverType, ageRange, genderSelect, genderCustom };
-  const formDirty = initial !== null && isDirty(initial, currentDraft);
+  const formDirty = initial !== null && displayName !== initial.displayName;
   const usernameDirty = usernameEditOpen && username.trim().toLowerCase() !== originalUsername.toLowerCase();
-  const dirty = formDirty || usernameDirty || ageRangeTouched;
-  const canSave = !saving && dirty && (!usernameDirty || usernameAvailability === 'available');
+  const dirty = formDirty || usernameDirty;
+  // The server refuses an empty name, so say so before sending it.
+  const nameEmptied = formDirty && !displayName.trim();
+  const lockedUntil = usernameLockedUntil(originalUsername, changedAtMs);
+  const canSave = !saving && dirty && !nameEmptied && (!usernameDirty || usernameAvailability === 'available');
 
   const handleBack = () => {
     if (dirty) { setShowDiscardModal(true); return; }
@@ -146,28 +123,35 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   const handleSave = async () => {
     if (!uid || !canSave) return;
-    const nameError = moderateDisplayName(displayName.trim());
-    if (nameError) { setSaveError(nameError); return; }
+    if (formDirty && moderateDisplayName(displayName.trim())) { setSaveError(t('edit_profile.name_rejected')); return; }
     setSaving(true); setSaveError('');
+    let usernameSaved = false;
+    let field: 'username' | 'name' = 'username';
     try {
       const functions = getFunctions(getApp(), 'us-central1');
       if (usernameDirty) {
         await httpsCallable(functions, 'claimUsername')({ username: username.trim() });
+        usernameSaved = true;
       }
-      const pubUpdates = buildPublicProfileUpdates(currentDraft, initial);
-      const privUpdates = buildPrivateProfileUpdates(currentDraft, initial, ageRangeTouched);
       // fullName is authoritative-server-owned — direct client writes to
       // users/{uid}.fullName are denied by firestore.rules.
-      if (pubUpdates.fullName) {
-        await httpsCallable(functions, 'updateDisplayName')({ fullName: pubUpdates.fullName });
-      }
-      if (Object.keys(privUpdates).length > 0) {
-        await setDoc(doc(db, 'users', uid, 'private', 'profile'), privUpdates, { merge: true });
+      if (formDirty) {
+        field = 'name';
+        await httpsCallable(functions, 'updateDisplayName')({ fullName: displayName.trim() });
       }
       setSaveSuccess(true);
       setTimeout(() => onBack(), 1200);
     } catch (e: any) {
-      setSaveError(e?.details || e?.message || t('edit_profile.save_failed'));
+      const { key, params } = profileSaveError(e, field);
+      if (usernameSaved) {
+        // Half saved: keep the new username and say which part is still owed.
+        setOriginalUsername(username.trim());
+        setChangedAtMs(Date.now());
+        setUsernameEditOpen(false);
+        setSaveError(`${t('edit_profile.partial_username_saved')} ${t(key, params)}`);
+      } else {
+        setSaveError(t(key, params));
+      }
     } finally {
       setSaving(false);
     }
@@ -175,6 +159,20 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
 
   if (loading) {
     return <LoadingScreen label={t('common.loading')} />;
+  }
+
+  if (loadFailed) {
+    return (
+      <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col items-center justify-center gap-4 p-8 text-center">
+        <p role="alert" className="text-sm">{t('edit_profile.load_failed')}</p>
+        <button type="button" onClick={() => { setLoadFailed(false); setLoading(true); setAttempt(n => n + 1); }} className="w-full max-w-xs min-h-[48px] rounded-xl bg-[var(--color-brand)] text-white font-semibold text-sm">
+          {t('edit_profile.load_retry')}
+        </button>
+        <button type="button" onClick={onBack} className="w-full max-w-xs min-h-[48px] rounded-xl border border-[var(--color-border)] font-medium text-sm">
+          {t('edit_profile.back_aria')}
+        </button>
+      </div>
+    );
   }
 
   if (!uid) {
@@ -186,7 +184,7 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
   }
 
   return (
-    <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] pt-4 pb-24 px-4">
+    <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] mobile-safe-top md:pt-4 pb-24 px-4">
       <div className="max-w-md mx-auto flex flex-col gap-6">
 
         {/* Header */}
@@ -194,7 +192,7 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           <button
             onClick={handleBack}
             aria-label={t('edit_profile.back_aria')}
-            className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0"
+            className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0"
           >
             <ChevronLeft size={20} />
           </button>
@@ -223,7 +221,15 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           </div>
 
           {/* Username — collapsed nav row or expanded edit UI */}
-          {!usernameEditOpen ? (
+          {!usernameEditOpen && lockedUntil ? (
+            <div className="px-4 py-4">
+              <span className={microLabel}>{t('edit_profile.username_label')}</span>
+              <p className="text-sm mt-0.5 text-[var(--color-text)]">{username}</p>
+              <p className="text-xs mt-1 text-[var(--color-text-secondary)]">
+                {t('edit_profile.username_locked', { date: new Date(lockedUntil).toLocaleDateString(getLang() === 'es' ? 'es-US' : 'en-US', { month: 'long', day: 'numeric' }) })}
+              </p>
+            </div>
+          ) : !usernameEditOpen ? (
             <button
               className="w-full flex items-center justify-between px-4 py-4 text-left hover:bg-white/5 transition-all"
               onClick={() => setUsernameEditOpen(true)}
@@ -278,116 +284,15 @@ export const EditProfileView = ({ onBack }: { onBack: () => void }) => {
           )}
         </div>
 
-        {/* PARKING BACKGROUND */}
-        <div className={rowClass}>
-          <div className="px-4 pt-3.5 pb-2 border-b border-[var(--color-border)]">
-            <p className={sectionLabel}>{t('edit_profile.parking_section')}</p>
-          </div>
-
-          {/* Primary Parking Area */}
-          <div className="border-b border-[var(--color-border)]">
-            <div className="px-4 pt-3 pb-1">
-              <span className={microLabel}>{t('edit_profile.parking_area_label')}</span>
-              <span className="text-[10px] text-[var(--color-text-secondary)] ml-1.5">{t('edit_profile.optional')}</span>
-            </div>
-            <input
-              type="text"
-              aria-label={t('edit_profile.parking_area_label')}
-              value={homeArea}
-              onChange={e => setHomeArea(e.target.value)}
-              className={`${fieldClass} pb-3.5`}
-              placeholder={t('edit_profile.parking_area_placeholder')}
-            />
-          </div>
-
-          {/* Parking Routine */}
-          <div className="relative">
-            <div className="px-4 pt-3 pb-1">
-              <span className={microLabel}>{t('edit_profile.parking_routine_label')}</span>
-              <span className="text-[10px] text-[var(--color-text-secondary)] ml-1.5">{t('edit_profile.optional')}</span>
-            </div>
-            <select
-              aria-label={t('edit_profile.parking_routine_label')}
-              value={driverType}
-              onChange={e => setDriverType(e.target.value)}
-              className={`${fieldClass} pb-3.5 pr-10 appearance-none cursor-pointer dark:[color-scheme:dark]`}
-              style={{ backgroundColor: 'var(--color-card)' }}
-            >
-              <option value="">{t('edit_profile.parking_routine_placeholder')}</option>
-              <option value="Daily commuter">{t('edit_profile.driver_type_commuter')}</option>
-              <option value="Occasional driver">{t('edit_profile.driver_type_occasional')}</option>
-              <option value="Rideshare / delivery">{t('edit_profile.driver_type_rideshare')}</option>
-            </select>
-            <ChevronRight size={16} className="absolute right-4 bottom-4 text-[var(--color-text-secondary)] pointer-events-none rotate-90" />
-          </div>
-        </div>
-
-        {/* OPTIONAL DEMOGRAPHICS */}
-        <div className={rowClass}>
-          <div className="px-4 pt-3.5 pb-3 border-b border-[var(--color-border)]">
-            <p className={sectionLabel}>{t('edit_profile.demographics_section')}</p>
-            <p className="text-[10px] text-[var(--color-text-secondary)] mt-1 leading-relaxed">{t('edit_profile.demographics_privacy')}</p>
-          </div>
-
-          {/* Age Range */}
-          <div className="relative border-b border-[var(--color-border)]">
-            <div className="px-4 pt-3 pb-1">
-              <span className={microLabel}>{t('edit_profile.age_range_label')}</span>
-              <span className="text-[10px] text-[var(--color-text-secondary)] ml-1.5">{t('edit_profile.optional')}</span>
-            </div>
-            <select
-              aria-label={t('edit_profile.age_range_label')}
-              value={ageRange}
-              onChange={e => { setAgeRange(e.target.value); setAgeRangeTouched(true); }}
-              className={`${fieldClass} pb-3.5 pr-10 appearance-none cursor-pointer dark:[color-scheme:dark]`}
-              style={{ backgroundColor: 'var(--color-card)' }}
-            >
-              <option value="">{t('edit_profile.age_range_placeholder')}</option>
-              {AGE_RANGES.map(r => <option key={r} value={r}>{r}</option>)}
-              <option value={AGE_PREFER_NOT}>{t('edit_profile.age_prefer_not')}</option>
-            </select>
-            <ChevronRight size={16} className="absolute right-4 bottom-4 text-[var(--color-text-secondary)] pointer-events-none rotate-90" />
-          </div>
-
-          {/* Gender + optional self-describe */}
-          <div>
-            <div className="relative">
-              <div className="px-4 pt-3 pb-1">
-                <span className={microLabel}>{t('edit_profile.gender_label')}</span>
-                <span className="text-[10px] text-[var(--color-text-secondary)] ml-1.5">{t('edit_profile.optional')}</span>
-              </div>
-              <select
-                aria-label={t('edit_profile.gender_label')}
-                value={genderSelect}
-                onChange={e => { setGenderSelect(e.target.value); if (e.target.value !== 'Self-describe') setGenderCustom(''); }}
-                className={`${fieldClass} ${genderSelect === 'Self-describe' ? 'pb-2' : 'pb-3.5'} pr-10 appearance-none cursor-pointer dark:[color-scheme:dark]`}
-                style={{ backgroundColor: 'var(--color-card)' }}
-              >
-                <option value="">{t('edit_profile.gender_placeholder')}</option>
-                <option value="Male">{t('edit_profile.gender_male')}</option>
-                <option value="Female">{t('edit_profile.gender_female')}</option>
-                <option value="Non-binary">{t('edit_profile.gender_non_binary')}</option>
-                <option value="Self-describe">{t('edit_profile.gender_self_describe')}</option>
-                <option value="Prefer not to say">{t('edit_profile.gender_prefer_not')}</option>
-              </select>
-              <ChevronRight size={16} className="absolute right-4 bottom-4 text-[var(--color-text-secondary)] pointer-events-none rotate-90" />
-            </div>
-            {genderSelect === 'Self-describe' && (
-              <input
-                type="text"
-                aria-label={t('edit_profile.gender_custom_aria')}
-                value={genderCustom}
-                onChange={e => setGenderCustom(e.target.value)}
-                className={`${fieldClass} pb-3.5 border-t border-[var(--color-border)]`}
-                placeholder={t('edit_profile.gender_custom_placeholder')}
-                maxLength={60}
-              />
-            )}
-          </div>
-        </div>
+        {!lockedUntil && (
+          <p className="-mt-4 px-1 text-xs text-[var(--color-text-secondary)]">
+            {originalUsername.startsWith('user_') ? t('edit_profile.username_generated') : t('edit_profile.username_once')}
+          </p>
+        )}
 
         {/* Feedback */}
-        {saveError && <p className="text-[var(--color-danger)] text-xs text-center">{saveError}</p>}
+        {nameEmptied && <p role="alert" className="text-[var(--color-danger)] text-xs text-center">{t('edit_profile.name_empty')}</p>}
+        {saveError && <p role="alert" className="text-[var(--color-danger)] text-xs text-center">{saveError}</p>}
         {saveSuccess && <p className="text-[var(--color-success)] text-xs text-center font-semibold">{t('edit_profile.save_success')}</p>}
 
         {/* Save */}

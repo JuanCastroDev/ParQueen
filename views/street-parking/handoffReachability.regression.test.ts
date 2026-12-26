@@ -232,6 +232,8 @@ async function compileFixture(session: HarnessSession, dir: string) {
     outfile: path.join(dir, 'fixture.js'),
     jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"' },
+    // The sheets reach the app's loading mark, which imports its images.
+    loader: { '.png': 'dataurl' },
   });
   assertBootOpen(session, 'writing index.html');
   writeFileSync(path.join(dir, 'index.html'), `<!doctype html><html class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);
@@ -392,7 +394,7 @@ describe('handoff reachability contract', () => {
   it('anchors the handoff action card directly above the nav instead of floating mid-map', () => {
     const mobile = css.slice(css.indexOf('@media (max-width: 767px)'), css.indexOf('.mobile-primary-nav-ping {'));
     expect(mobile).toMatch(/\.mobile-map-controls \.handoff-action-card\s*\{[^}]*position:\s*fixed/);
-    expect(mobile).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 14px\)/);
+    expect(mobile).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 28px\)/);
     expect(mobile).toMatch(/right:\s*max\(82px,/);
     expect(mobile).toMatch(/pointer-events:\s*auto/);
     expect(mobile).not.toMatch(/orientation:\s*landscape/);
@@ -626,7 +628,7 @@ describe.skipIf(!chromeBin)('handoff reachability in Chrome', () => {
 
   it('delivers mouse and touch clicks to every short-landscape failure reason', async () => {
     await open('sheet', 700, 400);
-    const reasons = ['Someone else got it', "Finder hadn't left yet", "Couldn't find the location", 'Other'];
+    const reasons = ['Someone else got it', "The driver hadn't left yet", "Couldn't find the location", 'Other'];
     const hits = await ev<Array<{ text: string; self: boolean; hit: string }>>(`(() => {
       const buttons = [...document.querySelectorAll('.handoff-failure-reason')];
       return buttons.map((button) => {
@@ -864,6 +866,8 @@ describe.skipIf(!chromeBin || !xvfbBin)('handoff failure reasons in a resized de
             type,
             tag: target && target.tagName,
             className: target && String(target.className || "").slice(0, 80),
+            // The label inside the button is the button too; which one is under the pointer depends on the fonts.
+            onReason: !!(target && target.closest && target.closest(".handoff-failure-reason")),
             text: target && String(target.textContent || "").trim().slice(0, 40),
             defaultPrevented: event.defaultPrevented,
           });
@@ -892,12 +896,12 @@ describe.skipIf(!chromeBin || !xvfbBin)('handoff failure reasons in a resized de
     await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x: reason.x + 3, y: reason.y + 2, button: 'left', clickCount: 1 });
     await new Promise((r) => setTimeout(r, 80));
 
-    const result = await ev<{ picked: string | null; events: Array<{ type: string; className: string; defaultPrevented: boolean }> }>(
+    const result = await ev<{ picked: string | null; events: Array<{ type: string; onReason: boolean; defaultPrevented: boolean }> }>(
       '({ picked: window.__picked, events: window.__events })',
     );
     const types = result.events.map((event) => event.type);
     expect(types, JSON.stringify(result)).toEqual(expect.arrayContaining(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']));
-    expect(result.events.every((event) => event.className.includes('handoff-failure-reason')), JSON.stringify(result)).toBe(true);
+    expect(result.events.every((event) => event.onReason), JSON.stringify(result)).toBe(true);
     expect(result.events.some((event) => event.defaultPrevented), JSON.stringify(result)).toBe(false);
     expect(result.picked, JSON.stringify(result)).toBe(reason.text);
   }, 60000);

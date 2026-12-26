@@ -7,6 +7,7 @@ import { VehicleIcon } from '../utils/vehicleIcon';
 import { doc, updateDoc, deleteField } from 'firebase/firestore';
 import { db } from '../firebase';
 import { t, useLang } from '../i18n';
+import { AccessibleModal } from '../components/AccessibleModal';
 import { TYPES } from '../utils/vehicleTypes';
 export type { VehicleType } from '../utils/vehicleTypes';
 
@@ -105,6 +106,9 @@ const typeLabels = () => ({
   Convertible:  t('vehicle.type_convertible'),
 } as Record<string, string>);
 
+// A write that has not been acknowledged by then is reported as not saved.
+const SAVE_TIMEOUT_MS = 8_000;
+
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface Props {
@@ -144,7 +148,9 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
   const [saving,       setSaving]       = useState(false);
   const [showSkip,     setShowSkip]     = useState(false);
   const [done,         setDone]         = useState(false);
-  const [savedPartial, setSavedPartial] = useState(false);
+  const [error,        setError]        = useState('');
+  const [confirmRemove,  setConfirmRemove]  = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const headingRef     = useRef<HTMLHeadingElement>(null);
   const customBrandRef = useRef<HTMLInputElement>(null);
@@ -183,49 +189,51 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
   }, [brandSearch]);
 
   // ── Save helpers ──
+  // Nothing is written until the driver saves: one write, so others never see half a vehicle.
 
-  const saveField = async (fields: Record<string, string>) => {
-    if (!user?.id) return;
-    await updateDoc(doc(db, 'users', user.id), fields);
+  const resolveBrand = (): string => {
+    if (vehicleBrand !== CUSTOM_BRAND_KEY) return vehicleBrand;
+    const trimmed = customBrandText.trim();
+    // Auto-promote to canonical if the text matches a listed brand
+    return ALL_BRANDS.find(b => normalizeForMatch(b) === normalizeForMatch(trimmed)) ?? trimmed;
   };
 
-  const handleNextFromType = async () => {
-    if (!vehicleType || saving) return;
+  /** An offline write never settles, so the driver is told after a limit instead of waiting on a spinner. */
+  const writeVehicle = async (payload: Record<string, unknown>): Promise<boolean> => {
     setSaving(true);
-    await saveField({ vehicleType });
-    setSaving(false);
-    setStep(1);
-  };
-
-  const handleNextFromBrand = async () => {
-    if (saving) return;
-    let brandToSave: string;
-    if (vehicleBrand === CUSTOM_BRAND_KEY) {
-      const trimmed = customBrandText.trim();
-      // Auto-promote to canonical if the text matches a listed brand
-      const canonical = ALL_BRANDS.find(b => normalizeForMatch(b) === normalizeForMatch(trimmed));
-      brandToSave = canonical ?? trimmed;
-    } else {
-      brandToSave = vehicleBrand;
+    setError('');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        updateDoc(doc(db, 'users', user.id), payload),
+        new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), SAVE_TIMEOUT_MS); }),
+      ]);
+      return true;
+    } catch {
+      setError(t('vehicle.save_error'));
+      return false;
+    } finally {
+      clearTimeout(timer);
+      setSaving(false);
     }
-    if (!brandToSave) return;
-    setSaving(true);
-    await saveField({ vehicleBrand: brandToSave });
-    setSaving(false);
-    setStep(2);
   };
+
+  const handleNextFromType = () => { if (vehicleType) setStep(1); };
+  const handleNextFromBrand = () => { if (resolveBrand()) setStep(2); };
 
   const handleSaveWithColor = async () => {
-    if (!user?.id) return;
-    setSaving(true);
+    if (!user?.id || saving) return;
 
-    // Build update payload. Four cases:
+    // Type and brand are written when they differ. Color, four cases:
     // A. No prior color and user didn't touch color → omit field entirely
     // B. Prior color unchanged (non-legacy) → omit field (Firestore preserves it)
     // C. User intentionally removed color → deleteField()
     // D. User selected a color → write canonical or custom text
 
     const payload: Record<string, unknown> = {};
+    if (vehicleType !== (user?.vehicleType || '')) payload.vehicleType = vehicleType;
+    const brand = resolveBrand();
+    if (brand !== (user?.vehicleBrand || '')) payload.vehicleBrand = brand;
 
     if (!colorTouched) {
       // Case A / B: user didn't interact with the color section
@@ -250,23 +258,54 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
       payload.vehicleColor = vehicleColor;
     }
 
-    if (Object.keys(payload).length > 0) {
-      await updateDoc(doc(db, 'users', user.id), payload);
-    }
-
-    setSaving(false);
+    if (Object.keys(payload).length > 0 && !(await writeVehicle(payload))) return;
     setDone(true);
-    setSavedPartial(false);
   };
 
   const handleClearVehicle = async () => {
-    if (!user?.id) return;
-    await updateDoc(doc(db, 'users', user.id), {
-      vehicleType: '', vehicleBrand: '', vehicleColor: '',
-    });
+    if (!user?.id || saving) return;
+    const removed = await writeVehicle({ vehicleType: deleteField(), vehicleBrand: deleteField(), vehicleColor: deleteField() });
+    if (!removed) return;
+    setConfirmRemove(false);
     setVehicleType(''); setVehicleBrand(''); setVehicleColor('');
+    setCustomBrandText(''); setCustomColorText('');
     setStep(0);
   };
+
+  // Leaving from Profile with unsaved choices asks first.
+  const dirty = vehicleType !== (user?.vehicleType || '')
+    || resolveBrand() !== (user?.vehicleBrand || '')
+    || colorTouched;
+  const leave = () => { if (!isOnboarding && dirty) setConfirmDiscard(true); else onBack(); };
+
+  const dialogClass = 'bg-[var(--color-bg)] text-[var(--color-text)] border border-[var(--color-border)] rounded-2xl p-6 max-w-sm w-full';
+  const overlayClass = 'fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4';
+  const dialogButton = 'flex-1 min-h-[48px] rounded-xl font-semibold text-sm disabled:opacity-50';
+  const dialogs = (
+    <>
+      {confirmRemove && (
+        <AccessibleModal ariaLabel={t('vehicle.remove_title')} onDismiss={saving ? undefined : () => setConfirmRemove(false)} overlayClassName={overlayClass} panelClassName={dialogClass}>
+          <h2 className="text-lg font-bold mb-2">{t('vehicle.remove_title')}</h2>
+          <p className="text-sm text-[var(--color-text-secondary)] mb-4">{t('vehicle.remove_body')}</p>
+          {error && <p role="alert" className="text-sm text-[var(--color-danger)] mb-3">{error}</p>}
+          <div className="flex gap-3">
+            <button type="button" disabled={saving} onClick={() => setConfirmRemove(false)} className={`${dialogButton} border border-[var(--color-border)]`}>{t('vehicle.remove_keep')}</button>
+            <button type="button" disabled={saving} onClick={() => { void handleClearVehicle(); }} className={`${dialogButton} bg-red-600 text-white`}>{saving ? t('vehicle.saving') : t('vehicle.remove')}</button>
+          </div>
+        </AccessibleModal>
+      )}
+      {confirmDiscard && (
+        <AccessibleModal ariaLabel={t('edit_profile.unsaved_title')} onDismiss={() => setConfirmDiscard(false)} overlayClassName={overlayClass} panelClassName={dialogClass}>
+          <h2 className="text-lg font-bold mb-2">{t('edit_profile.unsaved_title')}</h2>
+          <p className="text-sm text-[var(--color-text-secondary)] mb-4">{t('edit_profile.unsaved_body')}</p>
+          <div className="flex gap-3">
+            <button type="button" onClick={() => setConfirmDiscard(false)} className={`${dialogButton} border border-[var(--color-border)]`}>{t('edit_profile.unsaved_keep')}</button>
+            <button type="button" onClick={onBack} className={`${dialogButton} bg-red-600 text-white`}>{t('edit_profile.unsaved_discard')}</button>
+          </div>
+        </AccessibleModal>
+      )}
+    </>
+  );
 
   // ── Skip interstitial ──
 
@@ -307,17 +346,17 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
         </div>
         <div>
           <h2 className="text-xl font-bold mb-2">
-            {savedPartial ? t('vehicle.done_partial_title') : t('vehicle.done_title')}
+            {t('vehicle.done_title')}
           </h2>
           <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed max-w-xs">
-            {savedPartial ? t('vehicle.done_partial_body') : t('vehicle.done_body')}
+            {t('vehicle.done_body')}
           </p>
         </div>
         <button
           onClick={onBack}
           className="w-full max-w-xs py-3.5 rounded-xl bg-[var(--color-brand)] text-white font-bold text-sm active:scale-[0.98] transition-all"
         >
-          {t('vehicle.continue')}
+          {t(isOnboarding ? 'vehicle.continue' : 'vehicle.done_back')}
         </button>
       </div>
     );
@@ -390,7 +429,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
       )}
       <div className="flex items-center gap-2 mb-5">
         <button
-          onClick={step === 0 ? onBack : () => setStep(s => s - 1)}
+          onClick={step === 0 ? leave : () => setStep(s => s - 1)}
           aria-label={t('vehicle.back')}
           className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] active:scale-95 transition-all shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
         >
@@ -399,7 +438,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
         <div className="flex-1 flex justify-center">
           <SubstepIndicator />
         </div>
-        {step !== 2 ? (
+        {step !== 2 && isOnboarding ? (
           <button
             onClick={handleSkip}
             aria-label={t('vehicle.skip_for_now')}
@@ -423,6 +462,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
       <div className="h-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col px-4 pt-10">
         <div className="max-w-md mx-auto w-full flex-1 flex flex-col min-h-0">
           <Header />
+        {dialogs}
 
           {/* Scrollable body — grid must not be obscured by the bottom button */}
           <div className="flex-1 overflow-y-auto min-h-0">
@@ -518,7 +558,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
             {/* Remove vehicle option — editing from profile only */}
             {!isOnboarding && (user?.vehicleType || user?.vehicleBrand) && (
               <button
-                onClick={handleClearVehicle}
+                onClick={() => { setError(''); setConfirmRemove(true); }}
                 className="mt-3 w-full py-3 flex items-center justify-center gap-2 text-sm font-semibold text-[var(--color-danger)] active:opacity-70 transition-opacity"
               >
                 <Trash2 size={14} /> {t('vehicle.remove')}
@@ -556,6 +596,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
       <div className="h-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col px-4 pt-10">
         <div className="max-w-md mx-auto w-full flex-1 flex flex-col min-h-0">
           <Header />
+        {dialogs}
 
           {/* Text block */}
           <div className={`shrink-0 ${prefersReduced ? '' : 'auth-fade-in'}`}>
@@ -816,6 +857,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
     <div className="h-full bg-[var(--color-bg)] text-[var(--color-text)] flex flex-col px-4 pt-4">
       <div className="max-w-md mx-auto w-full flex-1 flex flex-col min-h-0">
         <Header />
+        {dialogs}
 
         {/* Scrollable content */}
         <div className="flex-1 overflow-y-auto min-h-0 pb-2">
@@ -965,6 +1007,7 @@ export const EditVehicleView = ({ user, onBack, isOnboarding, onSkip }: Props) =
 
         {/* Anchored Save */}
         <div className="pt-3 pb-4">
+          {error && !confirmRemove && <p role="alert" className="text-sm text-[var(--color-danger)] mb-2 text-center">{error}</p>}
           <button
             onClick={handleSaveWithColor}
             disabled={saving || !colorValid}

@@ -1,0 +1,33 @@
+{
+  "status": "PROPOSAL - not read by any guard. Add to scripts/ci/functions-deploy-fleet.json in a reviewed PR only after the functions exist in production; the baseline must equal what is deployed.",
+  "cloudFunctions": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/completeHandoffSuccess",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/discoverPings",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/notifyNewMessage",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/openConversation",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/pushHandoffNotice",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/pushHandoffProgress",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/recordConversationEvents",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/screenClientChat",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/screenClientReport",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/startRequest",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/submitReport",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/syncBlockAuthority",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/syncPublicProfile"
+  ],
+  "cloudRunServices": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/completehandoffsuccess",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/discoverpings",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/notifynewmessage",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/openconversation",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/pushhandoffnotice",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/pushhandoffprogress",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/recordconversationevents",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/screenclientchat",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/screenclientreport",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/startrequest",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/submitreport",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/syncblockauthority",
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/syncpublicprofile"
+  ]
+}

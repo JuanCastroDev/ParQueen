@@ -1,0 +1,57 @@
+'use strict';
+
+// "New parking message" push (WP-54, Messages D-05). The payload never holds a name, an address, message text or a user
+// id: only that there is a message. Tapping it opens the Messages inbox.
+
+const { membersOf } = require('./conversations');
+const { finishDelivery, reserveDelivery } = require('./pushDelivery');
+
+const MAX_AGE_MS = 10 * 60_000; // a delivery that is retried much later is no longer news.
+
+function createMessagePush({ db, stableId, sendToUser, userRecordDenies, now = () => Date.now() }) {
+  return async function notifyNewMessage(event) {
+    const { chatId, messageId } = event.params || {};
+    const message = event.data && event.data.data && event.data.data();
+    if (!chatId || !messageId || !message || typeof message.senderId !== 'string' || typeof event.id !== 'string' || !event.id) return 'ignored';
+    const sentAt = message.timestamp && typeof message.timestamp.toMillis === 'function' ? message.timestamp.toMillis() : 0;
+    if (now() - sentAt > MAX_AGE_MS) return 'stale';
+
+    const chatSnap = await db.doc(`chats/${chatId}`).get();
+    const chat = chatSnap.exists ? chatSnap.data() : null;
+    if (!chat || chat.deleting || chat.restrictedAt) return 'closed';
+    const recipientId = membersOf(chat).find(member => member !== message.senderId);
+    if (!recipientId || !Array.isArray(chat.participants) || !chat.participants.includes(recipientId) || !chat.participants.includes(message.senderId)) return 'removed';
+
+    const [recipient, sender, social, senderSocial] = await Promise.all([
+      db.doc(`users/${recipientId}`).get(), db.doc(`users/${message.senderId}`).get(),
+      db.doc(`users/${recipientId}/private/social`).get(), db.doc(`users/${message.senderId}/private/social`).get(),
+    ]);
+    if (!recipient.exists || userRecordDenies(recipient.data()) || !sender.exists || userRecordDenies(sender.data())) return 'restricted';
+    const blocks = snap => (snap.exists && Array.isArray(snap.data().blockedUsers) ? snap.data().blockedUsers : []);
+    if (blocks(social).includes(message.senderId) || blocks(senderSocial).includes(recipientId)) return 'blocked';
+
+    // One push per message, however often the event is delivered. A send that
+    // was interrupted or wholly refused is tried again (see pushDelivery).
+    const deliveryRef = db.doc(`notificationDeliveries/message_${stableId(chatId, messageId, recipientId)}`);
+    const state = await reserveDelivery(db, deliveryRef, {
+      functionName: 'notifyNewMessage', eventId: event.id, spotId: null, actorUserId: message.senderId, recipientUserId: recipientId,
+    }, now());
+    if (state === 'done') return 'duplicate';
+    if (state === 'busy') throw new Error('push delivery in flight');
+
+    let result;
+    try {
+      result = await sendToUser(recipientId, {
+        category: 'messages', titleKey: 'message_new_title', bodyKey: 'message_new_body', fromUid: message.senderId,
+        collapseKey: `msg_${stableId(chatId).slice(0, 24)}`,
+        data: { navigationVersion: '1', navigationType: 'messages' },
+      });
+    } catch {
+      result = null;
+    }
+    await finishDelivery(deliveryRef, result);
+    return result && result.sent > 0 ? 'sent' : 'not_sent';
+  };
+}
+
+module.exports = { createMessagePush };

@@ -2,7 +2,7 @@ import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ updateDoc: vi.fn(), doc: vi.fn(() => ({ path: 'preferences' })) }));
+const mocks = vi.hoisted(() => ({ updateDoc: vi.fn(), getDoc: vi.fn(), doc: vi.fn(() => ({ path: 'preferences' })) }));
 
 vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -17,8 +17,10 @@ vi.hoisted(() => {
   });
 });
 
+vi.mock('../services/cleaningSuspensions', () => ({ findCleaningSuspension: vi.fn() }));
 vi.mock('../firebase', () => ({ db: {} }));
-vi.mock('firebase/firestore', () => ({ doc: mocks.doc, updateDoc: mocks.updateDoc }));
+vi.mock('../firebaseConfig', () => ({ db: {} }));
+vi.mock('firebase/firestore', () => ({ doc: mocks.doc, updateDoc: mocks.updateDoc, getDoc: mocks.getDoc, serverTimestamp: () => 'now' }));
 
 import { NotificationsSettingsView } from './NotificationsSettingsView';
 
@@ -65,6 +67,19 @@ describe('NotificationsSettingsView runtime truthfulness', () => {
     expect(mocks.updateDoc).toHaveBeenCalledWith({ path: 'preferences' }, { notificationsEnabled: false });
   });
 
+  it('saves the handoff and cleaning switches as their own account categories', async () => {
+    const renderer = render({ capability: 'supported', permission: 'granted', registration: 'registered' });
+    const toggle = (label: string) => renderer.root.findByProps({ 'aria-label': label });
+    expect(toggle('Handoff updates').props['aria-checked']).toBe(true);
+    await act(async () => { toggle('Handoff updates').props.onClick(); });
+    expect(mocks.updateDoc).toHaveBeenLastCalledWith({ path: 'preferences' }, { 'pushCategories.handoffs': false });
+    expect(toggle('Handoff updates').props['aria-checked']).toBe(false);
+    mocks.updateDoc.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => { toggle('Street cleaning reminders').props.onClick(); });
+    expect(mocks.updateDoc).toHaveBeenLastCalledWith({ path: 'preferences' }, { 'pushCategories.cleaning': false });
+    expect(toggle('Street cleaning reminders').props['aria-checked']).toBe(true);
+  });
+
   it('reflects a successful re-enable when the authoritative preference updates', () => {
     const props = {
       onBack: vi.fn(),
@@ -82,5 +97,44 @@ describe('NotificationsSettingsView runtime truthfulness', () => {
     ));
 
     expect(renderer.root.findByProps({ 'aria-label': 'Notifications' }).props['aria-checked']).toBe(true);
+  });
+});
+
+describe('NotificationsSettingsView account and phone state', () => {
+  const view = (radius: number) => (
+    <NotificationsSettingsView user={{ id: 'me', notificationsEnabled: true, notificationRadius: radius }} onBack={vi.fn()} />
+  );
+
+  beforeEach(() => {
+    localStorage.clear();
+    mocks.updateDoc.mockReset().mockResolvedValue(undefined);
+    mocks.getDoc.mockReset();
+  });
+
+  it('follows a radius changed on another phone', () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    act(() => { renderer = TestRenderer.create(view(1)); });
+    act(() => { renderer.update(view(5)); });
+    const chosen = renderer.root.findAll(n => n.type === 'button' && n.props['aria-pressed'] === true);
+    expect(chosen.map(n => n.children.join(''))).toEqual(['5 mi']);
+  });
+
+  it('shows no phone switch until this phone is registered', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(view(1)); });
+    expect(renderer.root.findAllByProps({ 'aria-label': 'Push on this phone' })).toHaveLength(0);
+  });
+
+  it('pauses push on this phone only', async () => {
+    const { PUSH_DEVICE_ID_KEY } = await import('../utils/deviceStatePolicy');
+    localStorage.setItem(PUSH_DEVICE_ID_KEY, 'dev1');
+    mocks.getDoc.mockResolvedValue({ exists: () => true, data: () => ({ paused: false }) });
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(view(1)); });
+    const toggle = () => renderer.root.findByProps({ 'aria-label': 'Push on this phone' });
+    expect(toggle().props['aria-checked']).toBe(true);
+    await act(async () => { toggle().props.onClick(); });
+    expect(mocks.updateDoc).toHaveBeenCalledWith(expect.anything(), { paused: true, updatedAt: 'now' });
+    expect(toggle().props['aria-checked']).toBe(false);
   });
 });

@@ -17,7 +17,7 @@ export const ForegroundNotificationToast: React.FC<ForegroundNotificationToastPr
   onOpen,
   onDismiss,
 }) => (
-  <div className="fixed top-4 left-4 right-4 z-50 flex justify-center animate-in fade-in slide-in-from-top duration-300">
+  <div className="fixed top-[calc(env(safe-area-inset-top,0px)+1rem)] left-4 right-4 z-50 flex justify-center animate-in fade-in slide-in-from-top duration-300">
     <div className="bg-[var(--color-glass)] backdrop-blur-xl border border-[var(--color-border)] rounded-2xl px-4 py-3 shadow-2xl flex items-center gap-3 max-w-sm w-full">
       <div className="w-9 h-9 rounded-full bg-[#1e75ff]/15 flex items-center justify-center shrink-0">
         <span className="text-lg" aria-hidden="true">👑</span>

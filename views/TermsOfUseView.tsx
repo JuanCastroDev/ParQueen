@@ -2,9 +2,9 @@ import React from 'react';
 import { ChevronLeft } from 'lucide-react';
 
 export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
-  <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] pt-4 pb-20 px-4 max-w-2xl mx-auto">
+  <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] mobile-safe-top md:pt-4 pb-20 px-4 max-w-2xl mx-auto">
     <header className="flex items-center gap-4 mb-6">
-      <button onClick={onBack} aria-label="Back to ParQueen" className="w-10 h-10 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
+      <button onClick={onBack} aria-label="Back to ParQueen" className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
         <ChevronLeft size={20} aria-hidden="true" />
       </button>
       <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">Terms of Use</h1>
@@ -23,7 +23,7 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
 
       <section aria-labelledby="terms-service">
         <h2 id="terms-service" className="text-base font-bold text-[var(--color-text)] mb-2">2. The Service</h2>
-        <p>ParQueen provides community street-parking Pings, nearby parking discovery, parking handoffs and messages, My Car reminders and directions, public street-rule guidance, optional notifications, and AI-assisted sign interpretation and reply suggestions. Some map entries may describe private parking listings, but ParQueen does not currently process rental payments or guarantee a booking or transaction.</p>
+        <p>ParQueen provides community street-parking Pings, nearby parking discovery, parking handoffs and messages, My Car reminders and directions, public street-rule guidance, optional notifications, and AI-assisted sign interpretation. Some map entries may describe private parking listings, but ParQueen does not currently process rental payments or guarantee a booking or transaction.</p>
       </section>
 
       <section aria-labelledby="terms-parking">
@@ -53,7 +53,7 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
 
       <section aria-labelledby="terms-ai">
         <h2 id="terms-ai" className="text-base font-bold text-[var(--color-text)] mb-2">6. AI-Assisted Features</h2>
-        <p>AI output is advisory, may be incomplete or wrong, and is not legal advice. Always inspect the full physical sign and surrounding restrictions. You are responsible for reviewing any suggested reply before sending it.</p>
+        <p>AI output is advisory, may be incomplete or wrong, and is not legal advice. Always inspect the full physical sign and surrounding restrictions.</p>
       </section>
 
       <section aria-labelledby="terms-listings">

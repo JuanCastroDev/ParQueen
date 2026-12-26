@@ -2,8 +2,9 @@
 // forbids inline scripts). Two jobs:
 //
 // 1. Theme. Apply the saved light/dark theme so the branded boot frame and
-//    <LoadingScreen /> never flash the wrong background. Mirrors App.tsx:
-//    localStorage 'theme', defaulting to 'dark'. Public legal pages never
+//    <LoadingScreen /> never flash the wrong background. Mirrors
+//    utils/themePreference.ts: localStorage 'theme' is 'light' or 'dark';
+//    anything else matches the phone. Public legal pages never
 //    mount App and have always rendered light, so they are skipped (keep this
 //    list equal to LEGAL_ROUTES in utils/legalRoutes.ts; a test checks).
 //
@@ -26,7 +27,9 @@
   }
 
   var path = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (publicLegalPaths.indexOf(path) === -1 && (stored('theme') || 'dark') === 'dark') {
+  var theme = stored('theme');
+  var phoneIsDark = !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
+  if (publicLegalPaths.indexOf(path) === -1 && (theme === 'dark' || (theme !== 'light' && phoneIsDark))) {
     document.documentElement.classList.add('dark');
   }
 

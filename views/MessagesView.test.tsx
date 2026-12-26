@@ -24,7 +24,7 @@ vi.mock('../services/geminiService', () => new Proxy({}, {
         return undefined;
     },
 }));
-vi.mock('../utils/moderation', () => ({ moderateMessage: () => null }));
+vi.mock('../utils/messageModeration', () => ({ classifyMessage: () => null }));
 interface CallableCall { name: string; payload: any }
 let callableCalls: CallableCall[] = [];
 // When null, every callable invocation resolves immediately with a generic
@@ -49,14 +49,19 @@ interface UserDocCall {
     reject: (err: unknown) => void;
 }
 let userDocCalls: UserDocCall[] = [];
+let userDocCollections: string[] = [];
 let chatGetDocCalls: string[][] = [];
 let chatsOnNext: ((snap: any) => void) | null = null;
 let chatsUnsubCount = 0;
 
+let chatsOnError: ((err: unknown) => void) | null = null;
 interface MessagesSnapshotCall {
     constraints: any[];
     onNext: (snap: any) => void;
+    onError?: (err: unknown) => void;
 }
+// getDocFromServer answers: whether the server holds a message / which blocks it lists.
+let serverDoc: (path: string[]) => Promise<any> = async () => ({ exists: () => false, data: () => undefined });
 let messagesSnapshotCalls: MessagesSnapshotCall[] = [];
 let messagesUnsubCount = 0;
 
@@ -108,13 +113,15 @@ vi.mock('firebase/firestore', () => ({
             spotSnapshotCalls.push(call);
             return () => { call.unsubscribed = true; };
         }
-        const onNext = args[0];
+        // The view asks for metadata changes: (query, options, next, error).
+        const [onNext, onError] = typeof args[0] === 'function' ? args : args.slice(1);
         if (Array.isArray(q.__col) && q.__col.length === 1 && q.__col[0] === 'chats') {
             chatsOnNext = onNext;
+            chatsOnError = onError;
             return () => { chatsUnsubCount++; };
         }
         if (Array.isArray(q.__col) && q.__col.length === 3 && q.__col[0] === 'chats' && q.__col[2] === 'messages') {
-            messagesSnapshotCalls.push({ constraints: q.__constraints, onNext });
+            messagesSnapshotCalls.push({ constraints: q.__constraints, onNext, onError });
             return () => { messagesUnsubCount++; };
         }
         onNext({ docs: [] });
@@ -138,6 +145,7 @@ vi.mock('firebase/firestore', () => ({
             return;
         }
         const uid = path[1];
+        userDocCollections.push(path[0]);
         userDocCalls.push({
             uid,
             resolve: (exists: boolean, data?: any) => resolve({ exists: () => exists, data: () => data }),
@@ -169,6 +177,8 @@ vi.mock('firebase/firestore', () => ({
         // 'pending' — the test resolves/rejects explicitly.
     }),
     writeBatch: () => ({ delete: () => {}, commit: async () => {} }),
+    getDocFromServer: (ref: any) => serverDoc(ref.__doc),
+    arrayUnion: (...values: unknown[]) => ({ __arrayUnion: values }),
     updateDoc: async () => {},
     serverTimestamp: () => ({ __serverTimestamp: true }),
 }));
@@ -316,6 +326,17 @@ function openConversationAt(renderer: TestRenderer.ReactTestRenderer, index: num
 function goBackToInbox(renderer: TestRenderer.ReactTestRenderer) {
     const btn = renderer.root.findAll(n => n.type === 'button' && n.props['aria-label'] === 'Back to inbox')[0];
     act(() => { btn.props.onClick(); });
+}
+
+function sendStates(renderer: TestRenderer.ReactTestRenderer): string[] {
+    return renderer.root.findAll(n => n.type === 'div' && n.props['data-send-state'] !== undefined)
+        .map(n => n.props['data-send-state']);
+}
+// Buttons under an unsent or unconfirmed message: an icon followed by the label.
+function clickSendAction(renderer: TestRenderer.ReactTestRenderer, key: string) {
+    const btn = renderer.root.findAll(n => n.type === 'button' && n.props.className === 'pq-send-action'
+        && [n.props.children].flat().includes(t(key)))[0];
+    btn.props.onClick();
 }
 
 function openDeleteConfirm(renderer: TestRenderer.ReactTestRenderer) {
@@ -687,7 +708,7 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         await typeAndSend(renderer, 'retry me');
-        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(1);
+        expect(sendStates(renderer)).toEqual(['unknown']);
 
         await act(async () => {
             renderer.update(React.createElement(MessagesView, {
@@ -706,6 +727,8 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         openFirstConversation(renderer);
 
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(0);
+        // F-06: signing out removed that account's unconfirmed send from the device.
+        expect(sendStates(renderer)).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -716,8 +739,9 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
         await act(async () => {
-            clickButtonWithText(renderer, t('messages.block_user'));
+            clickButtonWithText(renderer, t('messages.block_confirm'));
             await flush();
         });
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_blocked'))).toHaveLength(1);
@@ -753,8 +777,9 @@ describe('MessagesView — chat draft isolation and async send safety', () => {
         await act(async () => { await flush(); });
         openFirstConversation(renderer);
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
         await act(async () => {
-            clickButtonWithText(renderer, t('messages.block_user'));
+            clickButtonWithText(renderer, t('messages.block_confirm'));
             await flush();
         });
         expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_blocked'))).toHaveLength(1);
@@ -852,6 +877,7 @@ describe('MessagesView — partner profile hydration', () => {
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => { await flush(); });
         expect(userDocCalls.length).toBe(1);
+        expect(userDocCollections.at(-1)).toBe('publicProfiles');
         expect(userDocCalls[0].uid).toBe('alice');
         act(() => renderer.unmount());
     });
@@ -882,11 +908,11 @@ describe('MessagesView — partner profile hydration', () => {
 
         // Resolve bob (issued second) before alice (issued first).
         await act(async () => {
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: 'bob.png' });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: 'bob.png' });
             await flush();
         });
         await act(async () => {
-            aliceCall.resolve(true, { fullName: 'Alice', avatarUrl: 'alice.png' });
+            aliceCall.resolve(true, { displayName: 'Alice', avatarUrl: 'alice.png' });
             await flush();
         });
 
@@ -914,7 +940,7 @@ describe('MessagesView — partner profile hydration', () => {
         const renderer = await renderMessages();
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => {
-            userDocCalls[0].resolve(true, { fullName: 'Alice', avatarUrl: null });
+            userDocCalls[0].resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(userDocCalls.length).toBe(1);
@@ -931,7 +957,7 @@ describe('MessagesView — partner profile hydration', () => {
         const renderer = await renderMessages();
         emitChats([chatDoc('me_alice', ['me', 'alice'])]);
         await act(async () => {
-            userDocCalls[0].resolve(true, { fullName: 'Alice', avatarUrl: null });
+            userDocCalls[0].resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(userDocCalls.length).toBe(1);
@@ -970,7 +996,7 @@ describe('MessagesView — partner profile hydration', () => {
 
         await act(async () => {
             aliceCall.reject(new Error('boom'));
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: null });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: null });
             await flush();
         });
 
@@ -1000,8 +1026,8 @@ describe('MessagesView — partner profile hydration', () => {
         const aliceCallGen2 = userDocCalls.find((c, i) => c.uid === 'alice' && i > 0)!;
 
         await act(async () => {
-            bobCall.resolve(true, { fullName: 'Bob', avatarUrl: null });
-            aliceCallGen2.resolve(true, { fullName: 'Alice', avatarUrl: null });
+            bobCall.resolve(true, { displayName: 'Bob', avatarUrl: null });
+            aliceCallGen2.resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         expect(conversationNames(renderer)).toContain('Bob');
@@ -1012,7 +1038,7 @@ describe('MessagesView — partner profile hydration', () => {
         // merge must not erase bob (a naive "replace the whole cache from a
         // snapshot captured at generation-1 start" implementation would).
         await act(async () => {
-            aliceCallGen1.resolve(true, { fullName: 'Alice', avatarUrl: null });
+            aliceCallGen1.resolve(true, { displayName: 'Alice', avatarUrl: null });
             await flush();
         });
         const names = conversationNames(renderer);
@@ -1028,7 +1054,7 @@ describe('MessagesView — partner profile hydration', () => {
         const call = userDocCalls[0];
         act(() => renderer.unmount());
         await act(async () => {
-            expect(() => call.resolve(true, { fullName: 'Alice', avatarUrl: null })).not.toThrow();
+            expect(() => call.resolve(true, { displayName: 'Alice', avatarUrl: null })).not.toThrow();
             await flush();
         });
     });
@@ -1040,7 +1066,7 @@ describe('MessagesView — partner profile hydration', () => {
             chatDoc('me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 - 1000, relatedSpotTitle: 'W 34th St' }),
         ]);
         await act(async () => {
-            userDocCalls.forEach(c => c.resolve(true, { fullName: c.uid === 'alice' ? 'Alice' : 'Bob', avatarUrl: null }));
+            userDocCalls.forEach(c => c.resolve(true, { displayName: c.uid === 'alice' ? 'Alice' : 'Bob', avatarUrl: null }));
             await flush();
         });
         expect(conversationNames(renderer)).toEqual(['Bob', 'Alice']); // desc by lastMessageTimestamp
@@ -1547,6 +1573,7 @@ describe('MessagesView — bounded message history pagination', () => {
 
 describe('MessagesView — critical-action failure reporting', () => {
     beforeEach(() => {
+        localStorage.clear();
         userDocCalls = [];
         chatsOnNext = null;
         chatsUnsubCount = 0;
@@ -1647,16 +1674,69 @@ describe('MessagesView — critical-action failure reporting', () => {
         act(() => renderer.unmount());
     });
 
-    it('user-facing failure behavior for sendMessage is unchanged: shows the existing toast, and the input keeps its text for retry', async () => {
+    it('a block left unconfirmed by an earlier visit keeps messaging paused and offers to check or repeat it', async () => {
+        localStorage.setItem('pq_messages_v1_me', JSON.stringify({ pendingBlocks: ['alice'] }));
+        const renderer = await renderInsideAConversation();
+        expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(1);
+
+        serverDoc = async () => ({ exists: () => true, data: () => ({ blockedUsers: ['alice'] }) });
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.block_unconfirmed'))).toHaveLength(0);
+        serverDoc = async () => ({ exists: () => false, data: () => undefined });
+        act(() => renderer.unmount());
+    });
+
+    it('a send with no answer is shown as unconfirmed, keeps its text, and is never called failed', async () => {
         callableImpl = async () => { throw Object.assign(new Error('internal'), { code: 'internal' }); };
         const renderer = await renderInsideAConversation();
 
         await typeAndSend(renderer, 'hello');
 
-        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed')).length).toBe(1);
-        // Unlike the success path (which clears inputText), a failure must not
-        // discard what the user typed — this is pre-existing behavior, unchanged.
+        expect(sendStates(renderer)).toEqual(['unknown']);
+        expect(messageBubbleTexts(renderer)).toEqual(['hello']);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'))).toHaveLength(0);
+        // An offline callable says only "internal"; that word is never shown to the driver.
+        expect(renderer.root.findAll(n => typeof n.type === 'string' && [n.props.children].flat().includes('internal'))).toHaveLength(0);
+        expect(getMessageInput(renderer).props.value).toBe('');
+        act(() => renderer.unmount());
+    });
+
+    it('a refused send is marked not sent; Retry reuses the same message id and Edit returns the text', async () => {
+        callableImpl = async () => { throw Object.assign(new Error('nope'), { code: 'functions/permission-denied' }); };
+        const renderer = await renderInsideAConversation();
+        await typeAndSend(renderer, 'hello');
+        expect(sendStates(renderer)).toEqual(['failed']);
+
+        await act(async () => { clickSendAction(renderer, 'messages.retry'); await flush(); });
+        const ids = callableCalls.filter(c => c.name === 'sendMessage').map(c => c.payload.clientRequestId);
+        expect(ids).toHaveLength(2);
+        expect(ids[1]).toBe(ids[0]);
+
+        await act(async () => { clickSendAction(renderer, 'messages.edit'); await flush(); });
         expect(getMessageInput(renderer).props.value).toBe('hello');
+        expect(sendStates(renderer)).toEqual([]);
+        act(() => renderer.unmount());
+    });
+
+    it('Check again asks the server: held means sent, missing allows a retry, no answer stays unconfirmed', async () => {
+        callableImpl = async () => { throw Object.assign(new Error('timeout'), { code: 'functions/deadline-exceeded' }); };
+        const renderer = await renderInsideAConversation();
+        await typeAndSend(renderer, 'hello');
+        const id = callableCalls.find(c => c.name === 'sendMessage')!.payload.clientRequestId;
+
+        serverDoc = async () => { throw new Error('offline'); };
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(sendStates(renderer)).toEqual(['unknown']);
+
+        const asked: string[][] = [];
+        serverDoc = async (path) => { asked.push(path); return { exists: () => true }; };
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        expect(asked).toEqual([['chats', 'me_alice', 'messages', id]]);
+        expect(sendStates(renderer)).toEqual([]);
+        // Asking never sends.
+        expect(callableCalls.filter(c => c.name === 'sendMessage')).toHaveLength(1);
+        serverDoc = async () => ({ exists: () => false, data: () => undefined });
         act(() => renderer.unmount());
     });
 });
@@ -1770,8 +1850,8 @@ describe('MessagesView — refined presentation', () => {
         const renderer = await inbox([chatDoc('me_alice', ['me', 'alice'])]);
         openFirstConversation(renderer);
         await typeAndSend(renderer, 'hello');
-        const toast = renderer.root.find(n => n.type === 'p' && n.props.children === t('messages.toast_send_failed'));
-        expect(toast.props.className).toContain('pq-inline-note--error');
+        const state = renderer.root.find(n => n.type === 'div' && n.props['data-send-state'] === 'unknown');
+        expect(textOf(state)).toContain(t('messages.unconfirmed'));
         act(() => renderer.unmount());
     });
 
@@ -2044,7 +2124,9 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         vi.useRealTimers();
     });
 
-    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat');
+    // Opening from a Ping calls openConversation (D-01); "nothing was sent" means nothing beyond that.
+    const beyondOpening = () => callableCalls.filter(call => call.name !== 'openConversation');
+    const aiCalls = () => callableCalls.filter(call => call.name !== 'sendMessage' && call.name !== 'deleteChat' && call.name !== 'openConversation');
     function expectNoAiProcessing() {
         expect(aiCalls()).toEqual([]);
         expect(callableCalls.some(call => call.name === 'generateSmartReplies')).toBe(false);
@@ -2200,8 +2282,10 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
 
         // A failed send, then a manual retry.
         await typeAndSend(renderer, 'Fictional reply one');
-        await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        await act(async () => { clickSendAction(renderer, 'messages.check_again'); await flush(); });
+        await act(async () => { clickSendAction(renderer, 'messages.retry'); await flush(); });
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening()[1].payload.clientRequestId).toBe(beyondOpening()[0].payload.clientRequestId);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2287,12 +2371,12 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await act(async () => { await flush(); });
         expect(getMessageInput(renderer).props.value).toBe('On my way!');
         expect(scrollMock.focus).toHaveBeenCalled();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         // q-filled / q-typing: with text in the box the replies step aside, so nothing can overwrite it.
         expect(quickReplyGroup(renderer)).toBeUndefined();
         typeDraft(renderer, 'On my way! Blue car');
         expect(quickReplyGroup(renderer)).toBeUndefined();
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2312,8 +2396,8 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         await typeAndSend(renderer, 'Fictional manual message');
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
-        expect(callableCalls.map(call => call.payload)).toEqual([
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.payload)).toEqual([
             expect.objectContaining({ chatId: pingChatId, text: 'Fictional manual message' }),
             expect.objectContaining({ chatId: pingChatId, text: 'Which car?' }),
         ]);
@@ -2330,7 +2414,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         expect(quickReplies(renderer)).toEqual(['¿Sigue disponible el lugar?', '¿A qué hora te vas?', '¿Cuál es tu carro?']);
         tapQuickReply(renderer, '¿Cuál es tu carro?');
         expect(getMessageInput(renderer).props.value).toBe('¿Cuál es tu carro?');
-        expect(callableCalls).toEqual([]);
+        expect(beyondOpening()).toEqual([]);
         act(() => renderer.unmount());
     });
 
@@ -2344,7 +2428,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         tapQuickReply(renderer, 'Which car?');
         await act(async () => { getSendButton(renderer).props.onClick(); await flush(); });
         // Server-side moderation still refuses; the draft is kept and the failure shows.
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage']);
         expect(getMessageInput(renderer).props.value).toBe('Which car?');
         expect(renderer.root.findAll(n => n.props.role === 'alert')).toHaveLength(1);
         typeDraft(renderer, '');
@@ -2361,7 +2445,7 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         // Empty or whitespace text is never sent, from the box or anywhere else.
         typeDraft(renderer, '   ');
         expect(getSendButton(renderer).props.disabled).toBe(true);
-        expect(callableCalls.map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
+        expect(beyondOpening().map(call => call.name)).toEqual(['sendMessage', 'sendMessage']);
         expectNoAiProcessing();
         act(() => renderer.unmount());
     });
@@ -2556,7 +2640,8 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
     it('scope · blocking: the same pair reopened later from the inbox inherits no Ping', async () => {
         const renderer = await openFromPingWithReplies();
         clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
-        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); await flush(); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_user')); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.block_confirm')); await flush(); });
         expect(isInConversationDetail(renderer)).toBe(false);
         // Unblocked again (the mock keeps blockedUsers empty), the thread is in the inbox.
         emitChats([chatDoc(pingChatId, ['me', 'alice'])]);
@@ -2654,5 +2739,49 @@ describe('MessagesView — WP-01 no automatic AI processing and local quick repl
         for (const key of ['lastReadChat_' + JSON.stringify(['me', pingChatId])]) stored.push(String(localStorage.getItem(key)));
         expect(stored.join('')).not.toContain(SECRET);
         act(() => renderer.unmount());
+    });
+});
+
+describe('MessagesView — safety: block, restriction and report', () => {
+    async function openThread(extra: Record<string, any> = {}) {
+        const renderer = await renderMessages();
+        const base = chatDoc('alice_me', ['me', 'alice']);
+        emitChats([{ id: base.id, data: () => ({ ...base.data(), ...extra }) }]);
+        await act(async () => { await flush(); });
+        openFirstConversation(renderer);
+        const doc = messageDoc('m1', { senderId: 'alice', text: 'rude words', ms: T0 });
+        emitMessages(messagesSnapshotCalls.length - 1, [doc], [{ type: 'added', doc }]);
+        return renderer;
+    }
+    const openReport = async (renderer: TestRenderer.ReactTestRenderer) => {
+        clickButtonWithAriaLabel(renderer, t('messages.menu_aria'));
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_user')); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_spam')); });
+    };
+    const reportCalls = () => callableCalls.filter(c => c.name === 'submitReport');
+
+    it('a restricted conversation stays readable but has no composer', async () => {
+        const renderer = await openThread({ restrictedAt: tsAt(T0) });
+        expect(renderer.root.findAllByType('input')).toHaveLength(0);
+        expect(renderer.root.findAllByType('textarea')).toHaveLength(0);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === t('messages.closed_title'))).toHaveLength(1);
+        expect(renderer.root.findAll(n => n.type === 'p' && n.props.children === 'rude words')).toHaveLength(1);
+    });
+
+    it('newly selected messages are reviewed before they are sent, then go by id with their preview hash', async () => {
+        callableCalls = [];
+        const renderer = await openThread();
+        await openReport(renderer);
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_select')); });
+        await act(async () => { renderer.root.findAll(n => n.type === 'input' && n.props.type === 'checkbox')[0].props.onChange(); });
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_send')); await flush(); });
+        expect(reportCalls()).toHaveLength(0);
+        await act(async () => { clickButtonWithText(renderer, t('messages.report_send')); await flush(); await new Promise(r => setTimeout(r, 20)); });
+        expect(reportCalls()).toHaveLength(1);
+        expect(reportCalls()[0].payload).toMatchObject({
+            targetUid: 'alice', conversationId: 'alice_me', reason: 'Spam', selectedMessageIds: ['m1'],
+            previewHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        });
+        expect(JSON.stringify(reportCalls()[0].payload)).not.toContain('rude words');
     });
 });

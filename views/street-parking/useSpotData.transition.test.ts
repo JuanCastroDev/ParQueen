@@ -19,18 +19,25 @@ if (typeof (globalThis as any).localStorage === 'undefined') {
 // Mock the firebase app module (avoids real Firebase/Analytics init).
 vi.mock('../../firebase', () => ({ db: {} }));
 
-// Controllable Firestore mock. Each onSnapshot() call is keyed by the
-// geohash range it queries (extracted from the where() calls recorded on
-// the query object), so the test can decide exactly when each range
-// "delivers" its snapshot/error, independent of the others.
-type Listener = { onNext: (snap: any) => void; onError: (err: any) => void };
-const listenersByRangeKey = new Map<string, Listener[]>();
+// The two sources the hook combines. The discoverPings callable: each request
+// waits for the test. The participant listeners: keyed by the field they query.
+type Call = { area: { lat: number; lng: number; radiusMiles: number }; resolve: (docs: any[]) => void };
+const calls: Call[] = [];
+const participantListeners = new Map<string, (snap: any) => void>();
 
-function rangeKeyFromQuery(q: any): string {
-    const start = q.wheres.find((w: any) => w.field === 'geohash' && w.op === '>=')?.value;
-    const end = q.wheres.find((w: any) => w.field === 'geohash' && w.op === '<=')?.value;
-    return `${start}:${end}`;
-}
+vi.mock('firebase/app', () => ({ getApp: () => ({}) }));
+vi.mock('firebase/functions', () => ({
+    getFunctions: () => ({}),
+    httpsCallable: () => (area: any) => new Promise(resolve => {
+        calls.push({
+            area,
+            resolve: docs => resolve({ data: { pings: docs.map(d => ({
+                ...d.data, id: d.id,
+                reportedAt: d.data.reportedAt.toMillis(), expiresAt: d.data.expiresAt.toMillis(),
+            })) } }),
+        });
+    }),
+}));
 
 vi.mock('firebase/firestore', () => {
     return {
@@ -41,40 +48,31 @@ vi.mock('firebase/firestore', () => {
             return q;
         },
         where: (field: string, op: string, value: any) => (q: any) => q.wheres.push({ field, op, value }),
-        orderBy: (_field: string) => (_q: any) => { /* no-op for this mock */ },
-        onSnapshot: (q: any, onNext: any, onError: any) => {
-            const key = rangeKeyFromQuery(q);
-            const list = listenersByRangeKey.get(key) ?? [];
-            list.push({ onNext, onError });
-            listenersByRangeKey.set(key, list);
-            return () => {
-                const idx = list.indexOf(list[list.length - 1]);
-                // Simplification: tests only ever have one live subscriber
-                // per key at a time in practice; remove all for that key.
-                listenersByRangeKey.set(key, list.filter(l => l !== list[idx]));
-            };
+        onSnapshot: (q: any, onNext: any) => {
+            const field = q.wheres[0].field;
+            participantListeners.set(field, onNext);
+            return () => { participantListeners.delete(field); };
         },
         Timestamp: {
-            now: () => ({ toMillis: () => Date.now(), __fakeNow: true }),
             fromMillis: (ms: number) => ({ toMillis: () => ms }),
         },
     };
 });
 
-function emit(rangeKeyStr: string, docs: Array<{ id: string; data: any }>) {
-    const list = listenersByRangeKey.get(rangeKeyStr) ?? [];
-    const snap = { docs: docs.map(d => ({ id: d.id, data: () => d.data })) };
-    list.forEach(l => l.onNext(snap));
+/** The server answers the latest request. */
+async function answer(docs: Array<{ id: string; data: any }>) {
+    await act(async () => { calls[calls.length - 1].resolve(docs); });
 }
 
-function emitError(rangeKeyStr: string, err: any) {
-    const list = listenersByRangeKey.get(rangeKeyStr) ?? [];
-    list.forEach(l => l.onError(err));
+/** One participant listener delivers a snapshot. */
+async function participant(field: 'finderId' | 'interestedUserId', docs: Array<{ id: string; data: any }>) {
+    await act(async () => {
+        participantListeners.get(field)!({ docs: docs.map(d => ({ id: d.id, data: () => d.data })) });
+    });
 }
 
 // Import AFTER the mocks are set up.
 const { useSpotData } = await import('./useSpotData');
-const { buildGeoQueryRanges } = await import('./geoQuery');
 
 function fakeSpot(id: string, lat: number, lng: number, geohash: string) {
     return {
@@ -92,7 +90,8 @@ function fakeSpot(id: string, lat: number, lng: number, geohash: string) {
 
 describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-free renderer)', () => {
     beforeEach(() => {
-        listenersByRangeKey.clear();
+        calls.length = 0;
+        participantListeners.clear();
         localStorage.clear();
     });
 
@@ -116,7 +115,7 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
         return null;
     }
 
-    it('TRACE: renders visible markers = [] then [A] once region A promotes, and does not empty before B fully promotes', async () => {
+    it('keeps region A on screen until the server answers for region B', async () => {
         let latest: any = null;
         const onResult = (r: any) => { latest = r; };
 
@@ -124,57 +123,20 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
         await act(async () => {
             renderer = TestRenderer.create(React.createElement(Harness, { center: CENTER_A, radius: 2, onResult }));
         });
-
-        const rangesA = buildGeoQueryRanges(CENTER_A[1], CENTER_A[0], 2);
-        expect(rangesA.length).toBeGreaterThan(0);
-
-        // T0: Region A active — deliver all of A's ranges with spot "A" in the first one.
-        await act(async () => {
-            rangesA.forEach((r, i) => {
-                const key = `${r.start}:${r.end}`;
-                if (i === 0) emit(key, [fakeSpot('spotA', CENTER_A[1], CENTER_A[0], 'dr5regy1')]);
-                else emit(key, []);
-            });
-        });
+        await answer([fakeSpot('spotA', CENTER_A[1], CENTER_A[0], 'dr5regy1')]);
         expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
 
-        // T1-T3: user pans, searchCenter becomes B (re-render with new props).
+        // The user pans to B; its request is still unanswered.
         await act(async () => {
             renderer!.update(React.createElement(Harness, { center: CENTER_B, radius: 2, onResult }));
         });
+        expect(calls).toHaveLength(2);
+        expect(calls[1].area).toEqual({ lat: CENTER_B[1], lng: CENTER_B[0], radiusMiles: 2 });
+        // No empty-map flash: A is still filtered against A's own center.
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
 
-        // T4-T5: Region B's listeners now exist, but have NOT all delivered yet.
-        const rangesB = buildGeoQueryRanges(CENTER_B[1], CENTER_B[0], 2);
-        expect(rangesB.length).toBeGreaterThan(0);
-        // Confirm B is actually a different range set than A (disjoint scenario).
-        const keysA = new Set(rangesA.map(r => `${r.start}:${r.end}`));
-        const keysB = new Set(rangesB.map(r => `${r.start}:${r.end}`));
-        expect([...keysB].some(k => !keysA.has(k))).toBe(true);
-
-        // *** THE QUESTION UNDER TEST ***
-        // radiusFilteredItems is recomputed on every render because its
-        // useMemo depends on searchCenter directly. Capture its value here,
-        // BEFORE any of B's ranges have delivered a single snapshot.
-        const duringTransition = latest.radiusFilteredItems.map((it: any) => it.id);
-
-        // T6: all of B's ranges deliver (promotes B).
-        await act(async () => {
-            rangesB.forEach((r, i) => {
-                const key = `${r.start}:${r.end}`;
-                if (i === 0) emit(key, [fakeSpot('spotB', CENTER_B[1], CENTER_B[0], 'dr1regy1')]);
-                else emit(key, []);
-            });
-        });
-        const afterPromotion = latest.radiusFilteredItems.map((it: any) => it.id);
-
-        // Report both, and assert the currently-observed (possibly buggy) behavior.
-        console.log('duringTransition (B pending):', duringTransition);
-        console.log('afterPromotion (B active):', afterPromotion);
-
-        expect(afterPromotion).toEqual(['spotB']);
-        // Region A must remain visible (filtered against A's own center) until
-        // B's dataset is fully promoted — no empty-map flash mid-transition.
-        expect(duringTransition).toEqual(['spotA']);
+        await answer([fakeSpot('spotB', CENTER_B[1], CENTER_B[0], 'dr1regy1')]);
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotB']);
     });
 
     it('maps claimStartedAt from the Firestore document so the cancel fingerprint is non-null', async () => {
@@ -185,13 +147,9 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
             TestRenderer.create(React.createElement(Harness, { center: CENTER_A, radius: 2, onResult }));
         });
 
-        const ranges = buildGeoQueryRanges(CENTER_A[1], CENTER_A[0], 2);
+        await answer([]);
         const started = { toMillis: () => 1_700_000_123_000 };
-        await act(async () => {
-            ranges.forEach((r, i) => {
-                const key = `${r.start}:${r.end}`;
-                if (i === 0) {
-                    emit(key, [{
+        await participant('interestedUserId', [{
                         id: 'claimed',
                         data: {
                             lat: CENTER_A[1],
@@ -206,11 +164,6 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
                             claimStartedAt: started,
                         },
                     }]);
-                } else {
-                    emit(key, []);
-                }
-            });
-        });
 
         const mapped = latest.freeSpots.find((spot: any) => spot.id === 'claimed');
         const visible = latest.radiusFilteredItems.find((spot: any) => spot.id === 'claimed');
@@ -218,13 +171,8 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
         expect(visible.claimStartedAt).toBe(started);
         expect(timestampToMillis(visible.claimStartedAt)).toBe(1_700_000_123_000);
 
-        await act(async () => {
-            ranges.forEach((r, i) => {
-                const key = `${r.start}:${r.end}`;
-                if (i === 0) emit(key, [fakeSpot('plain', CENTER_A[1], CENTER_A[0], 'dr5regy1')]);
-                else emit(key, []);
-            });
-        });
+        await participant('interestedUserId', []);
+        await answer([fakeSpot('plain', CENTER_A[1], CENTER_A[0], 'dr5regy1')]);
         const plain = latest.freeSpots.find((spot: any) => spot.id === 'plain');
         expect(plain.claimStartedAt).toBeNull();
         expect(timestampToMillis(plain.claimStartedAt)).toBe(0);
@@ -238,13 +186,9 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
             TestRenderer.create(React.createElement(Harness, { center: CENTER_A, radius: 2, onResult }));
         });
 
-        const ranges = buildGeoQueryRanges(CENTER_A[1], CENTER_A[0], 2);
+        await answer([]);
         const arrivedAt = { toMillis: () => 1_700_000_999_000 };
-        await act(async () => {
-            ranges.forEach((r, i) => {
-                const key = `${r.start}:${r.end}`;
-                if (i === 0) {
-                    emit(key, [{
+        await participant('interestedUserId', [{
                         id: 'arrived-fields',
                         data: {
                             lat: CENTER_A[1],
@@ -260,14 +204,86 @@ describe('useSpotData transition semantics (real hook, mocked Firestore, DOM-fre
                             arrivedAt,
                         },
                     }]);
-                } else {
-                    emit(key, []);
-                }
-            });
-        });
 
         const mapped = latest.freeSpots.find((spot: any) => spot.id === 'arrived-fields');
         expect(mapped.claimState).toBe('arrived_pending_outcome');
         expect(mapped.arrivedAt).toBe(arrivedAt);
+    });
+});
+
+describe('useSpotData two-way block list', () => {
+    beforeEach(() => {
+        calls.length = 0;
+        participantListeners.clear();
+        localStorage.clear();
+    });
+
+    it('drops a hidden driver\'s Ping without a new answer and restores it on unblock', async () => {
+        const center: [number, number] = [-73.9840, 40.7549];
+        const none: string[] = [];
+        const hidden = ['someone-else'];
+        let latest: any = null;
+        function Harness({ blocked }: { blocked: string[] }) {
+            latest = useSpotData({ userId: 'me', blockedUsers: blocked, searchCenter: center, showFree: true, showPaid: false, filterRadiusMiles: 2 });
+            return null;
+        }
+        let renderer: TestRenderer.ReactTestRenderer;
+        await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { blocked: none })); });
+        await answer([fakeSpot('spotA', center[1], center[0], 'dr5regy1')]);
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
+
+        await act(async () => { renderer!.update(React.createElement(Harness, { blocked: hidden })); });
+        expect([latest.freeSpots, latest.activeSpots, latest.radiusFilteredItems]).toEqual([[], [], []]);
+
+        await act(async () => { renderer!.update(React.createElement(Harness, { blocked: none })); });
+        expect(latest.radiusFilteredItems.map((it: any) => it.id)).toEqual(['spotA']);
+    });
+});
+
+describe('useSpotData own and claimed Pings', () => {
+    const center: [number, number] = [-73.9840, 40.7549];
+    let latest: any = null;
+    function Harness() {
+        latest = useSpotData({ userId: 'me', blockedUsers: [], searchCenter: center, showFree: true, showPaid: false, filterRadiusMiles: 2 });
+        return null;
+    }
+    const ids = () => latest.radiusFilteredItems.map((it: any) => it.id);
+
+    beforeEach(() => {
+        calls.length = 0;
+        participantListeners.clear();
+        localStorage.clear();
+    });
+
+    it('draws the Ping the viewer claimed from the participant listener, once', async () => {
+        await act(async () => { TestRenderer.create(React.createElement(Harness)); });
+        const claimed = fakeSpot('mineClaimed', center[1], center[0], 'dr5regy1');
+        // The server's last answer still lists it as open.
+        await answer([claimed]);
+        await participant('interestedUserId', [{ id: claimed.id, data: { ...claimed.data, status: 'interested', interestedUserId: 'me' } }]);
+        expect(ids()).toEqual(['mineClaimed']);
+        expect(latest.activeSpots.map((it: any) => it.status)).toEqual(['interested']);
+    });
+
+    it('a released claim or deleted own Ping leaves at once and the server is asked again', async () => {
+        await act(async () => { TestRenderer.create(React.createElement(Harness)); });
+        const claimed = fakeSpot('released', center[1], center[0], 'dr5regy1');
+        await answer([claimed]);
+        await participant('interestedUserId', [{ id: claimed.id, data: { ...claimed.data, status: 'interested', interestedUserId: 'me' } }]);
+        const before = calls.length;
+
+        await participant('interestedUserId', []);
+        expect(latest.freeSpots).toEqual([]);
+        expect(calls.length).toBe(before + 1);
+        // It is open again, so the next answer may list it.
+        await answer([claimed]);
+        expect(ids()).toEqual(['released']);
+    });
+
+    it('shows the viewer\'s own open Ping without waiting for the server', async () => {
+        await act(async () => { TestRenderer.create(React.createElement(Harness)); });
+        const own = fakeSpot('own', center[1], center[0], 'dr5regy1');
+        await participant('finderId', [{ id: own.id, data: { ...own.data, finderId: 'me' } }]);
+        expect(latest.activeSpots.map((it: any) => it.id)).toEqual(['own']);
     });
 });

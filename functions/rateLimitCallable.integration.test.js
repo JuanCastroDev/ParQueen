@@ -89,7 +89,7 @@ async function callDirect(handler, uid, claims, data) {
     try {
         return { result: await handler.run(fakeRequest(uid, claims, data)) };
     } catch (err) {
-        return { error: { code: err.code, message: err.message } };
+        return { error: { code: err.code, message: err.message, details: err.details } };
     }
 }
 
@@ -426,6 +426,65 @@ describe('AI-S analyzeSign — callable behavioral tests', () => {
         const { error } = await callDirect(indexModule.analyzeSign, uid, {}, { imageBase64: notAnImage });
         expect(error.code).toBe('invalid-argument');
         expect(called).toBe(false);
+    });
+
+    // PQ447-10. Mocked provider only.
+    const READING = JSON.stringify({ status: 'YES', explanation: 'No restriction now.' });
+    const scan = async (extra = {}) => {
+        let called = false;
+        indexModule._callableHooks.analyzeSignResponse = async () => { called = true; return { text: READING }; };
+        const out = await callDirect(indexModule.analyzeSign, uid, {}, { imageBase64: fakeJpegBase64(), ...extra });
+        return { ...out, called };
+    };
+
+    it('AI-S7: a permission statement that is not a grant is refused before the provider and the quota', async () => {
+        if (!indexModule) return;
+        for (const aiConsent of [false, true, null, '', 'revoked', 'google-ai-photo-v0']) {
+            const { error, called } = await scan({ aiConsent });
+            expect(error.code, String(aiConsent)).toBe('failed-precondition');
+            expect(error.details).toEqual({ code: 'scan-consent-required' });
+            expect(called).toBe(false);
+        }
+        const counter = await db.collection('rateLimits').doc(`${OP}_${currentWindowKey(WIN)}_${uid}`).get();
+        expect(counter.exists).toBe(false);
+    });
+
+    it('AI-S8: STEP 1 accepts an installed client that states nothing; STEP 2 refuses it', async () => {
+        if (!indexModule) return;
+        expect((await scan()).result.status).toBe('YES');
+        expect((await scan({ aiConsent: 'google-ai-photo-v1' })).result.status).toBe('YES');
+        indexModule._callableHooks.legacyScanAllowed = false;
+        try {
+            const refused = await scan();
+            expect(refused.error.code).toBe('failed-precondition');
+            expect(refused.called).toBe(false);
+            expect((await scan({ aiConsent: 'google-ai-photo-v1' })).result.status).toBe('YES');
+        } finally {
+            delete indexModule._callableHooks.legacyScanAllowed;
+        }
+        // The launch configuration (docs/release/launch/functions.launch.env).
+        process.env.PARQUEEN_LEGACY_CLIENTS = 'off';
+        try {
+            expect((await scan()).error.code).toBe('failed-precondition');
+            expect((await scan({ aiConsent: 'google-ai-photo-v1' })).result.status).toBe('YES');
+        } finally {
+            delete process.env.PARQUEEN_LEGACY_CLIENTS;
+        }
+    });
+
+    it('AI-S9: a failed or unusable provider response is never a verdict', async () => {
+        if (!indexModule) return;
+        for (const [status, code] of [[429, 'resource-exhausted'], [503, 'unavailable'], [500, 'internal']]) {
+            indexModule._callableHooks.analyzeSignResponse = async () => { throw Object.assign(new Error('x'), { status }); };
+            const { result, error } = await callDirect(indexModule.analyzeSign, uid, {}, { imageBase64: fakeJpegBase64() });
+            expect(result).toBeUndefined();
+            expect(error.code).toBe(code);
+        }
+        for (const response of [{}, { text: '' }, { promptFeedback: { blockReason: 'SAFETY' } }, { text: 'not json' }]) {
+            indexModule._callableHooks.analyzeSignResponse = async () => response;
+            const { result } = await callDirect(indexModule.analyzeSign, uid, {}, { imageBase64: fakeJpegBase64() });
+            expect(result.status).toBe('ERROR');
+        }
     });
 
     it('AI-S6: rate limit is enforced before the provider is invoked', async () => {

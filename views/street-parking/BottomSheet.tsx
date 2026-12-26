@@ -11,12 +11,18 @@ interface BottomSheetProps {
      * Escape / Android Back try this first; backdrop tap still closes the sheet.
      */
     onNestedBack?: () => boolean;
+    /** Scopes a feature's own sheet styles (for example the Ping sheets). */
+    className?: string;
+    /** While something is saving: backdrop, drag, Escape and Back leave the sheet where it is. */
+    locked?: boolean;
 }
 
 const SHEET_MS = 280;
 const DISMISS_PX = 80;
 
-export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, children, ariaLabel, onNestedBack }) => {
+export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, children, ariaLabel, onNestedBack, className, locked = false }) => {
+    const lockedRef = useRef(locked);
+    lockedRef.current = locked;
     const [visible, setVisible] = useState(false);
     const sheetRef = useRef<HTMLDivElement>(null);
     const backdropRef = useRef<HTMLDivElement>(null);
@@ -77,6 +83,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, child
     }, []);
 
     const dismiss = useCallback(() => {
+        if (lockedRef.current) return;
         draggingRef.current = false;
         dragStartY.current = null;
         const sheet = sheetRef.current;
@@ -116,7 +123,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, child
         if (!sheet || !isOpen) return;
 
         const onStart = (e: TouchEvent) => {
-            if (e.touches.length !== 1) {
+            if (e.touches.length !== 1 || lockedRef.current) {
                 dragStartY.current = null;
                 return;
             }
@@ -170,7 +177,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, child
             backdropRef.current?.classList.remove('is-dragging');
             draggingRef.current = false;
 
-            if (dy > DISMISS_PX) {
+            if (dy > DISMISS_PX && !lockedRef.current) {
                 dismiss();
                 return;
             }
@@ -212,7 +219,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({ isOpen, onClose, child
     if (!isOpen) return null;
 
     return (
-        <div data-modal-root="" className="pq-bottom-sheet-root absolute inset-0 z-30">
+        <div data-modal-root="" className={`pq-bottom-sheet-root absolute inset-0 z-30${className ? ` ${className}` : ''}`}>
             <div
                 ref={backdropRef}
                 className={`pq-bottom-sheet-backdrop absolute inset-0 ${

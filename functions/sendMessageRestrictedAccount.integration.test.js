@@ -478,13 +478,17 @@ describe('WP-01c alternative paths', () => {
     }
   });
 
-  it('C16 no delivery notification exists for messages: no Firestore trigger on chats/ and no FCM call in the handler', () => {
+  it('C16 message delivery stays outside the send: the only Firestore trigger on messages is notifyNewMessage and the handler makes no FCM call', () => {
     const triggers = Object.entries(indexModule)
       .filter(([, v]) => v && v.__endpoint && v.__endpoint.eventTrigger)
       .map(([name, v]) => [name, JSON.stringify(v.__endpoint.eventTrigger)]);
     expect(triggers.length).toBeGreaterThan(0);
-    expect(triggers.filter(([, t]) => /chats\//.test(t) || /messages/.test(t))).toEqual([]);
+    expect(triggers.filter(([, t]) => /messages/.test(t)).map(([name]) => name)).toEqual(['notifyNewMessage']);
+    // screenClientChat runs once when a chat document appears, never on a message, and sends nothing.
+    expect(triggers.filter(([, t]) => /chats\//.test(t)).map(([name]) => name).sort()).toEqual(['notifyNewMessage', 'screenClientChat']);
+    expect(indexModule.screenClientChat.__endpoint.eventTrigger.eventType).toBe('google.cloud.firestore.document.v1.created');
+    expect(require('./chatShellScreen').screenClientChat.toString()).not.toMatch(/getMessaging|sendEach|sendToUser|\.send\(/);
     const src = _sendMessageHandler.toString();
-    expect(src).not.toMatch(/getMessaging|sendEach|\.send\(/);
+    expect(src).not.toMatch(/getMessaging|sendEach|sendToUser|\.send\(/);
   });
 });

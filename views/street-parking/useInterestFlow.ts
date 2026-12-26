@@ -32,6 +32,10 @@ import {
 } from './recoverActiveClaim';
 import { ALREADY_CLAIMED_MESSAGE, markClaimArrived } from './activeIncomingClaim';
 import { commitClaimToHeading } from './commitToHeading';
+import { reservedUntilMs } from './pingMarkerPlan';
+import { notifyOwnerLeaving, ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
+import { ft } from './finder/format';
+import type { EndedClaim } from './finder/DriverSheets';
 import { reportClaimFailure, reportClaimCancelFailure } from './claimFailureReporting';
 import { finderCancelSpot } from './finderCancelSpot';
 import { captureClientException, reportCriticalActionFailure } from '../../utils/errorReporting';
@@ -81,6 +85,9 @@ const MAX_CLAIM_MINUTES = 15;
 const HANDOFF_CONFIRMATION_TIMEOUT_MS = 15_000;
 const ETA_OPTIONS = [2, 5, 8, 10];
 const kmToEstMinutes = (km: number) => Math.ceil((km / 25) * 60);
+
+// A lost response: the attempt id is kept, so a retry cannot claim twice.
+const NETWORK_CODES = new Set(['functions/unavailable', 'functions/deadline-exceeded', 'unavailable', 'deadline-exceeded']);
 
 type CancelAttempt =
     | { spotId: string; claimGenerationId: string }
@@ -184,6 +191,36 @@ export function useInterestFlow({
     const [driverNotifTitle, setDriverNotifTitle] = useState<string | null>(null);
     const [driverNotifVariant, setDriverNotifVariant] = useState<'success' | 'warning' | 'info'>('info');
 
+    // A claim that ended without the driver doing anything (P8).
+    const [claimEnded, setClaimEnded] = useState<EndedClaim | null>(null);
+    const heldClaimRef = useRef<{ spotId: string; address: string; name?: string; releaseAtMs?: number; expiresAtMs?: number } | null>(null);
+    useEffect(() => {
+        const held = freeSpots.find((s: any) => s.interestedUserId === user?.id && s.status === 'interested') as any;
+        if (!held) {
+            // An immediate claim that runs out sends no notification: the spot just comes back as available.
+            const previous = heldClaimRef.current;
+            if (!previous?.expiresAtMs || Date.now() < previous.expiresAtMs
+                || !freeSpots.some((s: any) => s.id === previous.spotId && s.status === 'available')) return;
+            heldClaimRef.current = null;
+            setClaimEnded({ kind: 'expired', address: previous.address });
+            setTrackedItemId(null);
+            activeRouteDestinationRef.current = null;
+            if (mapRef.current) clearRoute(mapRef.current);
+            setSelectedItem(null);
+            return;
+        }
+        setClaimEnded(null);
+        heldClaimRef.current = {
+            spotId: held.id,
+            address: held.address || held.title || '',
+            name: held.finderName,
+            releaseAtMs: held.claimAutoReleaseAt?.toMillis?.(),
+            // A reservation that is not started is released by its own notification.
+            expiresAtMs: held.claimAutoReleaseAt ? undefined : held.interestExpiresAt?.toMillis?.(),
+        };
+    }, [freeSpots, user?.id]);
+    const dismissClaimEnded = useCallback(() => setClaimEnded(null), []);
+
     // Listen for notifications targeted at this user (as the interested driver)
     useEffect(() => {
         if (!user?.id) return;
@@ -198,18 +235,41 @@ export function useInterestFlow({
                 if (change.type === 'added') {
                     const data = change.doc.data();
                     const notifMeta: Record<string, { title: string; variant: 'success' | 'warning' | 'info' }> = {
-                        cancelled: { title: 'Spot cancelled', variant: 'warning' },
-                        claimer_cancelled: { title: 'Spot available again', variant: 'success' },
-                        owner_leaving_now: { title: 'Owner leaving now', variant: 'info' },
-                        scheduled_claim_auto_released: { title: 'Claim released', variant: 'warning' },
-                        handoff_success: { title: "You're parked!", variant: 'success' },
-                        delayed: { title: 'Small delay', variant: 'info' },
+                        cancelled: { title: t('claim_toast.spot_cancelled'), variant: 'warning' },
+                        claimer_cancelled: { title: t('claim_toast.spot_available'), variant: 'success' },
+                        owner_leaving_now: { title: t('claim_toast.owner_leaving'), variant: 'info' },
+                        scheduled_claim_auto_released: { title: t('claim_toast.claim_released'), variant: 'warning' },
+                        handoff_success: { title: t('handoff.youre_parked'), variant: 'success' },
+                        delayed: { title: t('claim_toast.small_delay'), variant: 'info' },
                     };
-                    const meta = notifMeta[data.type] ?? { title: 'Update', variant: 'info' as const };
-                    setDriverNotification(data.message);
+                    const meta = notifMeta[data.type] ?? { title: t('claim_toast.update'), variant: 'info' as const };
+                    const bodies: Record<string, string> = {
+                        cancelled: t('claim_toast.body_cancelled'),
+                        claimer_cancelled: t('claim_toast.body_claimer_cancelled'),
+                        owner_leaving_now: t('claim_toast.body_owner_leaving'),
+                        scheduled_claim_auto_released: t('claim_toast.body_released'),
+                        scheduled_claim_released_owner: t('claim_toast.body_released_owner'),
+                        delayed: t('claim_toast.body_delayed'),
+                        handoff_success: t('claim_toast.body_handoff_success'),
+                        nearby_spot: t('claim_toast.body_nearby'),
+                        scheduled_claim_reminder: t('claim_toast.body_reminder'),
+                    };
+                    const body = bodies[data.type] ?? data.message;
+                    setDriverNotification(body);
                     setDriverNotifTitle(meta.title);
                     setDriverNotifVariant(meta.variant);
                     setTimeout(() => { setDriverNotification(null); setDriverNotifTitle(null); }, 5000);
+                    const held = heldClaimRef.current;
+                    if (held && held.spotId === data.spotId
+                        && (data.type === 'cancelled' || data.type === 'scheduled_claim_auto_released')) {
+                        setClaimEnded({
+                            kind: data.type === 'cancelled' ? 'owner' : 'released',
+                            address: held.address,
+                            name: held.name,
+                            releaseAtMs: held.releaseAtMs,
+                        });
+                        heldClaimRef.current = null;
+                    }
                     if (data.type === 'cancelled') {
                         setTrackedItemId(null);
                         activeRouteDestinationRef.current = null;
@@ -224,8 +284,8 @@ export function useInterestFlow({
                         setSelectedItem(null);
                     }
                     if (data.type === 'handoff_success') {
-                        setFinderToast(data.message);
-                        setFinderToastTitle('Confirmed!');
+                        setFinderToast(body);
+                        setFinderToastTitle(t('claim_toast.confirmed'));
                         setFinderToastVariant('success');
                         setTimeout(() => setFinderToast(null), 6000);
                     }
@@ -374,18 +434,16 @@ export function useInterestFlow({
         if (expiryWarnTimerRef.current) clearTimeout(expiryWarnTimerRef.current);
         if (!trackedItemId) return;
         const spot = freeSpots.find(s => s.id === trackedItemId);
-        if (!spot?.interestExpiresAt) return;
-
-        const expiresMs = typeof spot.interestExpiresAt.toMillis === 'function'
-            ? spot.interestExpiresAt.toMillis()
-            : new Date(spot.interestExpiresAt).getTime();
+        // A scheduled hold ends at its auto-release, not at the Ping's expiry.
+        const expiresMs = spot ? reservedUntilMs(spot, Date.now()) : null;
+        if (!expiresMs) return;
 
         const delay = expiresMs - 2 * 60 * 1000 - Date.now();
         if (delay <= 0) return;
 
         expiryWarnTimerRef.current = setTimeout(() => {
-            setDriverNotification("Your claim expires in 2 minutes — still heading there?");
-            setDriverNotifTitle('Heads up');
+            setDriverNotification(t('claim_toast.claim_expiring'));
+            setDriverNotifTitle(t('claim_toast.heads_up'));
             setDriverNotifVariant('warning');
             setTimeout(() => { setDriverNotification(null); setDriverNotifTitle(null); }, 8000);
         }, delay);
@@ -415,15 +473,18 @@ export function useInterestFlow({
     // the authority. A rules denial while another interested Ping exists is
     // the multi-claim rejection; other denials keep the generic fallback.
     const claimErrorMessage = async (error: any, fallback: string): Promise<string> => {
-        if (error?.message === ALREADY_CLAIMED_MESSAGE) return ALREADY_CLAIMED_MESSAGE;
+        if (error?.message === ALREADY_CLAIMED_MESSAGE) return t('claim_flow.already_claimed');
         if (error?.code === 'permission-denied') {
             try {
-                if (await checkAlreadyInterested()) return ALREADY_CLAIMED_MESSAGE;
+                if (await checkAlreadyInterested()) return t('claim_flow.already_claimed');
             } catch {
                 // Fall through to the generic message.
             }
         }
-        return error?.message || fallback;
+        // With no connection the callable SDK reports a bare "internal"; never show that word.
+        if (NETWORK_CODES.has(error?.code) || error?.message === 'internal') return ft('err_network');
+        // Server and SDK messages are English and written for logs, so the driver gets the app's words.
+        return fallback;
     };
 
     const claimOrArriveInFlight = () =>
@@ -467,7 +528,6 @@ export function useInterestFlow({
         spot: { id: string; lat: number; lng: number },
         attemptId: string,
         result: ClaimSpotResult,
-        fallback: string,
         drawNavigation: boolean,
     ) => {
         if (!responseStillCurrent(spot.id, attemptId)) return;
@@ -479,12 +539,12 @@ export function useInterestFlow({
         }
         if (result.outcome === 'already_claimed') {
             claimAttemptRef.current = null;
-            setInterestError(ALREADY_CLAIMED_MESSAGE);
+            setInterestError(t('claim_flow.already_claimed'));
             return;
         }
         if (result.outcome === 'unavailable') {
             claimAttemptRef.current = null;
-            setInterestError(fallback);
+            setInterestError(ft('err_unavailable'));
             return;
         }
         if (
@@ -495,14 +555,16 @@ export function useInterestFlow({
             || result.outcome === 'stale_precondition'
         ) {
             claimAttemptRef.current = null;
-            setInterestError(drawNavigation ? 'Failed to reserve spot' : 'Failed to claim spot');
+            setInterestError(ft(result.outcome === 'expired'
+                ? 'err_attempt_expired'
+                : result.outcome === 'revoked' || result.outcome === 'released' ? 'err_released' : 'err_stale'));
             return;
         }
         const active = await reconcileClaim(spot.id, result);
         if (!responseStillCurrent(spot.id, attemptId)) return;
         if (!active || !isClaimGenerationId(result.claimGenerationId)) {
             claimAttemptRef.current = null;
-            setInterestError(drawNavigation ? 'Failed to reserve spot' : 'Failed to claim spot');
+            setInterestError(ft('err_released'));
             return;
         }
         if (result.outcome === 'claimed') recordParkingAnalyticsEvent('parking_claim_started');
@@ -558,13 +620,13 @@ export function useInterestFlow({
         void revokeClaimIntentCallable(payload).then((result) => {
             if (!CONFIRMED_REVOKE.has(result.outcome)) {
                 pendingRevokeRef.current = payload;
-                setInterestError('Could not confirm the claim attempt was cancelled.');
+                setInterestError(ft('err_revoke'));
                 return;
             }
             if (pendingRevokeRef.current?.attemptId === attempt.attemptId) pendingRevokeRef.current = null;
-        }).catch((error: { message?: string }) => {
+        }).catch(() => {
             pendingRevokeRef.current = payload;
-            setInterestError(error?.message || 'Could not confirm the claim attempt was cancelled.');
+            setInterestError(ft('err_revoke'));
         });
     };
 
@@ -572,7 +634,6 @@ export function useInterestFlow({
         spot: { id: string; lat: number; lng: number; [key: string]: any },
         mode: ClaimSpotMode,
         etaMinutes: number | null,
-        fallback: string,
         drawNavigation: boolean,
     ) => {
         await retryPendingRevoke();
@@ -591,7 +652,7 @@ export function useInterestFlow({
                 claimGenerationId: null,
                 spotId: spot.id,
                 mode,
-            }, fallback, drawNavigation);
+            }, drawNavigation);
             return;
         }
         const claimResult = await claimSpotCallable({
@@ -602,7 +663,7 @@ export function useInterestFlow({
             ...(showsLeftoverGeneration(spot) ? { recoverLeftoverGeneration: true as const } : {}),
         });
         if (abandonedAttemptsRef.current.has(attemptId) || !responseStillCurrent(spot.id, attemptId)) return;
-        await finishReconciledClaim(spot, attemptId, claimResult, fallback, drawNavigation);
+        await finishReconciledClaim(spot, attemptId, claimResult, drawNavigation);
     };
 
     const handleExpressInterest = async (etaMinutes: number) => {
@@ -612,11 +673,11 @@ export function useInterestFlow({
 
         const estMinutes = getEstDriveMinutes(spot);
         if (estMinutes !== null && estMinutes > MAX_ETA_MINUTES) {
-            setInterestError("Too far to reserve this spot right now");
+            setInterestError(t('claim_flow.too_far_drive', { min: Math.round(estMinutes) }));
             return;
         }
         if (!Number.isInteger(etaMinutes) || etaMinutes < 1 || etaMinutes > MAX_ETA_MINUTES) {
-            setInterestError('Failed to reserve spot');
+            setInterestError(ft('err_claim'));
             return;
         }
 
@@ -624,10 +685,10 @@ export function useInterestFlow({
         setClaiming(true);
         try {
             try {
-                await acquirePreparedClaim(spot, 'immediate', etaMinutes, 'Someone already got this spot', true);
+                await acquirePreparedClaim(spot, 'immediate', etaMinutes, true);
             } catch (e: any) {
                 reportClaimFailure(e, 'immediate');
-                setInterestError(await claimErrorMessage(e, 'Failed to reserve spot'));
+                setInterestError(await claimErrorMessage(e, ft('err_claim')));
             }
         } finally {
             claimingRef.current = false;
@@ -904,6 +965,8 @@ export function useInterestFlow({
     }, []);
 
     const handleCancelByClaimer = async (reason: string) => {
+        // Cancelling is the driver's own action, so no "your claim ended" notice follows it.
+        heldClaimRef.current = null;
         if (!user || !db || cancelingClaimRef.current || claimingRef.current || arrivingRef.current) return;
         const openAttempt = cancelAttemptRef.current;
         if (!openAttempt && !selectedItem?.id) return;
@@ -991,8 +1054,8 @@ export function useInterestFlow({
                 createdAt: Timestamp.now(),
             });
         }
-        setFinderToast('The other driver has been notified');
-        setFinderToastTitle('All set');
+        setFinderToast(t('claim_toast.driver_notified'));
+        setFinderToastTitle(t('claim_toast.all_set'));
         setFinderToastVariant('info');
         setTimeout(() => setFinderToast(null), 3000);
     };
@@ -1116,6 +1179,7 @@ export function useInterestFlow({
             handoffSpotRef.current = null;
             setSelectedItem(null);
             lastTerminalAttempt.current = null;
+            return true;
         } catch (error) {
             showTerminalSubmitFailure(error);
         } finally {
@@ -1194,10 +1258,10 @@ export function useInterestFlow({
         setClaiming(true);
         try {
             try {
-                await acquirePreparedClaim(spot, 'scheduled', null, 'Someone already claimed this spot', false);
+                await acquirePreparedClaim(spot, 'scheduled', null, false);
             } catch (e: any) {
                 reportClaimFailure(e, 'scheduled');
-                setInterestError(await claimErrorMessage(e, 'Failed to claim spot'));
+                setInterestError(await claimErrorMessage(e, ft('err_claim')));
             }
         } finally {
             claimingRef.current = false;
@@ -1214,6 +1278,7 @@ export function useInterestFlow({
 
         claimingRef.current = true;
         setClaiming(true);
+        setInterestError(null);
         try {
             let outcome: 'committed' | 'already_heading' | 'rejected';
             try {
@@ -1226,9 +1291,13 @@ export function useInterestFlow({
             } catch {
                 // Permission denial or contention after auto-release: do not start
                 // navigation against a Ping this commit did not win.
+                if (selectedSpotIdRef.current === spot.id) setInterestError(ft('err_heading'));
                 return;
             }
-            if (outcome === 'rejected') return;
+            if (outcome === 'rejected') {
+                if (selectedSpotIdRef.current === spot.id) setInterestError(ft('err_heading_ended'));
+                return;
+            }
 
             const dest: [number, number] = [spot.lng, spot.lat];
             activeRouteDestinationRef.current = dest;
@@ -1239,25 +1308,43 @@ export function useInterestFlow({
         }
     };
 
+    const ownerLeaveRef = useRef(false);
     const handleOwnerLeaveNow = async () => {
         const spot = selectedItem;
-        if (!spot || !user || !db) return;
-
-        await updateDoc(doc(db, 'spots', spot.id), {
-            ownerLeavingNow: true,
-            ownerLeavingNowAt: Timestamp.now(),
-            claimAutoReleaseAt: Timestamp.fromMillis(Date.now() + 10 * 60 * 1000),
-        });
-
-        if (spot.interestedUserId) {
-            await addDoc(collection(db, 'spotNotifications'), {
+        if (!spot || !user || !db || ownerLeaveRef.current) return;
+        ownerLeaveRef.current = true;
+        setInterestError(null);
+        try {
+            let result: OwnerLeaveNowResult;
+            try {
+                result = await ownerLeaveNow(db, {
+                    spotId: spot.id,
+                    ownerUid: user.id,
+                    claimerUid: spot.interestedUserId,
+                    claimGenerationId: spot.claimGenerationId,
+                });
+            } catch (error) {
+                captureClientException(error, { component: 'ownerLeaveNow' });
+                setInterestError(ft('err_owner_leave'));
+                return;
+            }
+            // Already heading keeps the driver's deadline; the live Ping shows it.
+            if (result === 'already_heading') return;
+            if (result === 'rejected') {
+                setInterestError(ft('err_owner_leave'));
+                return;
+            }
+            if (!spot.interestedUserId) return;
+            // The Ping is updated. A lost notice must not read as a failed update.
+            await notifyOwnerLeaving(db, {
                 spotId: spot.id,
                 senderId: user.id,
+                senderName: user.username || user.fullName,
                 targetUserId: spot.interestedUserId,
-                type: 'owner_leaving_now',
-                message: `${user.username || user.fullName || 'The driver'} is leaving now — time to head over`,
-                createdAt: Timestamp.now(),
+                onLost: (error) => captureClientException(error, { component: 'ownerLeaveNow' }),
             });
+        } finally {
+            ownerLeaveRef.current = false;
         }
     };
 
@@ -1309,6 +1396,8 @@ export function useInterestFlow({
         handleCancelByFinder,
         handleCancelByClaimer,
         dismissCancelAttempt,
+        claimEnded,
+        dismissClaimEnded,
         recoveredClaims,
         recoveryError,
         recoveryAck,

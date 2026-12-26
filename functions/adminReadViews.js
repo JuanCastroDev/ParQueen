@@ -94,6 +94,15 @@ function pickUserListFields(id, data, mod = null) {
   };
 }
 
+// PQ447-03 moves a legacy root email to the owner-only private/account doc.
+// Admin views read it there once the root field is gone.
+async function privateEmails(db, users) {
+  const missing = users.filter(u => !u.data.email);
+  const snaps = missing.length === 0 ? []
+    : await db.getAll(...missing.map(u => db.doc(`users/${u.id}/private/account`)));
+  return new Map(snaps.map((snap, i) => [missing[i].id, snap.exists ? snap.data().email ?? null : null]));
+}
+
 // Minimal enrichment shape — matches the UserInfo interface already used by
 // ReportsPage.tsx/PingsPage.tsx/AuditLogPage.tsx for reporter/reported/finder
 // display, never the full user document.
@@ -108,10 +117,12 @@ function pickUserInfo(data) {
 async function enrichUsers(db, uidsIn) {
   const uids = [...new Set(uidsIn)].filter(Boolean).slice(0, ENRICH_UID_MAX);
   const snaps = await Promise.all(uids.map(uid => db.collection('users').doc(uid).get()));
+  const found = snaps.map((snap, i) => (snap.exists ? { id: uids[i], data: snap.data() } : null)).filter(Boolean);
+  const emails = await privateEmails(db, found);
   const map = {};
-  snaps.forEach((snap, i) => {
-    if (snap.exists) map[uids[i]] = pickUserInfo(snap.data());
-  });
+  for (const { id, data } of found) {
+    map[id] = pickUserInfo({ ...data, email: data.email || emails.get(id) });
+  }
   return map;
 }
 
@@ -173,8 +184,10 @@ async function usersList(db, params) {
   const modSnaps = snap.empty
     ? []
     : await db.getAll(...snap.docs.map(d => d.ref.collection('private').doc('moderation')));
+  const emails = await privateEmails(db, snap.docs.map(d => ({ id: d.id, data: d.data() })));
   const users = snap.docs.map((d, i) => pickUserListFields(
-    d.id, d.data(), modSnaps[i] && modSnaps[i].exists ? modSnaps[i].data() : null,
+    d.id, { ...d.data(), email: d.data().email || emails.get(d.id) },
+    modSnaps[i] && modSnaps[i].exists ? modSnaps[i].data() : null,
   ));
   return { users, nextCursor, done };
 }

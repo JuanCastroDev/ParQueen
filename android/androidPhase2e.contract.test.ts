@@ -16,6 +16,10 @@ const ENFORCED_CALLABLES = [
   'finderCancelSpot',
   'completeHandoffSuccess',
   'sendMessage',
+  'openConversation',
+  'startRequest',
+  'submitReport',
+  'discoverPings',
 ];
 
 describe('Android Phase 2E App Check contracts', () => {

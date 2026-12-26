@@ -2,14 +2,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { t, useLang } from '../i18n';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
-import { MapPin, Bell, BellOff, LocateFixed, WifiOff, ChevronRight, Check, Clock, Zap } from 'lucide-react';
+import { MapPin, Bell, BellOff, LocateFixed, WifiOff, ChevronRight } from 'lucide-react';
 import { db } from '../firebase';
-import { collection, query, where, onSnapshot, orderBy, Timestamp } from 'firebase/firestore';
 import { deriveNearbyState, resolveBlockedCTA, type LocationPermissionState, type LocationCallbacks } from '../utils/nearbyActivity';
 import { usePingPhaseClock } from './street-parking/usePingPhaseClock';
-import { derivePingLifecycle } from '../utils/pingLifecycle';
-import { buildGeoQueryRanges } from './street-parking/geoQuery';
-import { GeoRegionSubscription } from './street-parking/geoRegionSubscription';
+import { isPingDiscoverable } from '../utils/pingDiscovery';
+import { combineHiddenUserIds } from '../utils/hiddenUsers';
+import { createPingDiscoveryFeed, type PingDiscoveryFeed } from '../utils/pingDiscoveryFeed';
 import { NotificationEnableCard } from '../components/NotificationEnableCard';
 import { SectionLoader } from '../components/LoadingScreen';
 import type { NotificationRuntimeState } from '../utils/notificationRegistration';
@@ -18,9 +17,11 @@ import { NavigationBar } from './street-parking/NavigationBar';
 import { doc, updateDoc } from 'firebase/firestore';
 import { RADIUS_OPTIONS, normalizeRadius, formatRadius } from '../utils/notificationRadius';
 import {
-    derivePingCard, distanceKm, kmToMiles, formatDistance, formatAvailableAt,
-    summarizeFeed, MAX_VISIBLE_PINGS,
+    distanceKm, kmToMiles, summarizeFeed, MAX_VISIBLE_PINGS,
 } from '../utils/nearbyFeed';
+import { Btn } from './street-parking/finder/parts';
+import { ft } from './street-parking/finder/format';
+import { SpotSections } from './street-parking/finder/SpotList';
 import { deriveNotificationPresentation } from '../utils/notificationPresentation';
 import { getCurrentPosition, isGeolocationAvailable } from '../utils/geolocation';
 
@@ -39,23 +40,6 @@ interface NotificationsViewProps {
     pendingUpdatesCount?: number;
 }
 
-
-const relativeTime = (ts: any): string => {
-    if (!ts) return '';
-    const ms = typeof ts.toMillis === 'function' ? ts.toMillis() : (ts.seconds ?? 0) * 1000;
-    const diff = Math.floor((Date.now() - ms) / 1000);
-    if (diff < 60) return 'just now';
-    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-    return `${Math.floor(diff / 86400)}d ago`;
-};
-
-const avatarGradients = [
-    'linear-gradient(135deg,#1e3a5f,#1e40af)',
-    'linear-gradient(135deg,#1a2e1a,#14532d)',
-    'linear-gradient(135deg,#2e1a2e,#581c87)',
-    'linear-gradient(135deg,#3b2a1a,#92400e)',
-];
 
 const LOCATION_NEEDED: LocationPermissionState[] = [
     'not_determined', 'denied_requestable', 'permanently_blocked', 'services_disabled',
@@ -76,9 +60,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     const [requesting, setRequesting] = useState(false);
     const headingRef = useRef<HTMLHeadingElement>(null);
     useFocusOnMount(headingRef);
-    const lang = useLang();
-
-    const lastViewed = parseInt(localStorage.getItem('lastViewedNotifications') || '0', 10);
+    useLang();
 
     // Fetch coordinates only when granted
     const fetchLocation = useCallback(() => {
@@ -104,7 +86,6 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     // push alerts also bounds this feed. It streams in live from the private
     // preferences snapshot in App.tsx, so changing it anywhere re-runs the
     // subscription effect below and the feed follows immediately.
-    const locale = lang === 'es' ? 'es-US' : 'en-US';
     const radiusMiles = normalizeRadius(user?.notificationRadius);
     const [radiusSheetOpen, setRadiusSheetOpen] = useState(false);
     const radiusDialogRef = useRef<HTMLDivElement>(null);
@@ -140,78 +121,54 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         onBack();
     }, [onSelectSpot, onBack]);
 
-    const subscriptionRef = useRef<GeoRegionSubscription<any, undefined> | null>(null);
+    const feedRef = useRef<PingDiscoveryFeed<null> | null>(null);
     const hasUsableLocation = permissionState === 'granted' && !!userLocation && !locationError;
 
-    // Geo-bound spots listener: one Firestore range subscription per geohash
-    // range covering the user's chosen alert radius around the resolved location,
-    // reusing the same GeoRegionSubscription/buildGeoQueryRanges
-    // infrastructure the map already relies on (see street-parking/useSpotData.ts).
-    // Without a usable location there is no bare/citywide fallback — the
-    // subscription is disposed (zero listeners, zero reads) instead.
+    // Open Pings within the user's chosen alert radius, from the same server
+    // feed the map uses (utils/pingDiscoveryFeed.ts), so a blocked pair never
+    // receives each other's Pings. Without a usable location there is no
+    // citywide fallback: no feed, no requests, no reads.
     useEffect(() => {
         if (!db) return;
 
         if (!hasUsableLocation) {
-            if (subscriptionRef.current) {
-                subscriptionRef.current.dispose();
-                subscriptionRef.current = null;
-            }
             setSpots([]);
             return;
         }
 
         const [lat, lng] = userLocation!;
-        // Fixed once per subscription generation — every range in this
-        // generation shares this exact Timestamp rather than each computing
-        // its own `Timestamp.now()`, matching the PR #75 expiration contract.
-        const subscriptionTimestamp = Timestamp.now();
-        const ranges = buildGeoQueryRanges(lat, lng, radiusMiles);
-
-        const subscription = new GeoRegionSubscription<any, undefined>({
-            subscribeRange: (range, onSnapshotCb, onErrorCb) => {
-                const q = query(
-                    collection(db, 'spots'),
-                    where('status', 'in', ['available', 'interested']),
-                    where('expiresAt', '>', subscriptionTimestamp),
-                    where('geohash', '>=', range.start),
-                    where('geohash', '<=', range.end),
-                    orderBy('geohash'),
-                );
-                return onSnapshot(
-                    q,
-                    snap => onSnapshotCb(snap.docs.map(d => ({ id: d.id, data: { id: d.id, ...d.data() } as any }))),
-                    err => onErrorCb(err),
-                );
-            },
-            onData: merged => {
-                const all = Array.from(merged.values())
-                    .filter((s: any) => s.finderId !== user?.id && s.status !== 'interested');
+        // A failed poll after an answer keeps that answer on screen.
+        let answered = false;
+        const feed = createPingDiscoveryFeed<null>({
+            onPings: pings => {
+                answered = true;
+                const all = pings.filter((s: any) => isPingDiscoverable(s, { viewerId: user?.id }, Date.now()));
                 all.sort((a: any, b: any) => (b.reportedAt?.toMillis() || 0) - (a.reportedAt?.toMillis() || 0));
                 setSpots(all);
                 setSpotsLoading(false);
+                setSpotsError(false);
             },
-            onActiveListenerError: () => { setSpotsLoading(false); setSpotsError(true); },
-            onPendingListenerError: () => { setSpotsLoading(false); setSpotsError(true); },
+            onError: () => {
+                if (answered) return;
+                setSpotsLoading(false);
+                setSpotsError(true);
+            },
         });
 
-        subscriptionRef.current = subscription;
-        subscription.setRegion(ranges);
+        feedRef.current = feed;
+        feed.setArea({ lat, lng, radiusMiles }, null);
 
         return () => {
-            subscription.dispose();
-            if (subscriptionRef.current === subscription) subscriptionRef.current = null;
+            feed.dispose();
+            if (feedRef.current === feed) feedRef.current = null;
         };
     }, [user?.id, hasUsableLocation, userLocation, radiusMiles]);
 
     // Reuses the same self-rescheduling clock the map already uses
-    // (usePingPhaseClock/derivePingLifecycle) so a spot disappears at its
-    // real expiresAt boundary even with zero further Firestore activity —
-    // the query's `expiresAt > Timestamp.now()` bound is only evaluated once,
-    // at subscription-creation time, and Firestore listeners don't re-fire
-    // on wall-clock advancement alone.
+    // (usePingPhaseClock/pingDiscovery) so a spot disappears at its
+    // real expiresAt boundary even with no further answer from the server.
     const nowMs = usePingPhaseClock(spots);
-    const unexpiredSpots = spots.filter(s => !derivePingLifecycle(s, nowMs).expired);
+    const unexpiredSpots = spots.filter(s => isPingDiscoverable(s, { viewerId: user?.id, blockedUsers: combineHiddenUserIds(user?.blockedUsers, user?.hiddenUserIds) }, nowMs));
 
     const filteredSpots = userLocation
         ? unexpiredSpots.filter(s =>
@@ -221,6 +178,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
     // so the summary line can never claim a different radius than it filtered on.
     const feedCounts = summarizeFeed(filteredSpots.length);
     const nearbySpots = filteredSpots.slice(0, MAX_VISIBLE_PINGS);
+    const widerRadius = RADIUS_OPTIONS.find(r => r > radiusMiles);
     const hasMore = feedCounts.hiddenByCap > 0;
     const showNoLocationBanner = !userLocation && spots.length > 0 && permissionState === 'granted';
 
@@ -248,8 +206,6 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
         || notifPresentation.kind === 'ios_native_unavailable'
         || notifPresentation.kind === 'unsupported';
     const notifCompact = !notifNeedsAction && notifPresentation.kind !== 'checking';
-    // "LIVE" means a bounded subscription is actually attached and reporting.
-    const isFeedLive = hasUsableLocation && !spotsError && !spotsLoading;
 
     // CTA for each location-needed sub-state — label and action are capability-derived
     // so a web button never says "Open Settings" when it can't open settings.
@@ -272,40 +228,11 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 back arrow made it read as a pushed secondary screen. `onBack`
                 is still used to return to the map when a Ping is selected. */}
             <div
-                className="px-5 pb-2 shrink-0 text-center"
-                style={{ paddingTop: 'calc(env(safe-area-inset-top) + 18px)' }}
+                className="pqf pqf-nearby shrink-0"
+                style={{ paddingTop: 'calc(env(safe-area-inset-top) + 18px)', paddingBottom: 0 }}
             >
-                <h1
-                    ref={headingRef}
-                    tabIndex={-1}
-                    className="text-[22px] font-extrabold text-[var(--color-text)] focus:outline-none leading-tight tracking-tight"
-                >
-                    {t('common.nearby_activity')}
-                </h1>
-                <p className="text-[13px] text-[var(--color-text-secondary)] mt-1">
-                    {t('nearby_activity.subtitle')}
-                </p>
-
-                {/* Compact status strip. Replaces the full-width "alerts are
-                    enabled" card whenever notifications are healthy — that card
-                    only earns prime space when it needs an action. */}
-                <div className="flex items-center justify-center gap-2 mt-3.5 flex-wrap">
-                    {isFeedLive && (
-                        <span className="pq-live-chip" aria-label={t('nearby_activity.live_aria')}>
-                            <span className="pq-live-dot" aria-hidden="true" />
-                            {t('nearby_activity.live')}
-                        </span>
-                    )}
-                    {notifCompact && (
-                        <span className={`pq-status-chip ${notifPresentation.kind === 'enabled' ? 'pq-status-chip--ok' : ''}`}>
-                            {notifPresentation.kind === 'enabled'
-                                ? <Check size={12} aria-hidden="true" />
-                                : <BellOff size={12} aria-hidden="true" />}
-                            {notifPresentation.kind === 'enabled'
-                                ? t('nearby_activity.alerts_on')
-                                : t('nearby_activity.alerts_off')}
-                        </span>
-                    )}
+                <div className="pqf-head">
+                    <h1 ref={headingRef} tabIndex={-1} className="focus:outline-none">{ft('nearby')}</h1>
                     <button
                         type="button"
                         onClick={() => setRadiusSheetOpen(true)}
@@ -313,12 +240,25 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         aria-haspopup="dialog"
                         aria-expanded={radiusSheetOpen}
                         aria-label={t('nearby_activity.radius_aria', { radius: formatRadius(radiusMiles) })}
-                        className="pq-radius-pill"
+                        className="pqf-radius"
                     >
                         {formatRadius(radiusMiles)}
-                        <ChevronRight size={12} aria-hidden="true" className="rotate-90" />
+                        <ChevronRight size={15} aria-hidden="true" className="rotate-90" />
                     </button>
                 </div>
+
+                {/* Alerts are promised only for a registered runtime with the
+                    preference on. Anything needing action gets the card below. */}
+                {notifCompact && (
+                    <p className="pqf-alerts">
+                        {notifPresentation.kind === 'enabled'
+                            ? <Bell size={16} className="is-on" aria-hidden="true" />
+                            : <BellOff size={16} aria-hidden="true" />}
+                        {notifPresentation.kind === 'enabled'
+                            ? ft('alerts_on', { radius: formatRadius(radiusMiles) })
+                            : ft('alerts_off')}
+                    </p>
+                )}
                 {radiusSaveError && (
                     <p role="alert" className="mt-2 text-[12px] font-medium text-[var(--color-danger)]">
                         {t('nearby_activity.radius_save_error')}
@@ -439,35 +379,26 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 {renderState === 'empty' && (
                     // No create CTA here: the nav's central Ping is the one
                     // share action, and this tab is for watching, not creating.
-                    <div className="flex-1 flex flex-col items-center justify-center px-8 pt-2 pb-14 text-center">
-                        {/* Radar — concentric rings sweeping outward, the same
-                            idea as the feed watching a radius around you. */}
-                        <div className="pq-radar" aria-hidden="true">
-                            <span className="pq-radar-ring" />
-                            <span className="pq-radar-ring pq-radar-ring--2" />
-                            <span className="pq-radar-ring pq-radar-ring--3" />
-                            <span className="pq-radar-core">
-                                <MapPin size={20} />
+                    <div className="pqf pqf-nearby">
+                        <div className="pqf-empty">
+                            <span className="pqf-empty-art" aria-hidden="true">
+                                <span /><span />
+                                <img src="/Parqueen_Logo.png" alt="" />
                             </span>
-                        </div>
-
-                        <h2 className="text-[20px] font-extrabold text-[var(--color-text)] tracking-tight mt-7">
-                            {t('nearby_activity.empty_title')}
-                        </h2>
-                        <p
-                            className="text-[14px] text-[var(--color-text-secondary)] mt-2 max-w-[31ch] leading-relaxed"
-                            style={{ textWrap: 'pretty' } as React.CSSProperties}
-                        >
-                            {t('nearby_activity.empty_watching', { radius: formatRadius(radiusMiles) })}{' '}
-                            {t('nearby_activity.empty_body')}
-                        </p>
-
-                        {notifCompact && notifPresentation.kind === 'enabled' && (
-                            <p className="pq-empty-alert mt-5">
-                                <Check size={13} aria-hidden="true" />
-                                {t('nearby_activity.empty_will_alert')}
+                            <h2>{ft('empty_title')}</h2>
+                            <p>
+                                {ft(notifPresentation.kind === 'enabled' ? 'empty_alerts' : 'empty_plain',
+                                    { radius: formatRadius(radiusMiles) })}
                             </p>
-                        )}
+                            {widerRadius !== undefined && !!user?.id && (
+                                <div className="pqf-actions">
+                                    <Btn kind="secondary" disabled={radiusSaving} onClick={() => void setRadius(widerRadius)}>
+                                        {ft('empty_widen', { radius: formatRadius(widerRadius) })}
+                                    </Btn>
+                                </div>
+                            )}
+                            <p className="pqf-fine">{ft('empty_tip')}</p>
+                        </div>
                     </div>
                 )}
 
@@ -487,7 +418,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                         </p>
                         <button
                             type="button"
-                            onClick={() => { setSpotsError(false); setSpotsLoading(true); }}
+                            onClick={() => { setSpotsError(false); setSpotsLoading(true); feedRef.current?.refresh(); }}
                             className="pq-cta mt-6 px-8 h-[44px] rounded-2xl font-bold text-[14px] text-white focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
                         >
                             {t('nearby_activity.query_error_retry')}
@@ -496,125 +427,39 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
                 )}
 
                 {renderState === 'results' && (
-                    <div className="px-4 pt-3 flex flex-col gap-2.5 pb-10">
+                    <div className="pqf pqf-nearby">
                         {showNoLocationBanner && (
-                            <div className="flex items-start gap-3 px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-500/25 mb-1">
-                                <MapPin size={16} className="text-[var(--color-warning)] shrink-0 mt-0.5" />
-                                <div>
-                                    <p className="text-[13px] font-bold text-[var(--color-warning)]">{t('common.location_off')}</p>
-                                    <p className="text-[12px] text-[var(--color-text-secondary)] leading-snug mt-0.5">
-                                        {t('common.location_off_body')}
-                                    </p>
-                                </div>
+                            <div className="pqf-error" role="status">
+                                <span><b>{t('common.location_off')}</b> {t('common.location_off_body')}</span>
                             </div>
                         )}
-
-                        {/* Activity summary — the count and the radius are the
-                            same values the filter used, so it cannot overstate. */}
-                        <div className="px-1 pb-0.5" aria-live="polite" aria-atomic="true">
-                            <p className="text-[10px] font-bold text-[var(--color-info)] tracking-[0.16em] uppercase">
-                                {t('nearby_activity.live_nearby')}
-                            </p>
-                            <p className="text-[15px] font-extrabold text-[var(--color-text)] mt-0.5">
-                                {userLocation
-                                    ? t(feedCounts.total === 1 ? 'nearby_activity.count_one' : 'nearby_activity.count_many',
-                                        { count: String(feedCounts.total), radius: formatRadius(radiusMiles) })
-                                    : t(feedCounts.total === 1 ? 'nearby_activity.count_one_nolocation' : 'nearby_activity.count_many_nolocation',
-                                        { count: String(feedCounts.total) })}
-                            </p>
+                        {/* The count and the radius are the values the filter used,
+                            so it cannot overstate. Sections show it visually. */}
+                        <p className="sr-only" aria-live="polite" aria-atomic="true">
+                            {userLocation
+                                ? t(feedCounts.total === 1 ? 'nearby_activity.count_one' : 'nearby_activity.count_many',
+                                    { count: String(feedCounts.total), radius: formatRadius(radiusMiles) })
+                                : t(feedCounts.total === 1 ? 'nearby_activity.count_one_nolocation' : 'nearby_activity.count_many_nolocation',
+                                    { count: String(feedCounts.total) })}
+                        </p>
+                        <div>
+                            <SpotSections
+                                spots={filteredSpots}
+                                origin={userLocation}
+                                nowMs={nowMs}
+                                limit={MAX_VISIBLE_PINGS}
+                                onOpen={spot => selectSpot(spot.id)}
+                            />
                         </div>
 
-                        {nearbySpots.map(spot => {
-                            const km = userLocation
-                                ? distanceKm(userLocation[0], userLocation[1], spot.lat, spot.lng)
-                                : null;
-                            const distStr = km !== null ? formatDistance(km) : null;
-                            const time = relativeTime(spot.reportedAt);
-                            const card = derivePingCard(spot, nowMs, lastViewed);
-                            const address = spot.address || t('nearby_activity.shared_spot');
-                            const finderName = spot.finderName || spot.username || t('nearby_activity.someone_nearby');
-                            const initial = finderName.charAt(0).toUpperCase();
-                            const avatarBg = avatarGradients[initial.charCodeAt(0) % avatarGradients.length];
-
-                            const statusLabel = card.kind === 'leaving_later'
-                                ? t('nearby_activity.leaving_later')
-                                : t('nearby_activity.available_now');
-                            // Status, address and distance in the accessible name:
-                            // the driver's actual decision, not "X pinged a spot".
-                            const ariaLabel = [statusLabel, address, distStr
-                                ? t('nearby_activity.distance_away', { dist: distStr }) : null]
-                                .filter(Boolean).join(', ');
-
-                            return (
-                                <button
-                                    key={spot.id}
-                                    onClick={() => selectSpot(spot.id)}
-                                    aria-label={ariaLabel}
-                                    className={`pq-ping-card pq-ping-card--${card.kind}${card.expiringSoon ? ' pq-ping-card--urgent' : ''} w-full text-left rounded-[22px] p-4 flex items-center gap-3.5 focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none`}
-                                >
-                                    <span className="relative shrink-0" aria-hidden="true">
-                                        <span
-                                            className="w-11 h-11 rounded-[14px] flex items-center justify-center text-[16px] font-extrabold text-white"
-                                            style={{ background: avatarBg }}
-                                        >
-                                            {initial}
-                                        </span>
-                                        {card.isNew && <span className="pq-new-dot" />}
-                                    </span>
-
-                                    <span className="block flex-1 min-w-0">
-                                        {/* 1. the opportunity */}
-                                        <span className="flex items-center gap-1.5 flex-wrap">
-                                            <span className={`pq-ping-status pq-ping-status--${card.kind}`}>
-                                                {card.kind === 'leaving_later'
-                                                    ? <Clock size={11} aria-hidden="true" />
-                                                    : <Zap size={11} aria-hidden="true" />}
-                                                {statusLabel}
-                                            </span>
-                                            {card.expiringSoon && (
-                                                <span className="pq-ping-status pq-ping-status--urgent">
-                                                    {card.minutesLeft !== null
-                                                        ? t('nearby_activity.expiring_in', { mins: String(card.minutesLeft) })
-                                                        : t('nearby_activity.expiring_soon')}
-                                                </span>
-                                            )}
-                                            {card.isNew && (
-                                                <span className="pq-ping-status pq-ping-status--new">{t('nearby_activity.new')}</span>
-                                            )}
-                                        </span>
-
-                                        {/* 2. the address */}
-                                        <span className="block text-[15px] font-bold text-[var(--color-text)] leading-snug truncate mt-1.5">
-                                            {address}
-                                        </span>
-
-                                        {/* 3/4. distance and freshness */}
-                                        <span className="flex items-center gap-2 mt-1 text-[12px] text-[var(--color-text-secondary)]">
-                                            {distStr && <span className="font-semibold text-[var(--color-text)]">{t('nearby_activity.distance_away', { dist: distStr })}</span>}
-                                            {distStr && time && <span aria-hidden="true">·</span>}
-                                            {card.kind === 'leaving_later' && card.availableAtMs
-                                                ? <span>{t('nearby_activity.free_at', { time: formatAvailableAt(card.availableAtMs, locale) })}</span>
-                                                : time && <span>{time}</span>}
-                                        </span>
-
-                                        {/* 5. contributor, last */}
-                                        <span className="block text-[11px] text-[var(--color-text-secondary)] mt-1.5 truncate">
-                                            {t('nearby_activity.shared_by', { name: finderName })}
-                                        </span>
-                                    </span>
-
-                                    <ChevronRight size={18} aria-hidden="true" className="shrink-0 text-[var(--color-text-secondary)]" />
-                                </button>
-                            );
-                        })}
-
                         {hasMore && (
-                            <p className="text-center text-[11px] text-[var(--color-text-secondary)] pt-1 pb-2">
+                            <p className="pqf-fine is-center">
                                 {userLocation
                                     ? t('nearby_activity.showing_closest', { more: String(feedCounts.hiddenByCap) })
                                     : t('nearby_activity.showing_recent', { more: String(feedCounts.hiddenByCap) })}
                             </p>
                         )}
+                        <p className="pqf-fine is-center">{ft('no_guarantee')}</p>
                     </div>
                 )}
             </div>

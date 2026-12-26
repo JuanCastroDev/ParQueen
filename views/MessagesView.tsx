@@ -2,17 +2,22 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { resolveMessagesAndroidBack } from '../utils/androidBackNavigation';
 import { AccessibleModal } from '../components/AccessibleModal';
 import { InlineLoader, SectionLoader } from '../components/LoadingScreen';
-import { Send, ChevronLeft, MoreVertical, ArrowLeft, MapPin, MessageSquare, CheckCheck } from 'lucide-react';
-import { collection, query, where, onSnapshot, addDoc, doc, setDoc, orderBy, serverTimestamp, getDoc, getDocs, limit, startAfter, updateDoc } from 'firebase/firestore';
+import { Send, ChevronLeft, MoreVertical, ArrowLeft, MapPin, MessageSquare, CheckCheck, Lock, WifiOff } from 'lucide-react';
+import { collection, query, where, onSnapshot, doc, setDoc, orderBy, getDoc, getDocs, getDocFromServer, limit, startAfter, arrayUnion } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
 import { db } from '../firebase';
-import { moderateMessage } from '../utils/moderation';
+import { fetchPublicProfile } from '../utils/publicProfile';
+import { classifyMessage } from '../utils/messageModeration';
+import { ReportSheet } from '../components/ReportSheet';
+import { canStartNewRequest, conversationEvents, conversationPingStatus, conversationStatusKey, eventLabelKey, isConversationClosed, isConversationEnded, splitEventsAtDaySeparator } from '../utils/conversationView';
 import { reportCriticalActionFailure } from '../utils/errorReporting';
 import { chatIdForPair, chatShellCreatePayload, chatShellMatchesPair, ensureChatShell } from '../utils/chatShell';
 import { QUICK_REPLY_KEYS, quickReplyStageForPing, toQuickReplyPing, type QuickReplyPing } from '../utils/messageQuickReplies';
 import { getNextPingPhaseBoundary, timestampToMillis } from '../utils/pingLifecycle';
-import { filterVisibleConversations } from '../utils/filterVisibleConversations';
+import { markBlockedConversations } from '../utils/markBlockedConversations';
+import { CACHED_MESSAGES_PER_CONVERSATION, clearMessageStores, isRefusal, readMessageStore, writeMessageStore, type PendingSend } from '../utils/messageStore';
+import { LoadFailure, PendingBubble, PingContextCard, ThreadStatusLine } from '../components/MessageThreadParts';
 import { t, useLang } from '../i18n';
 import { AppView } from '../types';
 import { NavigationBar } from './street-parking/NavigationBar';
@@ -35,6 +40,8 @@ interface MessagesViewProps {
   setView?: (view: AppView) => void;
   unreadMessagesCount?: number;
   pendingUpdatesCount?: number;
+  /** Opens the Ping a conversation is about on the map. */
+  onViewPing?: (pingId: string) => void;
   /** Optional ref so App can mirror visible Messages Back for Android system Back. */
   androidBackRef?: React.MutableRefObject<MessagesAndroidBackHandle | null>;
 }
@@ -47,11 +54,30 @@ interface MessagesViewProps {
 const MESSAGE_PAGE_SIZE = 30;
 // Longest wait before re-checking a Ping's quick-reply stage (see the phase-boundary timer).
 const QUICK_REPLY_RECHECK_MAX_MS = 60 * 60_000;
+// sendMessage refuses longer text; the counter appears near the limit.
+const MESSAGE_MAX_LENGTH = 1000;
+const MESSAGE_COUNTER_FROM = 900;
+// A block that the server has not answered by then is reported as unconfirmed.
+const BLOCK_CONFIRM_MS = 8_000;
 
-type ConversationDraft = {
-  text: string;
-  revision: number;
-};
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+
+const newMessageId = () => (typeof crypto !== 'undefined' && crypto.randomUUID
+  ? crypto.randomUUID()
+  : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
+// Firestore documents come back with Timestamps; the offline copy keeps millis.
+const cacheConversation = (conv: any) => ({
+  id: conv.id, kind: conv.kind, participants: conv.participants, members: conv.members,
+  otherUserId: conv.otherUser.id, lastMessage: conv.lastMessage, at: conv.lastMessageTimestamp.getTime(),
+  lastSenderId: conv.lastSenderId, relatedSpotTitle: conv.relatedSpotTitle, pingId: conv.pingId,
+  sharerId: conv.sharerId, driverId: conv.driverId, state: conv.state, endReason: conv.endReason,
+  attempt: conv.attempt, repeat: !!conv.repeat, startedBy: conv.startedBy, restrictedAt: !!conv.restrictedAt,
+  events: conversationEvents(conv).map(event => ({ id: event.id, kind: event.kind, at: event.at.getTime() })),
+});
+const cachedConversation = ({ otherUserId, at, ...conv }: any) => ({
+  ...conv, otherUser: { id: otherUserId }, lastMessageTimestamp: new Date(at), unreadCount: 0,
+});
 
 const conversationDraftKey = (userId: string, conversationId: string) =>
   JSON.stringify([userId, conversationId]);
@@ -127,7 +153,7 @@ const Avatar: React.FC<{ name: string; url?: string | null; size: number; radius
 
 export const MessagesView: React.FC<MessagesViewProps> = ({
   user, activeChatContext, contextPingId: contextPingIdProp = null, onBack, setView, unreadMessagesCount = 0, pendingUpdatesCount = 0,
-  androidBackRef,
+  onViewPing, androidBackRef,
 }) => {
   const lang = useLang();
   const locale = lang === 'es' ? 'es-US' : 'en-US';
@@ -170,14 +196,21 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       accountSessionRef.current = { userId: null, token: Symbol('account-session') };
     };
   }, [user?.id]);
-  const [drafts, setDrafts] = useState<Record<string, ConversationDraft>>({});
-  const draftRevisionRef = useRef(0);
-  const activeDraftKey = user?.id && activeConversationId
-    ? conversationDraftKey(user.id, activeConversationId)
-    : null;
+  // Drafts and unconfirmed sends survive leaving Messages, per account (F-06).
+  const [drafts, setDrafts] = useState(() => readMessageStore(user?.id).drafts);
+  const draftRevisionRef = useRef(Date.now());
+  const draftsRef = useRef(drafts);
+  draftsRef.current = drafts;
+  const [outbox, setOutbox] = useState(() => readMessageStore(user?.id).outbox);
+  const [pendingBlocks, setPendingBlocks] = useState(() => readMessageStore(user?.id).pendingBlocks);
+  const activeAttempt: number = conversations.find(c => c.id === activeConversationId)?.attempt ?? 1;
+  const draftKeyFor = (conversationId: string, attempt: number) =>
+    conversationDraftKey(user.id, attempt > 1 ? `${conversationId}#${attempt}` : conversationId);
+  const activeDraftKey = user?.id && activeConversationId ? draftKeyFor(activeConversationId, activeAttempt) : null;
   const activeDraftKeyRef = useRef<string | null>(activeDraftKey);
   activeDraftKeyRef.current = activeDraftKey;
   const inputText = activeDraftKey ? drafts[activeDraftKey]?.text || '' : '';
+  const [offline, setOffline] = useState(isOffline);
   const [moderationError, setModerationError] = useState('');
   const moderationErrorContextRef = useRef<string | null>(null);
   const moderationErrorGenerationRef = useRef(0);
@@ -187,8 +220,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   // False until the open conversation's first messages snapshot lands, so an
   // empty thread is never shown as "no messages" while it is still loading.
   const [messagesReady, setMessagesReady] = useState(false);
+  const [messagesFailed, setMessagesFailed] = useState(false);
+  const [threadRetry, setThreadRetry] = useState(0);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const composerInputRef = useRef<HTMLInputElement>(null);
+  const composerInputRef = useRef<HTMLTextAreaElement>(null);
+  // The message box grows with what is typed, up to the CSS maximum.
+  useLayoutEffect(() => {
+    const box = composerInputRef.current;
+    if (!box?.style) return;
+    box.style.height = 'auto';
+    if (box.scrollHeight) box.style.height = `${box.scrollHeight}px`;
+  }, [inputText, activeConversationId]);
 
   const setDraftText = (text: string) => {
     if (!activeDraftKey) return;
@@ -225,7 +267,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       if (moderationErrorGenerationRef.current !== generation) return;
       moderationErrorContextRef.current = null;
       setModerationError('');
-    }, 4000);
+    }, 6000);
   };
 
   const draftOwnerRef = useRef(user?.id ?? null);
@@ -233,7 +275,13 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     const nextOwner = user?.id ?? null;
     if (draftOwnerRef.current === nextOwner) return;
     draftOwnerRef.current = nextOwner;
-    setDrafts({});
+    clearMessageStores(nextOwner);
+    const store = readMessageStore(nextOwner ?? undefined);
+    setDrafts(store.drafts);
+    setOutbox(store.outbox);
+    setPendingBlocks(store.pendingBlocks);
+    setConversations([]);
+    setListState('loading');
     pendingSendOwnersRef.current.clear();
     setPendingSendKeys(new Set());
     moderationErrorGenerationRef.current++;
@@ -245,6 +293,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     setToastIsError(false);
     setActiveConversationId(null);
   }, [user?.id]);
+
+  useEffect(() => {
+    writeMessageStore(draftOwnerRef.current ?? undefined, { drafts, outbox, pendingBlocks });
+  }, [drafts, outbox, pendingBlocks]);
 
   // ── Bounded message history pagination ──────────────────────────────
   // retainedMessagesRef accumulates every message this session has loaded
@@ -290,17 +342,22 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   useEffect(() => { userProfilesCacheRef.current = userProfilesCache; }, [userProfilesCache]);
   const conversationsRef = useRef(conversations);
   conversationsRef.current = conversations;
+  // 'cached' is the offline copy; it is replaced by the first server answer.
+  const [listState, setListState] = useState<'loading' | 'ready' | 'cached' | 'error'>('loading');
+  const [listRetry, setListRetry] = useState(0);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deletingChat, setDeletingChat] = useState(false);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
-  const reportCancelRef = useRef<HTMLButtonElement>(null);
+  const blockCancelRef = useRef<HTMLButtonElement>(null);
+  const [showBlockConfirm, setShowBlockConfirm] = useState(false);
 
   const lastThreadMetaRef = useRef<{ otherUserId: string; relatedSpotTitle: string } | null>(null);
   const composerFocusedRef = useRef(false);
 
   const activeConversation = conversations.find(c => c.id === activeConversationId);
+  const blockedIds = [...(user?.blockedUsers ?? []), ...pendingBlocks];
   if (activeConversation) {
     lastThreadMetaRef.current = {
       otherUserId: activeConversation.otherUser.id,
@@ -368,58 +425,74 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }, 3000);
   };
 
-  // Report reasons: value written to Firestore (English stays), label is translated display
-  const reportReasons = [
-    { value: 'Harassment or abuse', label: t('messages.report_harassment') },
-    { value: 'Inappropriate messages', label: t('messages.report_inappropriate') },
-    { value: 'Spam', label: t('messages.report_spam') },
-    { value: 'Scam or fraud', label: t('messages.report_scam') },
-    { value: 'Other', label: t('messages.report_other') },
-  ];
-
   const closeDeleteConfirm = () => {
     if (deletingChat) return;
     setShowDeleteConfirm(false);
   };
 
-  const handleBlockUser = async () => {
-    if (!activeConversation) return;
-    const otherUserId = activeConversation.otherUser.id;
+  const [blockUnconfirmed, setBlockUnconfirmed] = useState<string | null>(null);
+  const [checkingBlock, setCheckingBlock] = useState(false);
+  // Writes this screen is still waiting for. A pending block without one was
+  // left by an earlier visit and was never confirmed.
+  const blockWritesRef = useRef(new Set<string>());
+  // Read through a ref: the answer can arrive after the account has changed.
+  const writeBlock = async (otherUserId: string) => {
+    const session = accountSessionRef.current.token;
+    const current = () => accountSessionRef.current.token === session;
+    setPendingBlocks(ids => (ids.includes(otherUserId) ? ids : [...ids, otherUserId]));
+    setBlockUnconfirmed(null);
+    blockWritesRef.current.add(otherUserId);
+    const slow = setTimeout(() => { if (current()) setBlockUnconfirmed(otherUserId); }, BLOCK_CONFIRM_MS);
     try {
-      const currentBlocked = user.blockedUsers || [];
-      if (!currentBlocked.includes(otherUserId)) {
-        await updateDoc(doc(db, "users", user.id, "private", "social"), {
-          blockedUsers: [...currentBlocked, otherUserId]
-        });
-      }
-      showToast(t('messages.toast_blocked'));
+      // arrayUnion with merge: works without an existing record and never rewrites other blocks.
+      await setDoc(doc(db, 'users', user.id, 'private', 'social'), { blockedUsers: arrayUnion(otherUserId) }, { merge: true });
+      if (!current()) return;
+      // Confirmed: the account's own block list carries it from here.
+      setPendingBlocks(ids => ids.filter(id => id !== otherUserId));
+      setBlockUnconfirmed(null);
       setActiveConversationId(null);
+      showToast(t('messages.toast_blocked'));
     } catch (e) {
-      console.error("Error blocking user:", e);
+      console.error('Error blocking user:', e);
+      if (!current()) return;
+      setPendingBlocks(ids => ids.filter(id => id !== otherUserId));
+      setBlockUnconfirmed(null);
       showToast(t('messages.toast_block_failed'), true);
+    } finally {
+      clearTimeout(slow);
+      blockWritesRef.current.delete(otherUserId);
     }
   };
 
-  const handleReportUser = async (reason: string) => {
-    if (!activeConversation || !reason.trim()) return;
-    const otherUserId = activeConversation.otherUser.id;
+  const handleBlockUser = async () => {
+    if (activeConversation) await writeBlock(activeConversation.otherUser.id);
+  };
+
+  // A block is confirmed once the server's copy of the list has it.
+  const checkBlock = async (otherUserId: string) => {
+    setCheckingBlock(true);
     try {
-      await addDoc(collection(db, "reports"), {
-        reporterId: user.id,
-        reportedUserId: otherUserId,
-        type: 'behavior',
-        reason: reason.trim(),
-        status: 'pending',
-        conversationId: activeConversationId,
-        createdAt: serverTimestamp()
-      });
-      showToast(t('messages.toast_reported'));
-      setShowReportModal(false);
-    } catch (e) {
-      console.error("Error reporting user:", e);
-      showToast(t('messages.toast_report_failed'), true);
+      const snap = await getDocFromServer(doc(db, 'users', user.id, 'private', 'social'));
+      if ((snap.data()?.blockedUsers ?? []).includes(otherUserId)) {
+        setBlockUnconfirmed(null);
+        setPendingBlocks(ids => ids.filter(id => id !== otherUserId));
+        showToast(t('messages.toast_blocked'));
+      } else {
+        setBlockUnconfirmed(otherUserId);
+      }
+    } catch {
+      showToast(t('messages.check_failed'), true);
+    } finally {
+      setCheckingBlock(false);
     }
   };
+
+  // A block left pending by an earlier visit is settled once the account's list
+  // holds it. While a write is waiting, the list only echoes it back.
+  useEffect(() => {
+    const settled = (id: string) => !blockWritesRef.current.has(id) && !!user?.blockedUsers?.includes(id);
+    if (pendingBlocks.some(settled)) setPendingBlocks(ids => ids.filter(id => !settled(id)));
+  }, [JSON.stringify(user?.blockedUsers), pendingBlocks]);
 
   // Dynamic User Profile Resolver & Cache to fix 'User' / 'Anonymous' fallback issues.
   // Missing partner profiles are fetched concurrently (Promise.all) instead
@@ -440,16 +513,11 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     let cancelled = false;
 
     Promise.all(missingUserIds.map(async uid => {
-      try {
-        const userDocSnap = await getDoc(doc(db, "users", uid));
-        if (userDocSnap.exists()) {
-          const data = userDocSnap.data();
-          return [uid, { name: data.fullName || '', avatarUrl: data.avatarUrl || null }] as const;
-        }
-      } catch (e) {
-        console.warn("Failed to fetch user profile for cache:", uid, e);
-      }
-      return null;
+      // Another driver: only the public profile is theirs to read. Null leaves them anonymous.
+      const profile = await fetchPublicProfile(uid);
+      return profile
+        ? [uid, { name: profile.displayName || '', avatarUrl: profile.avatarUrl }] as const
+        : null;
     })).then(results => {
       if (cancelled) return;
       const entries = results.filter((r): r is readonly [string, { name: string; avatarUrl: string | null }] => r !== null);
@@ -474,15 +542,32 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       collection(db, "chats"),
       where("participants", "array-contains", user.id)
     );
-    const unsubscribe = onSnapshot(q, (snap) => {
-      const list = snap.docs.map(docSnap => {
+    // Offline and nothing from the server yet: show this account's own copy.
+    const showCache = () => {
+      const store = readMessageStore(user.id);
+      if (!store.savedAt) return;
+      setUserProfilesCache(prev => ({
+        ...Object.fromEntries(Object.entries(store.names).map(([id, name]) => [id, { name, avatarUrl: null }])), ...prev,
+      }));
+      setConversations(current => (current.length ? current : store.list.map(cachedConversation)));
+      setListState(state => (state === 'ready' ? state : 'cached'));
+    };
+    if (isOffline()) showCache();
+    const unsubscribe = onSnapshot(q, { includeMetadataChanges: true }, (snap: any) => {
+      // An empty answer from this device's memory says nothing about the inbox.
+      if (snap.metadata?.fromCache && snap.docs.length === 0) {
+        showCache();
+        return;
+      }
+      const list = snap.docs.map((docSnap: any) => {
         const data = docSnap.data();
-        const otherUserId = data.participants.find((p: string) => p !== user.id) || '';
+        const otherUserId = data.participants.find((p: string) => p !== user.id)
+          || data.members?.find((p: string) => p !== user.id) || '';
         // Display name always comes from the live users/{uid}.fullName
         // lookup (userProfilesCache, populated by the effect below) —
         // participantNames no longer exists in the schema.
 
-        let timestampDate = new Date();
+        let timestampDate = typeof data.createdAt?.toDate === 'function' ? data.createdAt.toDate() : new Date();
         if (data.lastMessageTimestamp) {
           if (typeof data.lastMessageTimestamp.toDate === 'function') {
             timestampDate = data.lastMessageTimestamp.toDate();
@@ -502,13 +587,48 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         };
       });
       // Sort desc by last message timestamp
-      list.sort((a, b) => b.lastMessageTimestamp.getTime() - a.lastMessageTimestamp.getTime());
+      list.sort((a: any, b: any) => b.lastMessageTimestamp.getTime() - a.lastMessageTimestamp.getTime());
 
-      setConversations(filterVisibleConversations(list, user?.blockedUsers));
+      setConversations(list);
+      setListState(snap.metadata?.fromCache ? 'cached' : 'ready');
+    }, (error: unknown) => {
+      console.error('Error loading conversations:', error);
+      setListState('error');
     });
     return () => unsubscribe();
-  }, [user?.id, JSON.stringify(user?.blockedUsers)]);
+  }, [user?.id, listRetry]);
 
+  // The offline copy follows what the server last said, so a removed
+  // conversation leaves it too.
+  useEffect(() => {
+    if (!user?.id || listState !== 'ready') return;
+    const ids = new Set(conversations.map(c => c.id));
+    const store = readMessageStore(user.id);
+    writeMessageStore(user.id, {
+      list: conversations.map(cacheConversation),
+      savedAt: Date.now(),
+      names: Object.fromEntries(Object.entries(userProfilesCache).map(([id, profile]) => [id, (profile as { name: string }).name])),
+      messages: Object.fromEntries(Object.entries(store.messages).filter(([id]) => ids.has(id))),
+    });
+  }, [conversations, userProfilesCache, listState]);
+
+  // Connection changes: stale content is labelled while offline, and "Back online" is said once.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.addEventListener) return;
+    const wentOffline = () => setOffline(true);
+    const cameBack = () => {
+      setOffline(false);
+      showToast(t('messages.back_online'));
+    };
+    window.addEventListener('offline', wentOffline);
+    window.addEventListener('online', cameBack);
+    return () => {
+      window.removeEventListener('offline', wentOffline);
+      window.removeEventListener('online', cameBack);
+    };
+  }, []);
+
+  const [opened, setOpened] = useState<{ context: object; chatId: string } | null>(null);
   // 2. Handle activeChatContext passed from a Ping "Message" tap.
   // Do not getDoc the chat first: a brand-new deterministic chat has no
   // document, and `allow read: if chatParticipant(resource.data)` denies
@@ -550,6 +670,32 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         return;
       }
       const alreadyListed = !!listed;
+      // Messages D-01: one conversation per Ping and pair, created by the server.
+      // A server without openConversation yet falls through to the legacy pair chat.
+      if (contextPingIdProp) {
+        try {
+          const result: any = await httpsCallable(getFunctions(getApp(), 'us-central1'), 'openConversation')({
+            pingId: contextPingIdProp, otherUserId: otherUid,
+          });
+          if (cancelled) return;
+          const conversationId = result?.data?.conversationId;
+          if (conversationId) {
+            setOpened({ context: activeChatContext, chatId: conversationId });
+            setActiveConversationId(conversationId);
+            return;
+          }
+        } catch (e: any) {
+          if (cancelled) return;
+          if (e?.code !== 'functions/not-found' && e?.code !== 'functions/unimplemented') {
+            const reason = e?.details?.code;
+            if (reason === 'conversation-taken') showToast(t('messages.open_taken'), true);
+            else if (reason === 'conversation-ended') showToast(t('messages.open_ended'), true);
+            else if (reason === 'conversation-removed') showToast(t('messages.open_removed'), true);
+            else failOpen(e);
+            return;
+          }
+        }
+      }
       if (!alreadyListed) {
         try {
           await ensureChatShell(
@@ -596,6 +742,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     isLoadingOlderRef.current = false;
     setMessages([]);
     setMessagesReady(false);
+    setMessagesFailed(false);
     setHasMoreOlder(false);
     setIsLoadingOlder(false);
 
@@ -611,13 +758,15 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
     let isFirstSnapshot = true;
 
-    const unsubscribe = onSnapshot(q, (snap) => {
+    const unsubscribe = onSnapshot(q, { includeMetadataChanges: true }, (snap: any) => {
       // Defensive guard: real Firestore never invokes a callback after
       // unsubscribe(), but this protects against that assumption anyway —
       // a callback whose generation has since moved on (conversation
       // switched, or the effect re-ran) must never mutate the current
       // conversation's state.
       if (conversationGenerationRef.current !== myGeneration) return;
+      // Offline with nothing in memory: keep waiting rather than call it empty.
+      if (snap.metadata?.fromCache && snap.docs.length === 0) return;
 
       const retained = retainedMessagesRef.current;
       const liveIds = liveWindowIdsRef.current;
@@ -650,7 +799,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         setMessagesReady(true);
       }
 
+      setMessagesFailed(false);
       setMessages(sortedRetainedMessages());
+    }, (error: unknown) => {
+      if (conversationGenerationRef.current !== myGeneration) return;
+      console.error('Error loading messages:', error);
+      setMessagesFailed(true);
     });
 
     return () => {
@@ -660,7 +814,26 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       // full component unmount.
       conversationGenerationRef.current++;
     };
-  }, [activeConversationId, user?.id]);
+  }, [activeConversationId, user?.id, threadRetry]);
+
+  // Keep the newest messages of an opened conversation for offline reading, and
+  // drop a send the conversation now holds.
+  useEffect(() => {
+    if (!user?.id || !activeConversationId || !messagesReady) return;
+    const store = readMessageStore(user.id);
+    writeMessageStore(user.id, {
+      messages: {
+        ...store.messages,
+        [activeConversationId]: messages.slice(-CACHED_MESSAGES_PER_CONVERSATION)
+          .map(m => ({ id: m.id, senderId: m.senderId, text: m.text, at: m.timestamp.getTime() })),
+      },
+    });
+    setOutbox(current => {
+      const sends = current[activeConversationId];
+      const left = sends?.filter(send => !messages.some(m => m.id === send.id));
+      return !sends || left!.length === sends.length ? current : { ...current, [activeConversationId]: left! };
+    });
+  }, [messages]);
 
   // If the active conversation disappears from the participant's own chats
   // list (deleted by either participant via deleteChat), exit the detail
@@ -771,7 +944,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   // inbox has no Ping and shows no quick replies.
   const contextCounterpartId = activeChatContext?.userId || null;
   const contextPingChatId = user?.id && contextCounterpartId
-    ? chatIdForPair(user.id, contextCounterpartId)
+    ? (opened && opened.context === activeChatContext ? opened.chatId : chatIdForPair(user.id, contextCounterpartId))
     : null;
   // The Ping belongs only to the thread opened from it, once. When that thread is
   // left inside Messages by any route (deleted, blocked, removed by the other
@@ -790,16 +963,21 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     }
   }, [activeChatContext, activeConversationId, contextPingChatId, releasedPingContext]);
   const contextPingId = activeChatContext && releasedPingContext !== activeChatContext ? contextPingIdProp : null;
+  // A per-Ping conversation names its own Ping, however it was opened.
+  const ownPingId: string | null = activeConversation?.kind === 'ping' ? activeConversation.pingId : null;
+  const replyPingId = ownPingId
+    ?? (activeConversationId && activeConversationId === contextPingChatId ? contextPingId : null);
+  const replyCounterpartId = ownPingId ? activeConversation!.otherUser.id : contextCounterpartId;
   // One key per (account, conversation, Ping). Anything delivered for an older
   // key is ignored, so a late result can never populate another conversation.
-  const quickReplyKey = user?.id && contextPingId && activeConversationId && activeConversationId === contextPingChatId
-    ? JSON.stringify([user.id, activeConversationId, contextPingId])
+  const quickReplyKey = user?.id && replyPingId && activeConversationId
+    ? JSON.stringify([user.id, activeConversationId, replyPingId])
     : null;
   const [quickReplyPing, setQuickReplyPing] = useState<{ key: string; ping: QuickReplyPing | null; stale: boolean } | null>(null);
   const [quickReplyNowMs, setQuickReplyNowMs] = useState(() => Date.now());
   useEffect(() => {
     setQuickReplyPing(null);
-    if (!quickReplyKey || !contextPingId || !db) return;
+    if (!quickReplyKey || !replyPingId || !db) return;
     const key = quickReplyKey;
     let active = true;
     // Metadata changes are included so a cached (possibly out-of-date) Ping is
@@ -808,7 +986,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     // field-restricted document reads). Only the seven fields the stage needs are
     // retained (toQuickReplyPing); the Ping's location and other details are not.
     const unsubscribe = onSnapshot(
-      doc(db, 'spots', contextPingId),
+      doc(db, 'spots', replyPingId),
       { includeMetadataChanges: true },
       (snap: any) => {
         if (!active) return;
@@ -843,57 +1021,67 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const quickReplyStage = quickReplyStageForPing(
     currentQuickReplyPing?.ping,
     user?.id,
-    contextCounterpartId,
+    replyCounterpartId,
     quickReplyNowMs,
     currentQuickReplyPing?.stale ?? true,
   );
 
+  // F-05: one operation id per conversation, so a retry never uses the allowance twice.
+  const restartOpRef = useRef<Record<string, string>>({});
+  const [startingRequest, setStartingRequest] = useState(false);
+  const startNewRequest = async () => {
+    if (!activeConversationId || startingRequest) return;
+    const conversationId = activeConversationId;
+    const opId = restartOpRef.current[conversationId]
+      ??= `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setStartingRequest(true);
+    try {
+      await httpsCallable(getFunctions(getApp(), 'us-central1'), 'startRequest')({ conversationId, opId });
+    } catch (e: any) {
+      console.error('Error starting a new request:', e);
+      // A refusal says so; anything else may have gone through, and the same opId is used again.
+      showToast(t(e?.details?.code === 'request-used' ? 'messages.restart_used'
+        : e?.code === 'functions/resource-exhausted' ? 'messages.restart_limited'
+          : isRefusal(e) ? 'messages.restart_failed' : 'messages.restart_unconfirmed'), true);
+    } finally {
+      setStartingRequest(false);
+    }
+  };
+
   // 5. Send message
-  const handleSend = async (text: string) => {
-    if (!text.trim() || !activeConversationId || !user || !db || !activeDraftKey || pendingSendOwnersRef.current.has(activeDraftKey)) return;
+  const updateSend = (conversationId: string, id: string, change: Partial<PendingSend> | null, add?: PendingSend) => {
+    setOutbox(current => {
+      const sends = current[conversationId] ?? [];
+      const known = sends.some(send => send.id === id);
+      const next = change === null ? sends.filter(send => send.id !== id)
+        : known ? sends.map(send => (send.id === id ? { ...send, ...change } : send))
+          : add ? [...sends, { ...add, ...change }] : sends;
+      return { ...current, [conversationId]: next };
+    });
+  };
+
+  /** One attempt at one message. The id is its document id, so trying again never copies it. */
+  const deliver = async (send: PendingSend) => {
+    if (!activeConversationId || !user || !activeDraftKey || pendingSendOwnersRef.current.has(activeDraftKey)) return;
     const sendConversationId = activeConversationId;
     const sendUserId = user.id;
     const sendKey = activeDraftKey;
     const sendSessionToken = accountSessionRef.current.token;
-    const submittedDraft = drafts[sendKey];
-    const submittedRevision = submittedDraft?.text === text ? submittedDraft.revision : null;
-    moderationErrorGenerationRef.current++;
-    moderationErrorContextRef.current = null;
-    setModerationError('');
-
-    // UX-only pre-check for instant feedback — NOT a security boundary.
-    // sendMessage independently re-runs the authoritative check server-side;
-    // a client that skipped this call entirely would gain no bypass.
-    const blocked = moderateMessage(text.trim());
-    if (blocked) {
-        showModerationError(blocked, sendKey);
-        return;
-    }
-
-    const trimmed = text.trim();
+    const perPing = activeConversation?.kind === 'ping';
     const pendingOwner = startSendPending(sendKey);
+    updateSend(sendConversationId, send.id, { status: 'sending' }, send);
     try {
         const functions = getFunctions(getApp(), 'us-central1');
-        const clientRequestId =
-            typeof crypto !== 'undefined' && crypto.randomUUID
-                ? crypto.randomUUID()
-                : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         await httpsCallable(functions, 'sendMessage')({
             chatId: sendConversationId,
-            clientRequestId,
-            text: trimmed,
+            clientRequestId: send.id,
+            text: send.text,
+            // A message written for an earlier request never lands in a later one.
+            ...(perPing ? { attempt: send.attempt } : {}),
         });
         if (accountSessionRef.current.token !== sendSessionToken) return;
         localStorage.setItem(chatReadMarkerKey(sendUserId, sendConversationId), Date.now().toString());
-        if (submittedRevision !== null) {
-          setDrafts(prev => {
-            const current = prev[sendKey];
-            if (!current || current.revision !== submittedRevision || current.text !== text) return prev;
-            const next = { ...prev };
-            delete next[sendKey];
-            return next;
-          });
-        }
+        updateSend(sendConversationId, send.id, null);
     } catch (e: any) {
         if (accountSessionRef.current.token !== sendSessionToken) return;
         const code: string = e?.code ?? '';
@@ -905,11 +1093,26 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             console.error("Error sending message", e);
             reportCriticalActionFailure('message_send', e, code ? { errorCode: code } : undefined);
         }
+        // A timeout or a lost connection proves nothing: the message may have arrived.
+        if (!isRefusal(e)) {
+            updateSend(sendConversationId, send.id, { status: 'unknown' });
+            return;
+        }
+        // Text the server will not take goes back into an empty message box to be changed.
+        const editable = (code === 'functions/invalid-argument' || code === 'functions/resource-exhausted')
+          && !draftsRef.current[sendKey];
+        updateSend(sendConversationId, send.id, editable ? null : { status: 'failed' });
+        if (editable) {
+          const revision = ++draftRevisionRef.current;
+          setDrafts(prev => ({ ...prev, [sendKey]: { text: send.text, revision } }));
+        }
         if (activeDraftKeyRef.current !== sendKey) return;
-        if (code === 'functions/invalid-argument') {
-            // Server-side moderation rejection — same banner UX as the
-            // client-side pre-check above, same non-localized copy for parity.
-            showModerationError(e?.message || "This message couldn't be sent. Please revise and try again.", sendKey);
+        if (e?.details?.code === 'conversation-unavailable') {
+            showToast(t('messages.closed_title'), true, sendKey);
+        } else if (e?.details?.code === 'conversation-ended' || e?.details?.code === 'conversation-taken') {
+            showToast(t(e.details.code === 'conversation-taken' ? 'messages.open_taken' : 'messages.ended_body'), true, sendKey);
+        } else if (code === 'functions/invalid-argument') {
+            showModerationError(t('messages.refused'), sendKey);
         } else if (code === 'functions/resource-exhausted') {
             showModerationError(t('messages.rate_limited'), sendKey);
         } else {
@@ -917,6 +1120,43 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         }
     } finally {
         finishSendPending(sendKey, pendingOwner);
+    }
+  };
+
+  const handleSend = (text: string) => {
+    const trimmed = text.trim();
+    // Offline, the draft stays in the box: nothing is queued or sent later.
+    if (!trimmed || trimmed.length > MESSAGE_MAX_LENGTH || offline || !activeConversationId || !user || !db
+      || !activeDraftKey || pendingSendOwnersRef.current.has(activeDraftKey)) return;
+    moderationErrorGenerationRef.current++;
+    moderationErrorContextRef.current = null;
+    setModerationError('');
+
+    // UX-only pre-check for instant feedback — NOT a security boundary.
+    // sendMessage independently re-runs the authoritative check server-side;
+    // a client that skipped this call entirely would gain no bypass.
+    const refusal = classifyMessage(trimmed);
+    if (refusal) {
+        showModerationError(t(refusal === 'contact' ? 'messages.refused_contact' : 'messages.refused_abuse'), activeDraftKey);
+        return;
+    }
+    setDraftText('');
+    void deliver({ id: newMessageId(), text: trimmed, status: 'sending', at: Date.now(), attempt: activeAttempt });
+  };
+
+  const [checkingSendId, setCheckingSendId] = useState<string | null>(null);
+  /** "Check again": ask the server whether it holds this message. Nothing is sent. */
+  const checkSend = async (send: PendingSend) => {
+    const conversationId = activeConversationId;
+    if (!conversationId || checkingSendId) return;
+    setCheckingSendId(send.id);
+    try {
+      const snap = await getDocFromServer(doc(db, 'chats', conversationId, 'messages', send.id));
+      updateSend(conversationId, send.id, snap.exists() ? null : { status: 'failed' });
+    } catch {
+      showToast(t('messages.check_failed'), true, activeDraftKeyRef.current);
+    } finally {
+      setCheckingSendId(null);
     }
   };
 
@@ -931,7 +1171,10 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const quickReplyTexts = quickReplyStage
     ? QUICK_REPLY_KEYS[quickReplyStage].map(key => t(key, { time: quickReplyLeaveAt }))
     : [];
+  const activeBlocked = !!activeConversation && blockedIds.includes(activeConversation.otherUser.id);
+  const activeClosed = activeBlocked || isConversationClosed(activeConversation) || isConversationEnded(activeConversation);
   const showQuickReplies = quickReplyTexts.length > 0
+    && !activeClosed
     && messagesReady
     && !inputText
     && !visibleModerationError
@@ -947,12 +1190,77 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     composerInputRef.current?.focus();
   };
 
+  // Inbox rows say "Available now", "Upcoming" or the claim; one read per open Ping.
+  const [rowPings, setRowPings] = useState<Record<string, QuickReplyPing | null>>({});
+  const openPingIds = conversations
+    .filter(c => c.kind === 'ping' && c.pingId && !isConversationClosed(c) && !isConversationEnded(c))
+    .map(c => c.pingId as string);
+  useEffect(() => {
+    if (activeConversationId || !db || openPingIds.length === 0) return;
+    let live = true;
+    void Promise.all(openPingIds.map(async id => {
+      try {
+        const snap = await getDoc(doc(db, 'spots', id));
+        return [id, snap.exists() ? toQuickReplyPing(snap.data()) : null] as const;
+      } catch {
+        return [id, null] as const; // unreadable or offline: the row just has no status.
+      }
+    })).then(entries => { if (live) setRowPings(Object.fromEntries(entries)); });
+    return () => { live = false; };
+  }, [activeConversationId, openPingIds.join()]);
+
   if (activeConversationId) {
     const displayName = userProfilesCache[threadOtherUserId]?.name
       || t('messages.anonymous');
 
     const otherProfile = userProfilesCache[threadOtherUserId];
+    // A block or a removal closes the thread for good; the wording never says which.
+    const closed = activeBlocked || isConversationClosed(activeConversation);
+    const ended = !closed && isConversationEnded(activeConversation);
+    const statusKey = conversationStatusKey(activeConversation);
+    const events = closed && !messagesReady ? [] : conversationEvents(activeConversation)
+      // Events older than the loaded window wait for their messages.
+      .filter(event => !hasMoreOlder || (messages.length > 0 && event.at >= messages[0].timestamp));
+    const eventLine = (event: { id: string; kind: string; at: Date }) => (
+      <p key={event.id} data-event={event.kind} className="self-center pq-day-sep my-2">
+        {t(eventLabelKey(event.kind)!)} · {event.at.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}
+      </p>
+    );
+    const grouped = groupThread(messages);
+    const eventsBefore = (index: number) => events.filter(event => event.at <= grouped[index].msg.timestamp
+      && (index === 0 || event.at > grouped[index - 1].msg.timestamp));
+    const trailingEvents = events.filter(event => grouped.length === 0 || event.at > grouped[grouped.length - 1].msg.timestamp);
+    const restartOffered = !closed && canStartNewRequest(activeConversation, user?.id, currentQuickReplyPing?.ping, quickReplyNowMs);
+    const restartUsed = ended && !!activeConversation!.repeat && activeConversation!.driverId === user.id;
     const now = new Date();
+
+    // Offline and nothing loaded: the newest messages kept on this phone.
+    const cached = !messagesReady && offline ? readMessageStore(user.id).messages[activeConversationId] : undefined;
+    const thread = cached
+      ? groupThread(cached.map(m => ({ ...m, timestamp: new Date(m.at), isMe: m.senderId === user.id })))
+      : grouped;
+    const threadReady = messagesReady || !!cached;
+    const loadFailed = !threadReady && (messagesFailed || offline);
+
+    const sends = (outbox[activeConversationId] ?? []).filter(send => !messages.some(m => m.id === send.id));
+    const earlierDrafts = Array.from({ length: activeAttempt }, (_, i) => i + 1)
+      .filter(attempt => attempt !== activeAttempt || ended || closed)
+      .map(attempt => ({ attempt, text: drafts[draftKeyFor(activeConversationId, attempt)]?.text }))
+      .filter(draft => !!draft.text);
+
+    const pingId: string | null = activeConversation?.kind === 'ping' ? activeConversation.pingId : null;
+    const pingStatus = pingId ? conversationPingStatus({
+      chat: { ...activeConversation, blockedByMe: activeBlocked },
+      ping: currentQuickReplyPing?.stale ? null : currentQuickReplyPing?.ping,
+      userId: user.id, name: displayName, nowMs: quickReplyNowMs, t,
+      formatTime: ms => new Date(ms).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }),
+    }) : null;
+    // A closed conversation still leads to the driver's own unresolved parking (F-07).
+    const ownParking = currentQuickReplyPing?.ping?.status === 'interested'
+      && (activeConversation?.sharerId === user.id || currentQuickReplyPing.ping.interestedUserId === user.id);
+    const canViewPing = !!pingId && !!onViewPing && !!currentQuickReplyPing?.ping && (closed ? ownParking : !ended);
+    const viewLabelKey = activeConversation?.sharerId === user.id ? 'messages.view_ping'
+      : pingStatus?.tone === 'claim' ? 'messages.view_claim' : 'messages.view_spot';
 
     return (
       <div className="h-full flex flex-col bg-[var(--color-bg)]">
@@ -963,7 +1271,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => activeChatContext ? onBack() : setActiveConversationId(null)}
-              aria-label={t('messages.back_chat_aria')}
+              aria-label={t(activeChatContext ? 'messages.back_map_aria' : 'messages.back_chat_aria')}
               className="pq-icon-btn focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
             >
               <ChevronLeft size={24} aria-hidden="true" />
@@ -971,46 +1279,65 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             <Avatar name={displayName} url={otherProfile?.avatarUrl} size={40} radius={14} />
             <div className="flex-1 min-w-0 pl-1.5">
               <h1 className="text-[16px] font-extrabold text-[var(--color-text)] leading-tight tracking-tight truncate">{displayName}</h1>
-              {threadSpotTitle && (
+              {threadSpotTitle && !pingId && (
                 <p className="pq-accent-text flex items-center gap-1 text-[12px] font-semibold mt-0.5 min-w-0">
                   <MapPin size={11} aria-hidden="true" className="shrink-0" />
-                  <span className="truncate">{threadSpotTitle}</span>
+                  <span className="truncate">{statusKey ? `${threadSpotTitle} · ${t(statusKey)}` : threadSpotTitle}</span>
                 </p>
               )}
             </div>
-            <div className="relative">
-              <button
-                ref={menuTriggerRef}
-                onClick={() => setIsMenuOpen(!isMenuOpen)}
-                aria-label={t('messages.menu_aria')}
-                aria-haspopup="true"
-                aria-expanded={isMenuOpen}
-                className="pq-icon-btn text-[var(--color-text-secondary)] focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
-              >
-                <MoreVertical size={20} aria-hidden="true" />
-              </button>
-              {isMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setIsMenuOpen(false)} />
-                  <div className="pq-menu absolute right-1 mt-1 w-52 rounded-2xl z-50 overflow-hidden">
-                    <button onClick={() => { setIsMenuOpen(false); setShowReportModal(true); }} className="pq-menu-item">
-                      {t('messages.report_user')}
-                    </button>
-                    <button onClick={() => { setIsMenuOpen(false); handleBlockUser(); }} className="pq-menu-item">
-                      {t('messages.block_user')}
-                    </button>
-                    <button onClick={() => { setIsMenuOpen(false); setShowDeleteConfirm(true); }} className="pq-menu-item pq-menu-item--danger">
-                      {t('messages.delete_chat')}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            <button
+              ref={menuTriggerRef}
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label={t('messages.menu_aria')}
+              aria-haspopup="dialog"
+              aria-expanded={isMenuOpen}
+              className="pq-icon-btn text-[var(--color-text-secondary)] focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
+            >
+              <MoreVertical size={20} aria-hidden="true" />
+            </button>
           </div>
         </header>
 
+        {isMenuOpen && (
+          <AccessibleModal
+            ariaLabel={t('messages.menu_aria')}
+            returnFocusRef={menuTriggerRef}
+            onDismiss={() => setIsMenuOpen(false)}
+            overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center"
+            panelClassName="bg-[var(--color-surface)] rounded-t-3xl p-3 w-full max-w-md max-h-[90%] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
+          >
+            <button type="button" onClick={() => { setIsMenuOpen(false); setShowReportModal(true); }} className="pq-menu-item">
+              {t('messages.report_user')}
+            </button>
+            {!activeBlocked && (
+              <button type="button" onClick={() => { setIsMenuOpen(false); setShowBlockConfirm(true); }} className="pq-menu-item">
+                {t('messages.block_user')}
+              </button>
+            )}
+            <button type="button" onClick={() => { setIsMenuOpen(false); setShowDeleteConfirm(true); }} className="pq-menu-item pq-menu-item--danger">
+              {t(activeConversation?.kind === 'ping' ? 'messages.remove_chat' : 'messages.delete_chat')}
+            </button>
+            <button type="button" onClick={() => setIsMenuOpen(false)} className="pq-menu-item">
+              {t('messages.cancel')}
+            </button>
+          </AccessibleModal>
+        )}
+
+        {pingId && (
+          <PingContextCard
+            status={pingStatus}
+            address={threadSpotTitle}
+            actionLabel={t(viewLabelKey)}
+            onAction={canViewPing ? () => onViewPing!(pingId) : undefined}
+          />
+        )}
+
         {/* Messages Area */}
         <div ref={messagesContainerRef} className="flex-1 overflow-y-auto no-scrollbar px-4 pt-3 pb-4 flex flex-col">
+          {offline && (
+            <p className="pq-offline-note mb-2" role="status"><WifiOff size={14} aria-hidden="true" className="shrink-0 mt-0.5" />{t('messages.offline_thread')}</p>
+          )}
           {hasMoreOlder && (
             <button
               onClick={loadOlderMessages}
@@ -1022,13 +1349,17 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             </button>
           )}
 
-          {!messagesReady && (
+          {loadFailed && (
+            <LoadFailure title={t('messages.load_failed_title')} body={t('messages.load_failed_body')} onRetry={() => setThreadRetry(n => n + 1)} />
+          )}
+
+          {!threadReady && !loadFailed && (
             <SectionLoader size={48} className="flex-1 gap-3 text-[var(--color-text-secondary)]">
               <p className="text-[13px] font-semibold">{t('messages.loading')}</p>
             </SectionLoader>
           )}
 
-          {messagesReady && messages.length === 0 && (
+          {threadReady && thread.length === 0 && events.length === 0 && sends.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center text-center px-8 pb-10">
               <Avatar name={displayName} url={otherProfile?.avatarUrl} size={64} radius={22} />
               <p className="text-[17px] font-extrabold text-[var(--color-text)] mt-4">{t('messages.thread_empty_title')}</p>
@@ -1038,16 +1369,23 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
           {/* Short threads sit just above the composer, where the eye is.
               An auto margin collapses to nothing once the thread overflows. */}
-          {messages.length > 0 && <div className="mt-auto" aria-hidden="true" />}
-          {groupThread(messages).map(({ msg, newDay, startsGroup, endsGroup }) => (
+          {(thread.length > 0 || events.length > 0 || sends.length > 0) && <div className="mt-auto" aria-hidden="true" />}
+          {/* A polite log, so a screen reader hears a message arrive and who sent it. */}
+          <div role="log" aria-live="polite" className="flex flex-col">
+          {thread.map(({ msg, newDay, startsGroup, endsGroup }, index) => {
+            const around = splitEventsAtDaySeparator(eventsBefore(index), msg.timestamp, newDay);
+            return (
             <React.Fragment key={msg.id}>
+              {around.above.map(eventLine)}
               {newDay && (
                 <div className="flex justify-center my-3">
                   <span className="pq-day-sep">{formatDayLabel(msg.timestamp, now, locale, t('messages.today'), t('messages.yesterday'))}</span>
                 </div>
               )}
+              {around.below.map(eventLine)}
               <div className={`flex flex-col ${msg.isMe ? 'items-end' : 'items-start'} ${startsGroup ? 'mt-3' : 'mt-1'}`}>
                 <div className={`pq-bubble ${msg.isMe ? 'pq-bubble--me' : 'pq-bubble--them'}${startsGroup ? '' : ' pq-bubble--joined'}`}>
+                  <span className="sr-only">{msg.isMe ? t('messages.report_you') : displayName}: </span>
                   <p className="pq-bubble-text">{msg.text}</p>
                 </div>
                 {endsGroup && (
@@ -1057,6 +1395,32 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                 )}
               </div>
             </React.Fragment>
+            );
+          })}
+          {trailingEvents.map(eventLine)}
+          </div>
+          {sends.map(send => (
+            <PendingBubble
+              key={send.id}
+              send={send}
+              historical={closed || ended || send.attempt !== activeAttempt}
+              checking={checkingSendId === send.id}
+              busy={sending || offline}
+              canEdit={!inputText}
+              onRetry={() => { void deliver(send); }}
+              onEdit={() => { updateSend(activeConversationId, send.id, null); setDraftText(send.text); composerInputRef.current?.focus(); }}
+              onCheck={() => { void checkSend(send); }}
+            />
+          ))}
+          {earlierDrafts.map(draft => (
+            <div key={draft.attempt} className="mt-4 rounded-2xl border border-[var(--color-border)] p-3 text-[13px]">
+              <p className="font-bold text-[var(--color-text-secondary)]">{t('messages.earlier_draft')}</p>
+              <p className="mt-1 text-[var(--color-text)] break-words whitespace-pre-wrap">{draft.text}</p>
+              <button type="button" className="pq-send-action mt-2"
+                onClick={() => { void navigator.clipboard?.writeText(draft.text!).then(() => showToast(t('messages.copied'))); }}>
+                {t('messages.copy_text')}
+              </button>
+            </div>
           ))}
           <div ref={messagesEndRef} />
         </div>
@@ -1082,50 +1446,67 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
         {showDeleteConfirm && (
           <AccessibleModal
-            ariaLabel={t('messages.delete_confirm_title')}
+            ariaLabel={t(activeConversation?.kind === 'ping' ? 'messages.remove_title' : 'messages.delete_confirm_title')}
             initialFocusRef={deleteCancelRef}
             returnFocusRef={menuTriggerRef}
             onDismiss={deletingChat ? undefined : closeDeleteConfirm}
             overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center pb-10"
-            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm border border-[var(--color-border)] shadow-2xl"
+            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm max-h-[calc(100%-4rem)] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
           >
-              <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('messages.delete_confirm_title')}</p>
-              <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t('messages.delete_confirm_body')}</p>
+              <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t(activeConversation?.kind === 'ping' ? 'messages.remove_title' : 'messages.delete_confirm_title')}</p>
+              <p className="text-sm text-[var(--color-text-secondary)] text-center mb-6">{t(activeConversation?.kind === 'ping' ? 'messages.remove_body' : 'messages.delete_confirm_body')}</p>
               <div className="flex gap-3">
                 <button ref={deleteCancelRef} onClick={closeDeleteConfirm} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">
                   {t('messages.cancel')}
                 </button>
                 <button onClick={doDeleteChat} disabled={deletingChat} className="flex-1 py-3 rounded-2xl bg-red-500/20 border border-red-500/40 text-[var(--color-danger)] font-bold text-sm disabled:opacity-50">
-                  {t('messages.delete')}
+                  {t(activeConversation?.kind === 'ping' ? 'messages.remove' : 'messages.delete')}
                 </button>
               </div>
           </AccessibleModal>
         )}
 
-        {showReportModal && (
+        {showBlockConfirm && (
           <AccessibleModal
-            ariaLabel={t('messages.report_title')}
-            initialFocusRef={reportCancelRef}
+            ariaLabel={t('messages.block_title', { name: displayName })}
+            initialFocusRef={blockCancelRef}
             returnFocusRef={menuTriggerRef}
-            onDismiss={() => setShowReportModal(false)}
-            overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-            panelClassName="bg-[var(--color-surface)] rounded-3xl p-5 w-full max-w-sm border border-[var(--color-border)] shadow-2xl"
+            onDismiss={() => setShowBlockConfirm(false)}
+            overlayClassName="absolute inset-0 z-50 bg-black/50 flex items-end justify-center pb-10"
+            panelClassName="bg-[var(--color-surface)] rounded-3xl p-6 mx-4 w-full max-w-sm max-h-[calc(100%-4rem)] overflow-y-auto border border-[var(--color-border)] shadow-2xl"
           >
-              <h3 className="font-bold text-[var(--color-text)] mb-3">{t('messages.report_title')}</h3>
-              <p className="text-xs text-[var(--color-text-secondary)] mb-4">{t('messages.report_subtitle')}</p>
-              <div className="space-y-2">
-                {reportReasons.map(({ value, label }) => (
-                  <button key={value} onClick={() => handleReportUser(value)}
-                    className="w-full py-2.5 rounded-xl text-sm font-semibold bg-white/5 border border-[var(--color-border)] hover:bg-white/10 transition-all text-[var(--color-text)] text-left px-4">
-                    {label}
-                  </button>
-                ))}
+              <p className="text-base font-bold text-[var(--color-text)] text-center mb-1">{t('messages.block_title', { name: displayName })}</p>
+              <ul className="list-disc pl-5 mb-6 space-y-1.5 text-sm text-[var(--color-text-secondary)]">
+                <li>{t('messages.block_point_messages')}</li>
+                <li>{t('messages.block_point_pings')}</li>
+                <li>{t('messages.block_point_claim')}</li>
+                <li>{t('messages.block_point_quiet', { name: displayName.replace(/\.$/, '') })}</li>
+              </ul>
+              <div className="flex gap-3">
+                <button ref={blockCancelRef} onClick={() => setShowBlockConfirm(false)} className="flex-1 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-semibold text-sm">
+                  {t('messages.cancel')}
+                </button>
+                <button onClick={() => { setShowBlockConfirm(false); handleBlockUser(); }} className="flex-1 py-3 rounded-2xl bg-red-500/20 border border-red-500/40 text-[var(--color-danger)] font-bold text-sm">
+                  {t('messages.block_confirm')}
+                </button>
               </div>
-              <button ref={reportCancelRef} onClick={() => setShowReportModal(false)}
-                className="w-full mt-3 text-[var(--color-text-secondary)] text-sm text-center py-2">
-                {t('messages.cancel')}
-              </button>
           </AccessibleModal>
+        )}
+
+        {showReportModal && activeConversation && (
+          <ReportSheet
+            userId={user.id}
+            targetUid={activeConversation.otherUser.id}
+            targetName={displayName}
+            conversationId={activeConversation.id}
+            messages={messages}
+            hasMoreOlder={hasMoreOlder}
+            onLoadOlder={loadOlderMessages}
+            returnFocusRef={menuTriggerRef}
+            onClose={() => setShowReportModal(false)}
+            onSent={() => { setShowReportModal(false); showToast(t('messages.toast_reported')); }}
+            onFailed={() => showToast(t('messages.toast_report_failed'), true)}
+          />
         )}
 
         {visibleModerationError && (
@@ -1134,12 +1515,58 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           </div>
         )}
 
+        {pendingBlocks.includes(threadOtherUserId)
+          && (blockUnconfirmed === threadOtherUserId || !blockWritesRef.current.has(threadOtherUserId)) && (
+          <div role="alert" className="shrink-0 px-4 py-2 flex flex-wrap items-center gap-2">
+            <p className="pq-inline-note pq-inline-note--error w-full">{t('messages.block_unconfirmed')}</p>
+            <button type="button" className="pq-send-action" disabled={checkingBlock} aria-busy={checkingBlock}
+              onClick={() => { void checkBlock(threadOtherUserId); }}>
+              {t(checkingBlock ? 'messages.checking' : 'messages.check_again')}
+            </button>
+            <button type="button" className="pq-send-action" onClick={() => { void writeBlock(threadOtherUserId); }}>
+              {t('messages.block_again')}
+            </button>
+          </div>
+        )}
+
         {/* Composer. Bottom padding follows the home-indicator inset; there is
-            no bottom nav inside a conversation to clear. */}
+            no bottom nav inside a conversation to clear. There is none either
+            while the conversation could not be loaded. */}
+        {loadFailed ? null : closed ? (
+          <div role="status" className="pq-composer shrink-0 px-4 pt-3 flex gap-2" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 14px)' }}>
+            <Lock size={16} aria-hidden="true" className="shrink-0 mt-0.5 text-[var(--color-text-secondary)]" />
+            <div>
+              <p className="text-[14px] font-bold text-[var(--color-text)]">{t('messages.closed_title')}</p>
+              <p className="text-[13px] text-[var(--color-text-secondary)]">{t('messages.closed_body')}</p>
+            </div>
+          </div>
+        ) : ended ? (
+          <div role="status" className="pq-composer shrink-0 px-4 pt-3" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 14px)' }}>
+            <p className="text-[14px] font-bold text-[var(--color-text)]">{t(eventLabelKey(activeConversation!.endReason) ?? 'messages.status_ended')}</p>
+            <p className="text-[13px] text-[var(--color-text-secondary)]">{t('messages.ended_body')}</p>
+            {restartUsed && <p className="text-[13px] text-[var(--color-text-secondary)] mt-2">{t('messages.restart_used')}</p>}
+            {restartOffered && (
+              <>
+                <p className="text-[13px] text-[var(--color-text-secondary)] mt-2">{t('messages.restart_hint')}</p>
+                <button type="button" onClick={startNewRequest} disabled={startingRequest} aria-busy={startingRequest}
+                  className="w-full mt-2 py-3 rounded-2xl border border-[var(--color-border)] text-[var(--color-text)] font-bold text-sm disabled:opacity-50">
+                  {t('messages.restart')}
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
         <div className="pq-composer shrink-0 px-3 pt-2.5" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 10px)' }}>
-          <div className="pq-composer-field flex items-center gap-2 pl-4 pr-1">
-            <input
-              type="text"
+          {inputText.length > MESSAGE_COUNTER_FROM && (
+            <p className={`text-right text-[12px] mb-1 ${inputText.length > MESSAGE_MAX_LENGTH ? 'font-bold text-[var(--color-danger)]' : 'text-[var(--color-text-secondary)]'}`} role="status">
+              {inputText.length > MESSAGE_MAX_LENGTH
+                ? t('messages.too_long', { count: String(inputText.length - MESSAGE_MAX_LENGTH) })
+                : `${inputText.length}/${MESSAGE_MAX_LENGTH}`}
+            </p>
+          )}
+          <div className="pq-composer-field flex items-end gap-2 pl-4 pr-1 py-1">
+            <textarea
+              rows={1}
               key={activeConversationId}
               ref={composerInputRef}
               value={inputText}
@@ -1148,15 +1575,19 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
               onBlur={() => { composerFocusedRef.current = false; }}
               placeholder={t('messages.type_placeholder')}
               aria-label={t('messages.type_placeholder')}
-              enterKeyHint="send"
+              {...{ enterKeyHint: 'send' }}
               // 16px: anything smaller makes iOS Safari zoom the page on focus.
-              className="pq-composer-input flex-1 min-w-0 h-11 bg-transparent border-none outline-none text-[var(--color-text)] text-[16px]"
-              // Enter while an IME is composing confirms the candidate, not a send.
-              onKeyDown={(e) => e.key === 'Enter' && !(e.nativeEvent as KeyboardEvent)?.isComposing && handleSend(inputText)}
+              className="pq-composer-input pq-composer-textarea flex-1 min-w-0 bg-transparent border-none outline-none text-[var(--color-text)] text-[16px]"
+              // Enter sends; Shift+Enter is a new line. While an IME is composing, Enter confirms the candidate.
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || (e.nativeEvent as KeyboardEvent)?.isComposing) return;
+                e.preventDefault?.();
+                handleSend(inputText);
+              }}
             />
             <button
               onClick={() => handleSend(inputText)}
-              disabled={!inputText.trim() || sending}
+              disabled={!inputText.trim() || inputText.trim().length > MESSAGE_MAX_LENGTH || sending || offline}
               aria-busy={sending}
               aria-label={t('messages.send_aria')}
               className="pq-send focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none"
@@ -1167,15 +1598,38 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
             </button>
           </div>
         </div>
+        )}
       </div>
     );
   }
 
-  const unreadThreads = conversations.filter(conv => {
+  // A conversation nobody has written in yet is listed only for the driver who opened it.
+  const listed = markBlockedConversations(conversations, blockedIds)
+    .filter(conv => conv.kind !== 'ping' || !!conv.lastMessage || conv.startedBy === user.id);
+  const isPrevious = (conv: any) => isConversationClosed(conv) || isConversationEnded(conv);
+  const previousThreads = listed.filter(isPrevious);
+  const sections = previousThreads.length === 0
+    ? [{ key: 'all', title: '', items: listed }]
+    : [
+      { key: 'active', title: t('messages.section_active'), items: listed.filter(conv => !isPrevious(conv)) },
+      { key: 'previous', title: t('messages.section_previous'), items: previousThreads },
+    ].filter(section => section.items.length > 0);
+  // Blocked and removed-from-you conversations never count as unread.
+  const unreadThreads = listed.filter(conv => {
     const lastRead = parseInt(localStorage.getItem(chatReadMarkerKey(user.id, conv.id)) || '0', 10);
-    return conv.lastMessageTimestamp.getTime() > lastRead && conv.lastSenderId !== user.id;
+    return !isConversationClosed(conv) && conv.lastMessageTimestamp.getTime() > lastRead && conv.lastSenderId !== user.id;
   });
   const now = new Date();
+  // Offline, or showing this phone's copy: parking states are the last known ones.
+  const stale = offline || listState === 'cached';
+  const savedAt = stale ? readMessageStore(user.id).savedAt : 0;
+  const rowStatus = (conv: any) => {
+    if (stale && !isPrevious(conv)) return { tone: 'stale' as const, label: t('messages.status_not_current'), detail: '' };
+    return conversationPingStatus({
+      chat: conv, ping: conv.pingId ? rowPings[conv.pingId] : null, userId: user.id, name: '', nowMs: Date.now(), t,
+      formatTime: () => '',
+    });
+  };
 
   return (
     <div className="mobile-primary-screen mobile-safe-top md:pt-4 md:pb-6 h-full flex flex-col bg-[var(--color-bg)] max-w-md mx-auto w-full">
@@ -1193,27 +1647,26 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
         </button>
         <h1 className="text-[22px] font-extrabold text-[var(--color-text)] leading-tight tracking-tight">{t('messages.title')}</h1>
         <p className="text-[13px] text-[var(--color-text-secondary)] mt-1">{t('messages.subtitle')}</p>
-        {conversations.length > 0 && (
-          <div className="flex items-center justify-center gap-2 mt-3.5">
-            {unreadThreads.length > 0 && (
-              <span className="pq-status-chip pq-status-chip--new">
-                <span className="pq-live-dot" aria-hidden="true" />
-                {t('messages.unread_count', { count: String(unreadThreads.length) })}
-              </span>
-            )}
-            <span className="pq-status-chip">
-              <MessageSquare size={12} aria-hidden="true" />
-              {conversations.length === 1
-                ? t('messages.count_one')
-                : t('messages.count_many', { count: String(conversations.length) })}
-            </span>
-          </div>
+        {stale && (
+          <p className="pq-offline-note mt-2" role="status">
+            <WifiOff size={14} aria-hidden="true" className="shrink-0 mt-0.5" />
+            {savedAt
+              ? t('messages.offline_list', { time: new Date(savedAt).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' }) })
+              : t('messages.offline_no_copy')}
+          </p>
         )}
       </header>
 
       {/* Conversation List */}
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 pt-2 flex flex-col">
-        {conversations.length === 0 ? (
+        {listed.length === 0 && listState === 'error' ? (
+          <LoadFailure title={t('messages.list_failed_title')} body={t('messages.list_failed_body')}
+            onRetry={() => { setListState('loading'); setListRetry(n => n + 1); }} />
+        ) : listed.length === 0 && listState === 'loading' ? (
+          <SectionLoader size={48} className="flex-1 gap-3 text-[var(--color-text-secondary)]">
+            <p className="text-[13px] font-semibold">{t('messages.loading_list')}</p>
+          </SectionLoader>
+        ) : listed.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center px-8 pb-14 text-center">
             <span className="pq-tool-icon" aria-hidden="true" style={{ width: 60, height: 60, borderRadius: 20 }}>
               <MessageSquare size={26} />
@@ -1223,8 +1676,12 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           </div>
         ) : (
           <>
+            {sections.map(section => (
+            <React.Fragment key={section.key}>
+            {section.title && <h2 className="text-[13px] font-extrabold text-[var(--color-text)] mt-3 mb-2">{section.title}</h2>}
+            {section.title && stale && <p className="text-[12px] text-[var(--color-text-secondary)] -mt-1.5 mb-2">{t('messages.last_known')}</p>}
             <ul className="space-y-2.5" role="list">
-              {conversations.map(conv => {
+              {section.items.map(conv => {
                 const hasUnread = unreadThreads.includes(conv);
                 const convDisplayName = userProfilesCache[conv.otherUser.id]?.name || t('messages.anonymous');
                 const fromMe = conv.lastSenderId === user.id;
@@ -1251,22 +1708,19 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
                           </span>
                         </span>
                         {hasUnread && <span className="sr-only">{t('messages.unread_sr')}</span>}
+                        <ThreadStatusLine status={rowStatus(conv)} address={conv.relatedSpotTitle} />
                         <span className={`block truncate text-[13px] mt-0.5 ${hasUnread ? 'text-[var(--color-text)] font-semibold' : 'text-[var(--color-text-secondary)]'}`}>
                           {fromMe && conv.lastMessage && <span className="text-[var(--color-text-secondary)] font-medium">{t('messages.you_prefix')}</span>}
                           {conv.lastMessage}
                         </span>
-                        {conv.relatedSpotTitle && (
-                          <span className="pq-spot-chip mt-2">
-                            <MapPin size={10} aria-hidden="true" className="shrink-0" />
-                            <span className="truncate">{conv.relatedSpotTitle}</span>
-                          </span>
-                        )}
                       </span>
                     </button>
                   </li>
                 );
               })}
             </ul>
+            </React.Fragment>
+            ))}
 
             {/* Fills the space under a short list with a calm end-of-list
                 marker instead of a stray caption. "Caught up" is only claimed
