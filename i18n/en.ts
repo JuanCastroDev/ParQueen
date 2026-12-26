@@ -924,6 +924,7 @@ const en: Record<string, string> = {
     'settings.notif_description': 'Receive in-app spot alerts and updates from other drivers.',
     'settings.location_settings_title': 'Location',
     'settings.location_settings_back_aria': 'Back to Settings',
+    'settings.location_settings_back_map_aria': 'Back to the map',
     'settings.location_access_section': 'LOCATION ACCESS',
     'settings.location_enable': 'Enable location',
     'settings.location_open_settings': 'Open Settings',

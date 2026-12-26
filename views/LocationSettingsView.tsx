@@ -5,6 +5,7 @@ import { locationPermissionCTAKind, type LocationPermissionState, type LocationC
 
 interface LocationSettingsViewProps {
     onBack: () => void;
+    returnsToMap?: boolean;
     permissionState: LocationPermissionState;
     callbacks: LocationCallbacks;
 }
@@ -34,7 +35,7 @@ function permissionCTA(state: LocationPermissionState, callbacks: LocationCallba
     }
 }
 
-export const LocationSettingsView: React.FC<LocationSettingsViewProps> = ({ onBack, permissionState, callbacks }) => {
+export const LocationSettingsView: React.FC<LocationSettingsViewProps> = ({ onBack, returnsToMap = false, permissionState, callbacks }) => {
     useLang();
 
     const cta = permissionCTA(permissionState, callbacks);
@@ -46,7 +47,7 @@ export const LocationSettingsView: React.FC<LocationSettingsViewProps> = ({ onBa
 
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4">
-                    <button onClick={onBack} aria-label={t('settings.location_settings_back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
+                    <button onClick={onBack} aria-label={t(returnsToMap ? 'settings.location_settings_back_map_aria' : 'settings.location_settings_back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 active:scale-95 transition-all shrink-0">
                         <ChevronLeft size={20} />
                     </button>
                     <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{t('settings.location_settings_title')}</h1>

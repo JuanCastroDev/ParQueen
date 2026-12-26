@@ -144,6 +144,9 @@ export default function App() {
   const lastViewRef = useRef(currentView);
   if (currentView !== AppView.EDIT_PROFILE) lastViewRef.current = currentView;
   const editProfileReturn = lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS;
+  // The map's locate button also opens Location; Back returns to whichever screen did.
+  const locationReturnRef = useRef(AppView.SETTINGS);
+  if (currentView !== AppView.LOCATION_SETTINGS) locationReturnRef.current = currentView === AppView.MAP ? AppView.MAP : AppView.SETTINGS;
   const [vehicleOnboarding, setVehicleOnboarding] = useState(false);
   const [locationAccess, setLocationAccess] = useState<LocationAccess>(() => readPersistedAccess());
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
@@ -255,6 +258,7 @@ export default function App() {
             locationAccess: state.locationAccess,
             returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
             editProfileReturn: lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS,
+            locationSettingsReturn: locationReturnRef.current,
           });
           diag('back:resolved', { view: state.currentView, action: action.type, to: action.type === 'navigate' ? action.view : null });
           return action;
@@ -1429,7 +1433,7 @@ export default function App() {
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
-        return <LocationSettingsView onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
+        return <LocationSettingsView onBack={() => setCurrentView(locationReturnRef.current)} returnsToMap={locationReturnRef.current === AppView.MAP} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
       case AppView.LANGUAGE_SETTINGS:
         return <LanguageSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.BLOCKED_USERS:

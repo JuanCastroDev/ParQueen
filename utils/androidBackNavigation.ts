@@ -36,6 +36,8 @@ export type AndroidBackContext = {
   returnToOnboarding?: boolean;
   /** Edit profile is opened from Profile or Settings; Back returns there. */
   editProfileReturn?: AppView;
+  /** Location is also opened by the map's locate button; Back returns there. */
+  locationSettingsReturn?: AppView;
 };
 
 /** Destination after finishing vehicle onboarding (mirrors EditVehicle visible onBack). */
@@ -48,7 +50,7 @@ export function editVehicleAfterOnboarding(locationAccess: LocationAccess): AppV
  * Mirrors visible onBack / header Back semantics; does not invent parents.
  */
 export function resolveAndroidBack(ctx: AndroidBackContext): AndroidBackAction {
-  const { currentView, vehicleOnboarding, locationAccess, returnToOnboarding, editProfileReturn } = ctx;
+  const { currentView, vehicleOnboarding, locationAccess, returnToOnboarding, editProfileReturn, locationSettingsReturn } = ctx;
 
   switch (currentView) {
     case AppView.MAP:
@@ -73,8 +75,10 @@ export function resolveAndroidBack(ctx: AndroidBackContext): AndroidBackAction {
     case AppView.SETTINGS:
       return { type: 'navigate', view: AppView.PROFILE };
 
-    case AppView.NOTIFICATIONS_SETTINGS:
     case AppView.LOCATION_SETTINGS:
+      return { type: 'navigate', view: locationSettingsReturn ?? AppView.SETTINGS };
+
+    case AppView.NOTIFICATIONS_SETTINGS:
     case AppView.LANGUAGE_SETTINGS:
     case AppView.BLOCKED_USERS:
       return { type: 'navigate', view: AppView.SETTINGS };

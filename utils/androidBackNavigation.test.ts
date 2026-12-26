@@ -69,6 +69,13 @@ describe('resolveAndroidBack', () => {
     });
   });
 
+  it('returns from Location to the map when the locate button opened it', () => {
+    expect(resolveAndroidBack({ ...base, currentView: AppView.LOCATION_SETTINGS, locationSettingsReturn: AppView.MAP })).toEqual({
+      type: 'navigate',
+      view: AppView.MAP,
+    });
+  });
+
   it('routes nested settings screens to SETTINGS', () => {
     for (const view of [
       AppView.NOTIFICATIONS_SETTINGS,

@@ -923,6 +923,7 @@ const es: Record<string, string> = {
     'settings.notif_description': 'Recibe alertas de lugares y actualizaciones de otros conductores dentro de la app.',
     'settings.location_settings_title': 'Ubicación',
     'settings.location_settings_back_aria': 'Volver a Configuración',
+    'settings.location_settings_back_map_aria': 'Volver al mapa',
     'settings.location_access_section': 'ACCESO A UBICACIÓN',
     'settings.location_enable': 'Habilitar ubicación',
     'settings.location_open_settings': 'Abrir Configuración',
