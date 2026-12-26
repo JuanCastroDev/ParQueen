@@ -866,6 +866,8 @@ describe.skipIf(!chromeBin || !xvfbBin)('handoff failure reasons in a resized de
             type,
             tag: target && target.tagName,
             className: target && String(target.className || "").slice(0, 80),
+            // The label inside the button is the button too; which one is under the pointer depends on the fonts.
+            onReason: !!(target && target.closest && target.closest(".handoff-failure-reason")),
             text: target && String(target.textContent || "").trim().slice(0, 40),
             defaultPrevented: event.defaultPrevented,
           });
@@ -894,12 +896,12 @@ describe.skipIf(!chromeBin || !xvfbBin)('handoff failure reasons in a resized de
     await page('Input.dispatchMouseEvent', { type: 'mouseReleased', x: reason.x + 3, y: reason.y + 2, button: 'left', clickCount: 1 });
     await new Promise((r) => setTimeout(r, 80));
 
-    const result = await ev<{ picked: string | null; events: Array<{ type: string; className: string; defaultPrevented: boolean }> }>(
+    const result = await ev<{ picked: string | null; events: Array<{ type: string; onReason: boolean; defaultPrevented: boolean }> }>(
       '({ picked: window.__picked, events: window.__events })',
     );
     const types = result.events.map((event) => event.type);
     expect(types, JSON.stringify(result)).toEqual(expect.arrayContaining(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']));
-    expect(result.events.every((event) => event.className.includes('handoff-failure-reason')), JSON.stringify(result)).toBe(true);
+    expect(result.events.every((event) => event.onReason), JSON.stringify(result)).toBe(true);
     expect(result.events.some((event) => event.defaultPrevented), JSON.stringify(result)).toBe(false);
     expect(result.picked, JSON.stringify(result)).toBe(reason.text);
   }, 60000);
