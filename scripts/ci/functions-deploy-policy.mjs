@@ -7,6 +7,8 @@
 // and only after a verified Operation A. Both start from the contained revisions listed in DENIED.
 // See docs/FUNCTIONS_SINGLE_DEPLOY.md.
 
+import { readFileSync } from 'node:fs';
+
 export const REPOSITORY = 'JuanCastroDev/ParQueen';
 export const CANONICAL_GIT_URL = 'https://github.com/JuanCastroDev/ParQueen.git';
 export const GITHUB_API = 'https://api.github.com';
@@ -145,8 +147,21 @@ export const OPERATIONS = Object.freeze({
   }),
 });
 
+// Release stages R1..Rn: reviewed batches of named functions that follow Operation B, in order.
+// Listed in functions-deploy-release.json. `function` is the exact comma-joined name list: it is what
+// the plan names, the founder decision binds and the HOLD statement must quote.
+const RELEASE_MANIFEST = JSON.parse(readFileSync(new URL('./functions-deploy-release.json', import.meta.url), 'utf8'));
+export const RELEASE_STAGES = Object.freeze(Object.fromEntries(RELEASE_MANIFEST.stages.map((s, i) => [s.id, Object.freeze({
+  id: s.id, release: true, title: s.title, predecessor: i === 0 ? 'B' : RELEASE_MANIFEST.stages[i - 1].id,
+  requiresDeviceProof: false, requiredTests: Object.freeze([]),
+  functions: Object.freeze(s.functions.map(f => Object.freeze(f))), function: s.functions.map(f => f.name).join(','),
+})])));
+
+export const releaseSpec = name => Object.values(RELEASE_STAGES).flatMap(s => s.functions).find(f => f.name === name) || null;
+export const findOperation = id => (Object.hasOwn(OPERATIONS, id) ? OPERATIONS[id] : Object.hasOwn(RELEASE_STAGES, id) ? RELEASE_STAGES[id] : null);
+
 export function operation(id) {
-  const op = Object.hasOwn(OPERATIONS, id) ? OPERATIONS[id] : null;
+  const op = findOperation(id);
   if (!op) throw new Error(`unknown operation: ${String(id)}`);
   return op;
 }
@@ -194,6 +209,8 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/ci/functions-deploy-artifact.mjs',
   'scripts/ci/functions-deploy-live.mjs',
   'scripts/ci/functions-deploy-discover.cjs',
+  'scripts/ci/functions-deploy-release.mjs',
+  'scripts/ci/functions-deploy-release.json',
   'scripts/ci/functions-deploy-session-guard.mjs',
   'scripts/ci/provenance-evidence.mjs',
   'scripts/ci/provenance-change-guard.mjs',

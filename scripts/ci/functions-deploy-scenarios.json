@@ -698,6 +698,74 @@
       "title": "T12 interrupted operations and recovery > requires confirmation that the CLI is gone after a crash between launch and exit"
     },
     {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > fails an attempt that changes an unrelated function, and blocks what follows"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > leaves an unreadable result unresolved until reconcile, and never relaunches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > records a partial deploy as failed, and retries it only with a decision that names it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > refuses a replayed decision"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > refuses an existing function whose runtime identity, or scheduler job, is not the reviewed one"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > refuses when an earlier stage result changed since its receipt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > requires a cleanup policy before it adds --force"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release manifest > covers every function once, after A and B, and never the two operations"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a decision for another stage, project, commit or function list"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a function production has and the reviewed fleet does not"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a missing prerequisite operation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a new function that already exists"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a selector that would also reach another exported function"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a source declaration that differs from the reviewed manifest"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a stage out of order"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release sequence > lets the real source through the waitlist guard for every stage"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release sequence > runs A, B and every stage in order, and changes only the named functions"
+    },
+    {
       "file": "scripts/ci/functions-single-deploy.scope.e2e.mjs",
       "title": "Stage 3 D2 / G10 round 2: the inventory must be the reviewed fleet, in every region > fleet mode prints the observed baseline for a reviewed update, read-only"
     },

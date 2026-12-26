@@ -11,7 +11,7 @@
 import { createPublicKey, verify } from 'node:crypto';
 import { canonicalize, parseStrictJson, REPOSITORY } from './provenance-evidence.mjs';
 import { sha256 } from './functions-deploy-artifact.mjs';
-import { LIMITS, OPERATIONS, PROJECT, REGION } from './functions-deploy-policy.mjs';
+import { LIMITS, findOperation, PROJECT, REGION } from './functions-deploy-policy.mjs';
 
 export const DECISION_SCHEMA = 'parqueen-founder-deploy-decision/v1';
 export const DEVICE_PROOF_SCHEMA = 'parqueen-founder-device-proof/v1';
@@ -71,7 +71,7 @@ export function verifyDecision(text, { anchor, environment, now, expected }) {
   if (now + LIMITS.clockSkewMs < nb) fail('authority-not-yet-valid');
   if (now >= exp) fail('authority-expired');
   if (p.repository !== REPOSITORY) fail('authority-repository');
-  const op = OPERATIONS[p.operation];
+  const op = findOperation(p.operation);
   if (!op || p.operation !== expected.operation) fail('authority-operation', String(p.operation));
   if (p.function !== op.function) fail('authority-function');
   exact(p.project, ['id', 'number'], 'project');
@@ -138,7 +138,7 @@ export function decisionTemplate(expected, { environment, decisionId, issuedAt, 
   return {
     schema: DECISION_SCHEMA, purpose: DECISION_PURPOSE, audience: AUDIENCE, environment, decisionId,
     issuedAt, notBefore: issuedAt, expiresAt, repository: REPOSITORY, operation: expected.operation,
-    project: { ...PROJECT }, region: REGION, function: OPERATIONS[expected.operation].function,
+    project: { ...PROJECT }, region: REGION, function: findOperation(expected.operation).function,
     controller: expected.controller, main: expected.main, plan: expected.plan, sourceEvidence: expected.sourceEvidence,
     artifact: expected.artifact, inventory: expected.inventory, delta: expected.delta,
     prerequisites: expected.prerequisites, resolves, holdException,

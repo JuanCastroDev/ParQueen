@@ -42,7 +42,7 @@ export function envelope(schema, payload, key) {
 const iso = ms => new Date(ms).toISOString();
 export function uuid() { const h = hex(16).split(''); h[12] = '4'; h[16] = '89ab'[parseInt(h[16], 16) % 4]; const s = h.join(''); return `${s.slice(0, 8)}-${s.slice(8, 12)}-${s.slice(12, 16)}-${s.slice(16, 20)}-${s.slice(20)}`; }
 export function signDecision(expected, key, { now, environment = 'simulation', lifetimeMs = 60 * 60 * 1000, decisionId = uuid(), resolves = [], hold = {}, override = {} } = {}) {
-  const op = P.OPERATIONS[expected.operation];
+  const op = P.findOperation(expected.operation);
   const payload = { ...decisionTemplate(expected, {
     environment, decisionId, issuedAt: iso(now), expiresAt: iso(now + lifetimeMs), resolves,
     holdException: { id: `HOLD-EX-${expected.operation}-SIM`, operation: expected.operation, function: op.function,
@@ -128,7 +128,7 @@ export function controllerFiles() {
   return out;
 }
 export function planFile(op, source, rationale = 'Fixture plan for the simulated operation.') {
-  return JSON.stringify({ schema: P.PLAN_SCHEMA, operation: op, function: P.OPERATIONS[op].function, project: { id: PID, number: NUM }, region: P.REGION,
+  return JSON.stringify({ schema: P.PLAN_SCHEMA, operation: op, function: P.findOperation(op).function, project: { id: PID, number: NUM }, region: P.REGION,
     sourceEvidence: source, rationale }, null, 2);
 }
 
@@ -150,7 +150,7 @@ export function addEvidence(canonical, { head, base, tree, critical, runnerSha25
 
 // Builds a canonical (bare) repository: base → source PR (functions) → plan PR A → plan PR B, each
 // merged with a merge commit, refs/pull/N/head for each PR, founder evidence for each PR head.
-export function buildCanonical({ key, now, functions = functionsFiles(), sourcePr = 10, planPrA = 11, planPrB = 12, extra = {}, postMerge = null, fleet = true } = {}) {
+export function buildCanonical({ key, now, functions = functionsFiles(), sourcePr = 10, planPrA = 11, planPrB = 12, extra = {}, postMerge = null, fleet = true, releasePlans = [], releasePr = 13 } = {}) {
   const root = tmp('pqfd-repo-');
   const work = initRepo(join(root, 'work'));
   const baseline = fleet === true ? defaultFleetBaseline() : fleet;
@@ -168,6 +168,7 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
   const source = { pr: sourcePr, head: prs[sourcePr].head };
   branchPr(planPrA, 'plan-a', { [`${P.PLAN_DIR}operation-a.json`]: planFile('A', source) });
   branchPr(planPrB, 'plan-b', { [`${P.PLAN_DIR}operation-b.json`]: planFile('B', source) });
+  if (releasePlans.length) branchPr(releasePr, 'plan-release', Object.fromEntries(releasePlans.map(id => [releasePlanPath(id), planFile(id, source)])));
   // An edit committed straight to main after every review (never reviewed, never signed).
   if (postMerge) { writeFiles(work, postMerge); commit(work, 'unreviewed edit on main'); }
   const canonical = join(root, 'canonical.git');
@@ -185,6 +186,8 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
   return { root, work, canonical, base, main, mainTree: g(canonical, ['rev-parse', `${main}^{tree}`]).trim(), prs, source,
     planA: `${P.PLAN_DIR}operation-a.json`, planB: `${P.PLAN_DIR}operation-b.json` };
 }
+
+export const releasePlanPath = id => `${P.PLAN_DIR}release-${id.toLowerCase()}.json`;
 
 // GitHub API stand-in over the canonical repository. Date comes from the shared fake clock.
 export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null } = {}) {
@@ -270,6 +273,40 @@ export function defaultFleet() {
 }
 const fnFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/functions/${id}`;
 const svcFull = (id, region = P.REGION) => `projects/${PID}/locations/${region}/services/${id.toLowerCase()}`;
+// ── Release stages ────────────────────────────────────────────────────────────────────────────────
+export const scheduleJobName = id => `projects/${PID}/locations/${P.REGION}/jobs/firebase-schedule-${id}-${P.REGION}`;
+// A fake-cloud function for one reviewed spec.
+export function releaseCloudSpec(spec, over = {}) {
+  const event = spec.event && { eventType: spec.event.eventType, serviceAccountEmail: spec.serviceAccount,
+    retryPolicy: spec.event.retry ? 'RETRY_POLICY_RETRY' : 'RETRY_POLICY_DO_NOT_RETRY',
+    eventFilters: spec.event.filters.map(f => ({ attribute: f.attribute, value: f.attribute === 'bucket' ? `${PID}.appspot.com` : f.value, ...(f.operator ? { operator: f.operator } : {}) })) };
+  return {
+    id: spec.name, hash: hex(20), rev: `${spec.name.toLowerCase()}-00001-abc`, sa: spec.serviceAccount, max: spec.maxInstances,
+    memory: `${spec.memoryMb ?? 256}Mi`, timeout: spec.timeoutSeconds ?? 60,
+    secrets: spec.secrets.map(key => ({ key, secret: key, version: '2' })),
+    event: spec.trigger === 'event', schedule: spec.schedule || null, private: spec.trigger !== 'callable', ...(event ? { eventTrigger: event } : {}), ...over,
+  };
+}
+// Production before stage R1: A and B at their denied starts and every function the manifest says exists.
+export function releaseFleet() {
+  const updates = Object.values(P.RELEASE_STAGES).flatMap(s => s.functions).filter(f => f.mode === 'update');
+  return [...defaultFleet().filter(f => ['sendMessage', 'generateSmartReplies'].includes(f.id)), ...updates.map(f => releaseCloudSpec(f))];
+}
+// What discovery reports for the release functions.
+export function releaseDiscovery() {
+  return Object.values(P.RELEASE_STAGES).flatMap(s => s.functions).map(spec => ({
+    id: spec.name, platform: 'gcfv2', region: { absent: true }, trigger: spec.trigger, unknownKeys: [],
+    options: { serviceAccountEmail: spec.serviceAccount, labels: {},
+      ...(spec.maxInstances === null ? {} : { maxInstances: spec.maxInstances }), ...(spec.memoryMb === null ? {} : { availableMemoryMb: spec.memoryMb }),
+      ...(spec.timeoutSeconds === null ? {} : { timeoutSeconds: spec.timeoutSeconds }),
+      ...(spec.secrets.length ? { secretEnvironmentVariables: spec.secrets.map(key => ({ key })) } : {}) },
+    ...(spec.event ? { event: { eventType: spec.event.eventType, retry: spec.event.retry,
+      eventFilters: Object.fromEntries(spec.event.filters.filter(f => !f.operator).map(f => [f.attribute, f.attribute === 'bucket' ? 'demo-bucket' : f.value])),
+      eventFilterPathPatterns: Object.fromEntries(spec.event.filters.filter(f => f.operator).map(f => [f.attribute, f.value])) } } : {}),
+    ...(spec.schedule ? { schedule: { schedule: spec.schedule.schedule, ...(spec.schedule.timeZone === null ? {} : { timeZone: spec.schedule.timeZone }) } } : {}),
+  }));
+}
+
 export function defaultFleetBaseline(fleet = defaultFleet(), { standalone = true } = {}) {
   return { schema: P.FLEET_SCHEMA, project: { id: PID, number: NUM }, regions: [P.REGION], cloudFunctions: fleet.map(f => fnFull(f.id, f.region)).sort(),
     cloudRunServices: [...new Set([...fleet.map(f => f.service || svcFull(f.id, f.region)), ...(standalone ? [svcFull('ssr-standalone')] : [])])].sort(),
@@ -284,6 +321,9 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
   const fns = new Map(); const svcs = new Map(); const revs = new Map(); const iams = new Map(); const builds = new Map(); const objects = new Map();
   const state = { mutations: 0, gets: 0, faults: {} };
   const ops = new Map(); let opSeq = 0;
+  const jobs = new Map();
+  const artifactRepo = { name: `projects/${PID}/locations/${P.REGION}/repositories/gcf-artifacts`, cleanupPolicies: { 'firebase-functions-cleanup': { id: 'firebase-functions-cleanup' } } };
+  const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   // A Cloud Functions operation on a function, as the v2 operations list returns it.
   const startOperation = (id, { verb = 'update' } = {}) => {
     const name = `projects/${PID}/locations/${P.REGION}/operations/operation-${Date.now()}-${++opSeq}`;
@@ -309,12 +349,13 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
     const object = `${f.id.toLowerCase()}/function-source.zip`;
     fns.set(`projects/${PID}/locations/${region}/functions/${f.id}`, {
       name: `projects/${PID}/locations/${region}/functions/${f.id}`, environment: 'GEN_2', state: 'ACTIVE', updateTime: '2026-12-01T00:00:00.000Z',
-      labels: { 'deployment-tool': 'cli-firebase', 'firebase-functions-hash': f.hash, ...(f.event ? {} : { 'deployment-callable': 'true' }) },
+      labels: { 'deployment-tool': 'cli-firebase', 'firebase-functions-hash': f.hash, ...(f.event || f.schedule ? {} : { 'deployment-callable': 'true' }) },
+      ...(f.eventTrigger ? { eventTrigger: clone(f.eventTrigger) } : {}),
       buildConfig: { runtime: 'nodejs22', entryPoint: f.id, build: putBuild(region),
         source: { storageSource: { bucket: `gcf-v2-sources-${NUM}-${region}`, object, generation } },
         sourceProvenance: { resolvedStorageSource: { bucket: `gcf-v2-sources-${NUM}-${region}`, object, generation } } },
       serviceConfig: { service: svc, revision: f.rev, uri: `https://${f.id.toLowerCase()}-x.a.run.app`, serviceAccountEmail: f.sa,
-        availableMemory: f.memory || '256Mi', availableCpu: '1', timeoutSeconds: 60, ...(f.max === null ? {} : { maxInstanceCount: f.max }),
+        availableMemory: f.memory || '256Mi', availableCpu: '1', timeoutSeconds: f.timeout || 60, ...(f.max === null ? {} : { maxInstanceCount: f.max }),
         maxInstanceRequestConcurrency: 80, ingressSettings: 'ALLOW_ALL', allTrafficOnLatestRevision: true,
         environmentVariables: { ...BASE_ENV, FIREBASE_CONFIG, GCLOUD_PROJECT: PID, LOG_EXECUTION_ID: 'true' },
         ...(f.secrets?.length ? { secretEnvironmentVariables: f.secrets.map(s => ({ projectId: PID, ...s })) } : {}) },
@@ -323,8 +364,12 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
       svcs.set(svc, { name: svc, generation: '4', observedGeneration: '4', uri: `https://${f.id.toLowerCase()}-x.a.run.app`, ingress: 'INGRESS_TRAFFIC_ALL',
         traffic: [{ type: LATEST, percent: 100 }], trafficStatuses: [{ type: LATEST, revision: f.rev, percent: 100 }],
         latestReadyRevision: `${svc}/revisions/${f.rev}`, terminalCondition: { type: 'Ready', state: 'CONDITION_SUCCEEDED' } });
-      iams.set(svc, { bindings: [{ role: 'roles/run.invoker', members: ['allUsers'] }], etag: 'BwX' });
+      iams.set(svc, { bindings: [{ role: 'roles/run.invoker', members: [f.private ? 'serviceAccount:trigger@example.invalid' : 'allUsers'] }], etag: 'BwX' });
       putRevision(svc, f.rev);
+    }
+    if (f.schedule && region === P.REGION) {
+      const name = scheduleJobName(f.id);
+      jobs.set(name, { name, schedule: f.schedule.schedule, timeZone: f.schedule.timeZone || 'UTC', state: 'ENABLED', httpTarget: { uri: `https://${f.id.toLowerCase()}-x.a.run.app` } });
     }
   };
   for (const f of fleet) addFunction(f);
@@ -337,12 +382,13 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
     iams.set(svc, { bindings: [{ role: 'roles/run.invoker', members: ['serviceAccount:ssr@example.invalid'] }] });
     putRevision(svc, 'ssr-standalone-00003-new'); putRevision(svc, 'ssr-standalone-00002-old');
   }
-  const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
   const get = async (url, { bytes } = {}) => {
     state.gets++;
     if (state.faults.get) { const f = state.faults.get(url); if (f) return f; }
     const u = new URL(url); const p = decodeURIComponent(u.pathname);
     if (u.host === 'cloudresourcemanager.googleapis.com') return { projectId: PID, projectNumber: NUM, lifecycleState: 'ACTIVE' };
+    if (u.host === 'cloudscheduler.googleapis.com') return { jobs: clone([...jobs.values()]) };
+    if (u.host === 'artifactregistry.googleapis.com') return clone(artifactRepo);
     if (u.host === 'cloudfunctions.googleapis.com') {
       if (p.endsWith(`/locations/${P.REGION}/operations`)) return { operations: clone([...ops.values()]) };
       if (p.endsWith('/locations/-/functions')) {
@@ -392,7 +438,7 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
   // A delayed write: the operation started earlier completes now and its change lands.
   const completeOperation = (id, { hash = 'c'.repeat(40), upload = Buffer.alloc(0) } = {}) => deploy(id, { hash, upload });
   const failOperation = (id, code = 9) => endOperation(id, code);
-  return { get, deploy, addFunction, state, fns, svcs, revs, iams, builds, objects, ops, startOperation, completeOperation, failOperation };
+  return { get, deploy, addFunction, state, fns, svcs, revs, iams, builds, objects, ops, jobs, artifactRepo, startOperation, completeOperation, failOperation };
 }
 
 // ── Independent artifact oracle and fake Firebase CLI ─────────────────────────────────────────────
@@ -425,9 +471,9 @@ export function storedZip(entries) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cd, end]);
 }
-export function oracleLabel(functionsDir, env) {
+export function oracleLabel(functionsDir, env, secretVersions = {}) {
   const sourceHash = sha1(walkUpload(functionsDir).map(([, b]) => sha1(b)).sort().join(''));
-  return sha1(sourceHash + sha1(JSON.stringify(env)) + sha1(JSON.stringify({})));
+  return sha1(sourceHash + sha1(JSON.stringify(env)) + sha1(JSON.stringify(secretVersions)));
 }
 export function parseDotenv(text) {
   const out = {};
@@ -445,11 +491,21 @@ export function fakeCli(cloud, behaviour = {}) {
     if (!behaviour.skipHook) try { await hook.check({ ...env, PROJECT_DIR: cwd, RESOURCE_DIR: join(cwd, 'functions'), GCLOUD_PROJECT: args[args.indexOf('--project') + 1] }); }
     catch { return { code: 1, signal: null }; }
     if (behaviour.afterHook) await behaviour.afterHook({ cwd });
-    const id = args[args.indexOf('--only') + 1].replace(/^functions:/, '');
+    const ids = args[args.indexOf('--only') + 1].split(',').map(x => x.replace(/^functions:/, ''));
     const fdir = join(cwd, 'functions');
     const env2 = { ...parseDotenv(readFileSync(join(fdir, `.env.${PID}`), 'utf8')), FIREBASE_CONFIG, GCLOUD_PROJECT: PID };
     const upload = behaviour.upload ? behaviour.upload(walkUpload(fdir)) : storedZip(walkUpload(fdir));
-    if (!behaviour.skipDeploy) cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2), upload });
+    if (!behaviour.skipDeploy) for (const id of behaviour.only ? behaviour.only(ids) : ids) {
+      let fn = cloud.fns.get(fnFull(id));
+      if (!fn) {
+        // What the real CLI does for a function that does not exist yet, from the source declaration.
+        cloud.addFunction(releaseCloudSpec(P.releaseSpec(id), { hash: 'a'.repeat(40), rev: `${id.toLowerCase()}-00000-new` }));
+        fn = cloud.fns.get(fnFull(id));
+      }
+      const secrets = fn.serviceConfig.secretEnvironmentVariables || [];
+      const versions = Object.fromEntries(secrets.filter(x => id !== 'generateSmartReplies').map(x => [x.secret, x.version]));
+      cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2, versions), upload, secrets: id === 'generateSmartReplies' ? [] : secrets });
+    }
     if (behaviour.result) return behaviour.result;
     return { code: 0, signal: null };
   };

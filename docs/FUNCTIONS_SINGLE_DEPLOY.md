@@ -1,4 +1,4 @@
-# Single-function Cloud Functions deployment
+# Guarded Cloud Functions deployment
 
 Status: **remediation candidate, not approved.** Production execution is disabled in code
 (`PRODUCTION_EXECUTION_ENABLED = false` in `scripts/ci/functions-deploy-policy.mjs`) until the
@@ -7,7 +7,7 @@ launcher at all**: there is no code path that starts the Firebase CLI against pr
 predeploy hook refuses every production session. Activation is a reviewed change that adds the
 launcher, never a flag flip. Nothing here lifts the backend deployment HOLD.
 
-Two operations exist, in this order only:
+Two single-function operations run first, in this order only, then the release stages R1 to R9 (below):
 
 | Operation | Function | What it may change | Prerequisites |
 |---|---|---|---|
@@ -19,11 +19,60 @@ at its recorded denied starting revision is the expected pending state after A. 
 invalidate A. Any other change to it, any other denied state, and any change anywhere else
 fails A.
 
+## Release stages (after A and B)
+
+The rest of the backend is deployed as bounded batches of at most ten named functions, by the same runner: the same
+sealed source, journal, founder decision, HOLD clause, predeploy session and after-read. The list is
+`scripts/ci/functions-deploy-release.json`, a controller file. It records, for each function, whether it is new, its
+trigger, runtime service account, limits, secrets, event path and retry, or schedule.
+`node scripts/ci/functions-deploy-release-manifest.mjs` checks it against `functions/index.js` (`--write` regenerates it).
+
+| Stage | Content | Needed for 1.0 |
+|---|---|---|
+| R1 | New callables: `openConversation`, `startRequest`, `submitReport`, `discoverPings` | Yes |
+| R2 | New record triggers: `recordConversationEvents`, `syncBlockAuthority`, `syncPublicProfile`, `screenClientReport`, `screenClientChat` | Yes |
+| R3 | New push triggers: `notifyNewMessage`, `pushHandoffProgress`, `pushHandoffNotice` | Yes |
+| R4 | Handoff chain: `completeHandoffSuccess` (new to production), `awardCrowns`, `updateTrustOnFeedback`, `cleanupAbandonedArrivedHandoffs` | Yes |
+| R5 | Changed: `deleteAccount`, `analyzeSign`, `adminUpdateReport`, `expireStaleWaitlistSignups`, `initUserPrivateAccount`, `notifyNearbyUsers`, `processScheduledClaims` | Yes |
+| R6 to R9 | The 40 functions whose code did not change, so production matches one commit | No |
+
+`sendMessage` and `generateSmartReplies` are never in a stage. `generateListingDescription` is left out: no screen
+reaches it.
+
+Each stage has its own plan (`function` is the exact comma-joined name list) and its own founder decision, whose HOLD
+statement quotes that list. Order is enforced: R1 needs a verified B, and each later stage needs the one before it,
+with those functions unchanged since the receipt. Index and rules deploys are not functions and stay outside the
+runner; follow the rollout runbook for where they fall.
+
+**Before** a stage writes: every existing target runs under the reviewed identity, limits, secrets, trigger and retry
+policy, with the dotenv env; every new one is absent; scheduled jobs exist and are enabled; the fleet (committed
+baseline plus what verified receipts created) matches production exactly.
+**After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger is
+not; hashes are the predicted labels; uploads equal the sealed manifest; no scheduler job or other service changed.
+Anything else is `failed` or `unresolved`, exactly as for A and B.
+
+**Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may retry the same stage;
+functions the failed attempt created are then accepted as present and are redeployed.
+
+**`--force`.** The pinned CLI refuses, non-interactively, to create a retried event function without it, so stages
+that do (R2, R3) add it. It also silences the CLI's other prompts, so the runner checks what they guard first: named
+functions only (nothing can be deleted), no trigger or runtime change, and an existing `gcf-artifacts` cleanup policy
+(otherwise the CLI would create one).
+
+**Not proven, and what a reviewer should test.** Multi-function behaviour of the real CLI was read from its source,
+not run against a project. Live trigger, scheduler and repository shapes are modelled from those sources and public
+API documents. A secret rotated since a function's last deploy makes that stage end `failed` after the write. A
+first-time Eventarc or invoker grant the deploying identity cannot make ends in a failed or partial deploy.
+
+**Founder evidence expires** (14 days by default, 30 at most), and every run re-verifies the source PR's evidence. Run
+the stages inside that window, or publish a new attestation for the same head first. The runner does not relax this.
+
 ## Components (one framework)
 
 | File | Role |
 |---|---|
 | `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `status`, `fleet`, `revoke`. A bare or invalid invocation prints usage and exits 2. Production `execute` refuses before reading any file or credential. |
+| `scripts/ci/functions-deploy-release.mjs`, `.json` | Release stages: the reviewed list and the multi-function before and after checks. |
 | `scripts/ci/functions-deploy-fleet.json` | The reviewed fleet baseline: every Cloud Function and every Cloud Run service, in every region, by canonical name. Read from verified main. |
 | `scripts/ci/functions-deploy-policy.mjs` | The reviewed A/B policy: project and number, region, denied hashes and revisions, source invariants, runtime, required tests, toolchain digests, environment allowlist and refused variables, and limits. |
 | `scripts/ci/functions-deploy-artifact.mjs` | Sealed manifest from main's Git blobs, the disposable workspace, the dependency check (every installed file byte-compared with the lockfile's own tarball, read from npm's content-addressed cache by the lockfile's sha512 and re-hashed), the CLI source hash and the upload-zip comparison. |

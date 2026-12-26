@@ -100,7 +100,8 @@ describe('GET-only transport', () => {
     expect(requests).toBe(0);
     await get('https://run.googleapis.com/v2/projects/x');
     expect(requests).toBe(1);
-    expect(ALLOWED_HOSTS).toEqual(['cloudfunctions.googleapis.com', 'run.googleapis.com', 'cloudresourcemanager.googleapis.com', 'cloudbuild.googleapis.com', 'storage.googleapis.com']);
+    // Release stages add two read-only hosts: scheduler jobs and the image repository's cleanup policy.
+    expect(ALLOWED_HOSTS).toEqual(['cloudfunctions.googleapis.com', 'run.googleapis.com', 'cloudresourcemanager.googleapis.com', 'cloudbuild.googleapis.com', 'storage.googleapis.com', 'cloudscheduler.googleapis.com', 'artifactregistry.googleapis.com']);
   });
   it('links an upload only through a successful build whose provenance is the uploaded object', async () => {
     const c = fakeCloud();

@@ -39,6 +39,8 @@ const walk = (obj, prefix) => {
         trigger: triggers.length === 1 ? triggers[0].replace(/Trigger$/, '') : { ambiguous: triggers },
         options: Object.fromEntries(OPTIONS.filter(k => Object.prototype.hasOwnProperty.call(e, k)).map(k => [k, raw(e[k])])),
         unknownKeys: Object.keys(e).filter(k => !known.has(k)).sort(),
+        ...(e.eventTrigger ? { event: raw(e.eventTrigger) } : {}),
+        ...(e.scheduleTrigger ? { schedule: raw(e.scheduleTrigger) } : {}),
       });
     } else if (typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype) {
       walk(value, id);
