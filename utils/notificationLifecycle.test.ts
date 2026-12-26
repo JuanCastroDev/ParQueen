@@ -122,3 +122,19 @@ describe('notification lifecycle ownership', () => {
     expect(onState).toHaveBeenLastCalledWith(null);
   });
 });
+
+describe('a phone that changed accounts', () => {
+  it('releases the previous account\'s token for a driver who has not turned alerts on', async () => {
+    const releaseForeignToken = vi.fn(async () => undefined);
+    const state = { capability: 'supported', permission: 'granted', registration: 'not_registered' } as const;
+    const lifecycle = createNotificationLifecycle({
+      inspect: vi.fn(async () => state),
+      refreshGranted: vi.fn(async () => state),
+      releaseForeignToken,
+      subscribeForeground: vi.fn(async () => () => {}),
+    }, { onState: vi.fn(), onPayload: vi.fn() });
+
+    await lifecycle.setUser({ uid: 'user-new', productPreferenceEnabled: null });
+    expect(releaseForeignToken).toHaveBeenCalledWith('user-new');
+  });
+});

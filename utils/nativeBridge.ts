@@ -56,8 +56,10 @@ export const getAppInfo = () => ask(async (): Promise<AppInfo> => {
  * iPhone only: deletes the Firebase push token, as unregister() already does on Android.
  * Unlike the questions above, this rejects when it fails.
  */
-export const resetIosPushToken = async (): Promise<void> => {
-  if (Capacitor.getPlatform() === 'ios') await DeviceSettings.resetPushToken();
+export const resetIosPushToken = async (): Promise<boolean> => {
+  if (Capacitor.getPlatform() !== 'ios') return false;
+  await DeviceSettings.resetPushToken();
+  return true;
 };
 
 /** Which known maps apps are installed, for the "Open in…" choices. */

@@ -263,6 +263,36 @@ describe('native Android notification registration', () => {
     expect(discardToken).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes another account\'s leftover token even when this driver never turns alerts on', async () => {
+    const discardToken = vi.fn(async () => true);
+    const plugin = makePlugin();
+    const { deps, local } = dependencies(plugin, { discardToken });
+    const service = createNativeNotificationRegistrationService(deps);
+
+    await service.releaseForeignToken('user-new');
+    local.set(FCM_OWNER_UID_KEY, 'user-new');
+    await service.releaseForeignToken('user-new');
+    expect(discardToken).not.toHaveBeenCalled();
+
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+    await service.releaseForeignToken('user-new');
+    expect(discardToken).toHaveBeenCalledTimes(1);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
+    expect(plugin.register).not.toHaveBeenCalled();
+    expect(plugin.unregister).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the delete fails', async () => { throw new Error('offline'); }],
+    ['the phone has no separate delete (Android)', async () => false],
+  ])('keeps the old owner on record when %s', async (_case, discard) => {
+    const { deps, local } = dependencies(makePlugin(), { discardToken: vi.fn(discard) });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+
+    await createNativeNotificationRegistrationService(deps).releaseForeignToken('user-new');
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+  });
+
   it('never logs the native FCM token', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);

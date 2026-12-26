@@ -42,8 +42,8 @@ export interface NativePushPlugin {
 
 export interface NativeNotificationRegistrationDependencies {
   plugin: NativePushPlugin;
-  /** Deletes this phone's push token where the plugin's unregister() keeps it (iPhone). */
-  discardToken?: () => Promise<void>;
+  /** Deletes this phone's push token where the plugin's unregister() keeps it (iPhone). true once deleted. */
+  discardToken?: () => Promise<unknown>;
   writePreferences: (uid: string, values: { fcmToken: string; notificationsEnabled?: true }) => Promise<void>;
   getLocal: (key: string) => string | null;
   setLocal: (key: string, value: string) => void;
@@ -152,11 +152,28 @@ export function createNativeNotificationRegistrationService(
     }
   };
 
+  let releasing: Promise<void> = Promise.resolve();
+
+  /** An account whose log out could not reach the server still holds this token: delete it, alerts on or not. */
+  const releaseForeignToken = (uid: string): Promise<void> => {
+    releasing = releasing.then(async () => {
+      try {
+        const owner = deps.getLocal(FCM_OWNER_UID_KEY);
+        if (owner === null || owner === uid) return;
+        if (await deps.discardToken?.() === true) deps.setLocal(FCM_OWNER_UID_KEY, uid);
+      } catch {
+        // The old owner stays on record, so the next start tries again.
+      }
+    });
+    return releasing;
+  };
+
   const register = async (
     uid: string,
     enablePreference: boolean,
   ): Promise<NotificationRuntimeState> => {
     try {
+      await releasing;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
       const ownerMismatch = storedOwnerUid !== null && storedOwnerUid !== uid;
       const legacyInstall = storedOwnerUid === null
@@ -247,6 +264,7 @@ export function createNativeNotificationRegistrationService(
     inspect,
     enable,
     refreshGranted,
+    releaseForeignToken,
     subscribeForeground,
     subscribeOpen,
     getVapidStatus: () => 'configured' as const,
