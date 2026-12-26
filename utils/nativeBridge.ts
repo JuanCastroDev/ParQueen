@@ -19,6 +19,7 @@ export interface MapApps { google: boolean; waze: boolean; apple: boolean }
 interface DeviceSettingsPlugin {
   openAppSettings(): Promise<void>;
   getMapApps(): Promise<MapApps>;
+  resetPushToken(): Promise<void>;
 }
 const DeviceSettings = registerPlugin<DeviceSettingsPlugin>('DeviceSettings');
 
@@ -50,6 +51,14 @@ export const getAppInfo = () => ask(async (): Promise<AppInfo> => {
   const { version, build } = await App.getInfo();
   return { version, build };
 });
+
+/**
+ * iPhone only: deletes the Firebase push token, as unregister() already does on Android.
+ * Unlike the questions above, this rejects when it fails.
+ */
+export const resetIosPushToken = async (): Promise<void> => {
+  if (Capacitor.getPlatform() === 'ios') await DeviceSettings.resetPushToken();
+};
 
 /** Which known maps apps are installed, for the "Open in…" choices. */
 export const getInstalledMapApps = () => ask(() => DeviceSettings.getMapApps());

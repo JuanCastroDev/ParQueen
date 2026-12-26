@@ -42,6 +42,8 @@ export interface NativePushPlugin {
 
 export interface NativeNotificationRegistrationDependencies {
   plugin: NativePushPlugin;
+  /** Deletes this phone's push token where the plugin's unregister() keeps it (iPhone). */
+  discardToken?: () => Promise<void>;
   writePreferences: (uid: string, values: { fcmToken: string; notificationsEnabled?: true }) => Promise<void>;
   getLocal: (key: string) => string | null;
   setLocal: (key: string, value: string) => void;
@@ -164,6 +166,13 @@ export function createNativeNotificationRegistrationService(
           await deps.plugin.unregister();
         } catch {
           // Continue; last-writer-wins still replaces the stored token.
+        }
+        try {
+          await deps.discardToken?.();
+        } catch (error) {
+          // The old token may still be on the other account's list: saving it for this driver
+          // would deliver that account's alerts here. Fail now; the next start tries again.
+          if (ownerMismatch) throw error;
         }
       }
 

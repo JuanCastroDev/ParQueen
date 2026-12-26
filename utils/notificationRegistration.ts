@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { registerPushDevice } from './pushDevice';
+import { resetIosPushToken } from './nativeBridge';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { doc, setDoc } from 'firebase/firestore';
 import { deleteToken, getToken, onMessage, type MessagePayload, type Messaging } from 'firebase/messaging';
@@ -229,6 +230,7 @@ export function createParQueenNotificationRegistration(
   if (path === 'native') {
     return createNativeNotificationRegistrationService({
       plugin: nativePlugin,
+      discardToken: resetIosPushToken,
       writePreferences: writeNotificationPreferences,
       ...browserLocalStorage,
     });

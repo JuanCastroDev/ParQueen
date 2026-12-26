@@ -28,6 +28,15 @@ describe('iOS push wiring', () => {
         expect(appDelegate).toContain('name: .capacitorDidFailToRegisterForRemoteNotifications, object: error');
     });
 
+    // Capacitor's unregister() keeps the Firebase token on iPhone (it deletes it on Android).
+    it('lets the app delete the Firebase token when another account takes over the phone', () => {
+        const plugin = read('ios/App/App/DeviceSettingsPlugin.swift');
+        expect(plugin).toContain('CAPPluginMethod(name: "resetPushToken"');
+        expect(plugin).toContain('Messaging.messaging().deleteToken');
+        expect(read('utils/nativeBridge.ts')).toContain('DeviceSettings.resetPushToken()');
+        expect(read('utils/notificationRegistration.ts')).toContain('discardToken: resetIosPushToken');
+    });
+
     it('clears the icon badge when the app is opened', () => {
         expect(read('ios/App/App/SceneDelegate.swift')).toContain('setBadgeCount(0)');
     });

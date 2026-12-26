@@ -1,8 +1,10 @@
 import Capacitor
+import FirebaseCore
+import FirebaseMessaging
 import UIKit
 
-/// Two narrow device questions with no input from the page: open ParQueen's own page in
-/// Settings, and report which of three known maps apps are installed.
+/// Narrow device requests with no input from the page: open ParQueen's own page in Settings,
+/// report which of three known maps apps are installed, and delete this phone's push token.
 @objc(DeviceSettingsPlugin)
 public class DeviceSettingsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "DeviceSettingsPlugin"
@@ -10,6 +12,7 @@ public class DeviceSettingsPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getMapApps", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "resetPushToken", returnType: CAPPluginReturnPromise),
     ]
 
     @objc func openAppSettings(_ call: CAPPluginCall) {
@@ -24,6 +27,22 @@ public class DeviceSettingsPlugin: CAPPlugin, CAPBridgedPlugin {
                 } else {
                     call.reject("Settings are not available.")
                 }
+            }
+        }
+    }
+
+    /// PushNotifications.unregister() leaves the Firebase token in place on iPhone. Deleting it gives the
+    /// next account on this phone a new one, so it cannot receive the previous account's alerts.
+    @objc func resetPushToken(_ call: CAPPluginCall) {
+        guard FirebaseApp.app() != nil else {
+            call.resolve()
+            return
+        }
+        Messaging.messaging().deleteToken { error in
+            if error != nil {
+                call.reject("Push token was not deleted.")
+            } else {
+                call.resolve()
             }
         }
     }

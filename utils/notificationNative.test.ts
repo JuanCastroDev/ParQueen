@@ -232,6 +232,37 @@ describe('native Android notification registration', () => {
     expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
   });
 
+  it('saves no token for a second account until the first account\'s token is deleted', async () => {
+    const plugin = makePlugin({
+      checkPermissions: vi.fn(async () => ({ receive: 'granted' })),
+    });
+    const discardToken = vi.fn(async (): Promise<void> => { throw new Error('offline'); });
+    const { deps, local } = dependencies(plugin, { discardToken });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const service = createNativeNotificationRegistrationService(deps);
+
+    await expect(service.refreshGranted('user-new', true)).resolves.toMatchObject({ registration: 'failed' });
+    expect(deps.writePreferences).not.toHaveBeenCalled();
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+
+    discardToken.mockImplementation(async () => undefined);
+    await expect(service.refreshGranted('user-new', true)).resolves.toMatchObject({ registration: 'registered' });
+    expect(discardToken.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(plugin.register).mock.invocationCallOrder[0]);
+    warn.mockRestore();
+  });
+
+  it('still registers a fresh install when the token delete fails', async () => {
+    const plugin = makePlugin({
+      checkPermissions: vi.fn(async () => ({ receive: 'granted' })),
+    });
+    const discardToken = vi.fn(async () => { throw new Error('nothing to delete'); });
+    const service = createNativeNotificationRegistrationService(dependencies(plugin, { discardToken }).deps);
+
+    await expect(service.enable('user-a')).resolves.toMatchObject({ registration: 'registered' });
+    expect(discardToken).toHaveBeenCalledTimes(1);
+  });
+
   it('never logs the native FCM token', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
