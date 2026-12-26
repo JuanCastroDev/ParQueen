@@ -149,7 +149,7 @@ describe('open scheduled Ping card transition', () => {
         expect(before).toContain('planea salir a las');
         expect(atBoundary).toContain('Disponible ahora');
         expect(atBoundary).not.toContain('planea salir a las');
-        expect(atBoundary).toContain('Reclamar este lugar');
+        expect(atBoundary).toContain('Solicitar este espacio');
     });
 
     it('preserves the committed scheduled-claim flow across departure', () => {

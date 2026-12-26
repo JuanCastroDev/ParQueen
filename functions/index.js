@@ -752,12 +752,12 @@ function localizeNotification(type, lang, params) {
   }
   if (type === 'auto_released_claimer') {
     return es
-      ? 'Tu reclamo fue liberado porque no confirmaste que ibas para allá.'
+      ? 'Tu solicitud fue liberada porque no confirmaste que ibas para allá.'
       : "Your claim was released because you didn't confirm you were heading over.";
   }
   if (type === 'auto_released_owner') {
     return es
-      ? 'Tu lugar está disponible de nuevo porque el reclamo venció.'
+      ? 'Tu lugar está disponible de nuevo porque la solicitud venció.'
       : 'Your spot is available again because the claim expired.';
   }
   return '';

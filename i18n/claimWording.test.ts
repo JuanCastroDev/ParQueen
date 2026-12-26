@@ -21,8 +21,13 @@ describe('claim wording', () => {
         expect(offending).toEqual([]);
     });
 
+    it('uses the request wording in Spanish, never the complaint-like “reclamo”', () => {
+        const all = [...Object.values(es), ...Object.values(PUSH_COPY).map(copy => copy.es)];
+        expect(all.filter(value => /reclam/i.test(value))).toEqual([]);
+    });
+
     it('labels the driver’s own claim the same way in both places it appears', () => {
         expect([en['map.pin_reserved'], en['finder.reserved_for_you']]).toEqual(['Your claim', 'Your claim']);
-        expect([es['map.pin_reserved'], es['finder.reserved_for_you']]).toEqual(['Tu reclamo', 'Tu reclamo']);
+        expect([es['map.pin_reserved'], es['finder.reserved_for_you']]).toEqual(['Tu solicitud', 'Tu solicitud']);
     });
 });
