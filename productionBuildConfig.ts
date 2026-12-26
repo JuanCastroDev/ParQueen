@@ -45,10 +45,26 @@ export function assertPostHogReleaseDisabled(env: ProductionBuildEnv): void {
   }
 }
 
+/**
+ * Development and QA switches must never reach a distributable bundle. Code that
+ * passes `import.meta.env` around makes Vite inline every VITE_ value, so even a
+ * switch that is ignored in production would ship inside it.
+ */
+export function assertNoTestSwitches(env: ProductionBuildEnv): void {
+  const set = [
+    env.VITE_QA_AUTH?.trim() === 'true' && 'VITE_QA_AUTH',
+    !isBlank(env.VITE_APPCHECK_DEBUG_TOKEN) && 'VITE_APPCHECK_DEBUG_TOKEN',
+    env.VITE_PARQUEEN_DEMO_FIREBASE?.trim() === 'local' && 'VITE_PARQUEEN_DEMO_FIREBASE',
+  ].filter(Boolean);
+  if (set.length === 0) return;
+  throw new Error(`[configuration] Unset ${set.join(', ')} before a production build.`);
+}
+
 export function applyProductionBuildConfigGuard(command: string, env: ProductionBuildEnv): void {
   if (command !== 'build') return;
   assertProductionBuildConfig(env);
   assertPostHogReleaseDisabled(env);
+  assertNoTestSwitches(env);
 }
 
 export function resolveViteEnvDir(
