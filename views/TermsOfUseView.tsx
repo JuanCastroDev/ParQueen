@@ -13,12 +13,13 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
     <article className="bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-3xl p-5 shadow-xl text-[var(--color-text-secondary)] text-sm leading-relaxed space-y-4">
       <p>
         <strong>Effective Date:</strong> May 11, 2026<br />
-        <strong>Last Updated:</strong> August 31, 2026
+        <strong>Last Updated:</strong> December 26, 2026
       </p>
 
       <section aria-labelledby="terms-acceptance">
-        <h2 id="terms-acceptance" className="text-base font-bold text-[var(--color-text)] mb-2">1. Acceptance of Terms</h2>
+        <h2 id="terms-acceptance" className="text-base font-bold text-[var(--color-text)] mb-2">1. Acceptance of Terms and Eligibility</h2>
         <p>By accessing or using ParQueen (the “Service”), you agree to these Terms of Use and acknowledge the Privacy Policy. If you do not agree, do not use the Service.</p>
+        <p className="mt-2">You must be at least 18 years old to create an account or use ParQueen. By creating an account or continuing to use the Service, you confirm that you are. This is your own declaration; ParQueen does not verify your age.</p>
       </section>
 
       <section aria-labelledby="terms-service">

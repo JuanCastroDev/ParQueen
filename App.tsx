@@ -124,6 +124,8 @@ import { ForegroundNotificationToast } from './components/ForegroundNotification
 import { AccessibleModal } from './components/AccessibleModal';
 import { AccountUnavailableNotice } from './components/AccountUnavailableNotice';
 import { LogoutSheet } from './components/LogoutSheet';
+import { AgeNotice } from './components/AgeNotice';
+import { confirmAge, hasConfirmedAge } from './utils/ageConfirmation';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
@@ -1009,6 +1011,7 @@ export default function App() {
 
   // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
   const [logoutAsked, setLogoutAsked] = useState(false);
+  const [, setAgeAnswered] = useState(false); // re-renders once the 18+ answer is stored
   const confirmLogout = async () => {
     await logoutUser();
     await forgetAllReminders();
@@ -1528,6 +1531,14 @@ export default function App() {
       )}
 
       {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
+
+      {user && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+        <AgeNotice
+          onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
+          onLogout={handleLogout}
+          onOpenTerms={() => setViewWithLegalReturn(AppView.TERMS_OF_USE)}
+        />
+      )}
 
       {titleUnlock && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--color-glass)] backdrop-blur-xl border border-yellow-500/30 rounded-2xl px-6 py-4 shadow-2xl text-center pointer-events-none">

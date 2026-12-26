@@ -44,6 +44,16 @@ describe('public legal copy', () => {
     expect(terms).not.toContain('Province');
   });
 
+  it('states the 18+ rule as a declaration, not as verified', () => {
+    const terms = renderedText(<TermsOfUseView onBack={vi.fn()} />);
+    const privacy = renderedText(<PrivacyPolicyView onBack={vi.fn()} />);
+
+    expect(terms).toContain('at least 18 years old');
+    expect(terms).toContain('does not verify your age');
+    expect(privacy).toContain('18 and older');
+    expect(privacy).toContain('we do not verify it');
+  });
+
   it('uses the public-facing ParQueen brand consistently', () => {
     const legalCopy = [
       renderedText(<PrivacyPolicyView onBack={vi.fn()} />),

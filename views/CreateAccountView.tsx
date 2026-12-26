@@ -4,6 +4,7 @@ import { t, useLang } from '../i18n';
 import { Shield, ChevronLeft } from 'lucide-react';
 import { SignupProgress } from '../components/SignupProgress';
 import { InlineLoader } from '../components/LoadingScreen';
+import { confirmAge } from '../utils/ageConfirmation';
 import { ONBOARDING_V2_ENABLED } from '../utils/onboardingFlags';
 import { CountrySelector } from '../components/CountrySelector';
 import {
@@ -108,6 +109,8 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
         setSending(true);
         try {
             const result = await startPhoneVerification(phoneE164, recaptchaRef, 'recaptcha-container');
+            // The notice under the button said that continuing confirms 18 or older.
+            confirmAge();
             onContinue(phoneE164, result);
             clearRecaptchaVerifier(recaptchaRef);
         } catch (e: any) {

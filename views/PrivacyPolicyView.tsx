@@ -13,7 +13,7 @@ export const PrivacyPolicyView = ({ onBack }: { onBack: () => void }) => (
     <article className="bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-3xl p-5 shadow-xl text-[var(--color-text-secondary)] text-sm leading-relaxed space-y-4">
       <p>
         <strong>Effective Date:</strong> May 11, 2026<br />
-        <strong>Last Updated:</strong> October 13, 2026
+        <strong>Last Updated:</strong> December 26, 2026
       </p>
 
       <section aria-labelledby="privacy-introduction">
@@ -78,8 +78,8 @@ export const PrivacyPolicyView = ({ onBack }: { onBack: () => void }) => (
       </section>
 
       <section aria-labelledby="privacy-children">
-        <h2 id="privacy-children" className="text-base font-bold text-[var(--color-text)] mb-2">7. Children</h2>
-        <p>ParQueen is not directed to children under 13. If you believe a child under 13 provided personal information, contact us so it can be reviewed and removed where required.</p>
+        <h2 id="privacy-children" className="text-base font-bold text-[var(--color-text)] mb-2">7. Age Requirement</h2>
+        <p>ParQueen is for people 18 and older and is not directed to children. We ask you to confirm your age when you continue; we do not verify it, and we do not ask for your date of birth or identity documents. That answer is stored on your phone. If you believe someone under 18, including a child under 13, has provided personal information, contact us so it can be reviewed and removed where required.</p>
       </section>
 
       <section aria-labelledby="privacy-changes">

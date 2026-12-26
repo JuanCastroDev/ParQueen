@@ -5,6 +5,11 @@ import es from './es';
 const legalSignupKeys = [
   'legal.signup_prefix',
   'legal.signup_between',
+  'age.title',
+  'age.body',
+  'age.under',
+  'age.confirm',
+  'age.logout',
   'legal.terms',
   'legal.privacy',
 ] as const;

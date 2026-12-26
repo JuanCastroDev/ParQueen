@@ -83,3 +83,14 @@ describe('CreateAccountView legal notice', () => {
     ]);
   });
 });
+
+describe('CreateAccountView age statement', () => {
+  it.each([['en', 'confirm you are 18 or older'], ['es', 'confirmas que tienes 18 años o más']] as const)('asks for 18 or older before the code is sent (%s)', (lang, words) => {
+    setLang(lang);
+    let renderer: TestRenderer.ReactTestRenderer;
+    act(() => {
+      renderer = TestRenderer.create(<CreateAccountView onContinue={vi.fn()} />);
+    });
+    expect(JSON.stringify(renderer!.toJSON())).toContain(words);
+  });
+});

@@ -26,6 +26,7 @@ export const LANG_KEY = 'parqueen_lang';
 export const LANG_EXPLICIT_KEY = 'parqueen_lang_explicit_v1'; // gitleaks:allow (storage key name)
 export const PUSH_DEVICE_ID_KEY = 'parqueen_push_device_id_v1';
 export const PUSH_PAUSED_KEY = 'parqueen_push_paused_v1';
+export const AGE_CONFIRMED_KEY = 'parqueen_age_18_confirmed_v1';
 export const AI_PHOTO_CONSENT_KEY_PREFIX = 'parqueen_ai_photo_consent_v1_'; // gitleaks:allow (storage key name)
 
 export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
@@ -39,6 +40,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   { key: 'parqueen_analytics_pending_optout_v1_', prefix: true, store: 'local', keepOn: LOGOUT_ONLY, why: 'an unsaved analytics opt-out must not be lost' },
 
   // Account-scoped or location-scoped: always removed.
+  { key: AGE_CONFIRMED_KEY, store: 'local', keepOn: NEVER, why: 'whoever signs in next confirms their own age' },
   { key: LANG_EXPLICIT_KEY, store: 'local', keepOn: NEVER, why: 'language choice waiting for an account' },
   { key: 'parqueen_onboarding_intent_v1', store: 'local', keepOn: NEVER, why: 'pending onboarding intention' },
   { key: 'locationAccessChoice', store: 'local', keepOn: NEVER, why: 'read again from the phone on the next start' },
