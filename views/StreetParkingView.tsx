@@ -13,7 +13,7 @@ import mapboxgl from 'mapbox-gl';
 import 'mapbox-gl/dist/mapbox-gl.css';
 import * as geofire from 'geofire-common';
 
-import { NYC_CENTER, clearRoute, drawRoute, getDistance } from './street-parking/utils';
+import { NYC_CENTER, centreOnFirstFix, clearRoute, drawRoute, getDistance } from './street-parking/utils';
 import { refreshRoute, restoreRoute } from './street-parking/routing';
 import { currentMapTheme, followAppTheme, mapStyleUrl } from './street-parking/mapPalette';
 import { usePingMarkers } from './street-parking/usePingMarkers';
@@ -1541,6 +1541,7 @@ export const MapView: React.FC<MapViewProps> = ({
         mapboxgl.accessToken = mapboxToken;
 
         let cancelled = false;
+        let hasFirstFix = false;
         let watchHandle: LocationWatchHandle | undefined;
         let ro: ResizeObserver | undefined;
         let stopFollowingTheme: (() => void) | undefined;
@@ -1632,10 +1633,13 @@ export const MapView: React.FC<MapViewProps> = ({
                         clearTimeout(fallbackTimer);
                         initMap(newLocation);
                     } else {
+                        if (!hasFirstFix) centreOnFirstFix(mapRef.current, newLocation);
                         if (activeRouteDestinationRef.current) {
                             refreshRoute(mapRef.current, newLocation, activeRouteDestinationRef.current);
                         }
                     }
+
+                    hasFirstFix = true;
 
                     try {
                         const newGeohash = geofire.geohashForLocation([latitude, longitude]);

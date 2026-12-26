@@ -2,6 +2,17 @@ import { PIN_PATH, PIN_VIEWBOX, PIN_VIEWBOX_WIDTH, parqueenMarkSvg, pinHeightFor
 
 export const NYC_CENTER: [number, number] = [-73.9712, 40.7831];
 
+type CameraTarget = { getCenter(): { lng: number; lat: number }; jumpTo(options: { center: [number, number] }): unknown };
+
+/**
+ * The map opens on NYC_CENTER when no fix arrives in time. Move it to the driver's first fix, unless
+ * something (a pan, a search, the saved spot) has already taken the camera elsewhere.
+ */
+export const centreOnFirstFix = (map: CameraTarget, location: [number, number]): void => {
+    const { lng, lat } = map.getCenter();
+    if (Math.abs(lng - NYC_CENTER[0]) < 1e-6 && Math.abs(lat - NYC_CENTER[1]) < 1e-6) map.jumpTo({ center: location });
+};
+
 const deg2rad = (deg: number) => deg * (Math.PI / 180);
 
 export const getDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
