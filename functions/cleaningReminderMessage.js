@@ -13,11 +13,10 @@ const LATE_REMINDER_LIMIT_MS = 30 * 60 * 1000;
  * measured now, never copied from the stored setting. Returns null when the
  * cleaning began too long ago for a reminder to be useful.
  */
-function cleaningReminderBody({ street, nextCleaningMs, nowMs, fallbackMinutes, lang }) {
+function cleaningReminderBody({ nextCleaningMs, nowMs, fallbackMinutes, lang }) {
   const es = lang === 'es';
-  const subject = es
-    ? (street ? `Limpieza de calle en ${street}` : 'Limpieza de calle')
-    : (street ? `Street cleaning on ${street}` : 'Street cleaning');
+  // No street name: the text shows on a locked screen (BC-10, no address by default).
+  const subject = es ? 'Limpieza de calle' : 'Street cleaning';
   const startsIn = (minutes) => (es
     ? `${subject} empieza en ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`
     : `${subject} starts in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`);

@@ -11,29 +11,29 @@ const body = (minutes, over = {}) => cleaningReminderBody({
 
 describe('cleaning reminder text', () => {
   it('states the time that is actually left', () => {
-    expect(body(60)).toBe('Street cleaning on Broadway starts in 60 minutes');
-    expect(body(47)).toBe('Street cleaning on Broadway starts in 47 minutes');
+    expect(body(60)).toBe('Street cleaning starts in 60 minutes');
+    expect(body(47)).toBe('Street cleaning starts in 47 minutes');
     expect(body(12, { street: null })).toBe('Street cleaning starts in 12 minutes');
-    expect(body(0.4)).toBe('Street cleaning on Broadway starts in 1 minute');
+    expect(body(0.4)).toBe('Street cleaning starts in 1 minute');
   });
 
   it('never says "starts in" once the posted start has passed, and stays silent when it is long past', () => {
-    expect(body(0)).toBe('Street cleaning on Broadway was scheduled to start already. Check posted signs');
+    expect(body(0)).toBe('Street cleaning was scheduled to start already. Check posted signs');
     expect(body(-29)).toContain('was scheduled to start already');
     expect(body(-30)).toBeNull();
     expect(body(-600)).toBeNull();
   });
 
   it('keeps the stored lead time for an older session with no cleaning time', () => {
-    expect(body(0, { nextCleaningMs: null })).toBe('Street cleaning on Broadway starts in 60 minutes');
+    expect(body(0, { nextCleaningMs: null })).toBe('Street cleaning starts in 60 minutes');
   });
 });
 
 describe('Spanish cleaning reminder', () => {
   it('translates the whole sentence and the title', () => {
-    expect(body(47, { lang: 'es' })).toBe('Limpieza de calle en Broadway empieza en 47 minutos');
+    expect(body(47, { lang: 'es' })).toBe('Limpieza de calle empieza en 47 minutos');
     expect(body(1, { lang: 'es', street: null })).toBe('Limpieza de calle empieza en 1 minuto');
-    expect(body(-5, { lang: 'es' })).toBe('Limpieza de calle en Broadway ya debía haber empezado. Revisa los letreros');
+    expect(body(-5, { lang: 'es' })).toBe('Limpieza de calle ya debía haber empezado. Revisa los letreros');
     expect(body(-30, { lang: 'es' })).toBeNull();
     expect(cleaningReminderTitle('es')).toBe('Mueve tu carro');
     expect(cleaningReminderTitle(undefined)).toBe('Move Your Car');
