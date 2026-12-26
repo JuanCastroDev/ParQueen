@@ -122,6 +122,7 @@ import { subscribeHiddenUserIds } from './utils/hiddenUsers';
 import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
+import { AccountUnavailableNotice } from './components/AccountUnavailableNotice';
 import { LogoutSheet } from './components/LogoutSheet';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
@@ -349,6 +350,7 @@ export default function App() {
   };
   const notificationIntentQueueRef = useRef<ReturnType<typeof createNotificationIntentQueue> | null>(null);
   const [titleUnlock, setTitleUnlock] = useState<string | null>(null);
+  const [accountUnavailable, setAccountUnavailable] = useState(false);
   const prevTitleRef = useRef<string | null>(null);
   const privateEmailRef = useRef<string | undefined>(undefined);
   const [deletePhase, setDeletePhase] = useState<'idle' | 'confirming' | 'deleting' | 'failed' | 'reauth_entering_phone' | 'reauth_verifying_otp'>('idle');
@@ -475,6 +477,7 @@ export default function App() {
             userDocRef,
             (userDoc) => {
               if (!generation.isCurrent()) return;
+              setAccountUnavailable(false);
               if (userDoc.exists()) {
                 const userData = userDoc.data();
                 // Prefer email from private subcollection; fall back to public doc for pre-migration accounts
@@ -498,7 +501,11 @@ export default function App() {
                 setUser(prev => projectPublicProfileSnapshot(prev, firebaseUser.uid, {}, {}));
               }
             },
-            (error) => reportBootstrapListenerError(error, 'auth_bootstrap_profile_listener'),
+            (error) => {
+              // A suspended account may not read its own profile.
+              if (generation.isCurrent() && (error as { code?: string })?.code === 'permission-denied') setAccountUnavailable(true);
+              reportBootstrapListenerError(error, 'auth_bootstrap_profile_listener');
+            },
           );
 
           // Listen for private account data (email) — owner-only subcollection
@@ -1519,6 +1526,8 @@ export default function App() {
           onDismiss={() => setPushToast(null)}
         />
       )}
+
+      {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
       {titleUnlock && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--color-glass)] backdrop-blur-xl border border-yellow-500/30 rounded-2xl px-6 py-4 shadow-2xl text-center pointer-events-none">
