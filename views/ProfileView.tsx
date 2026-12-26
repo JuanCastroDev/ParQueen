@@ -359,13 +359,13 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
                 <div className="flex items-end justify-between gap-3 mt-1">
                   <p className="flex items-center gap-1.5 min-w-0 text-[17px] font-extrabold leading-tight">
                     <CrownBadge tier={journey.tier} size={17} />
-                    <span className="truncate">{currentTitle}</span>
+                    <span className="min-w-0">{currentTitle}</span>
                   </p>
                   <div className="min-w-0 text-right">
                     <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[var(--color-text-secondary)]">{t('profile.next_label')}</p>
                     <p className="flex items-center justify-end gap-1.5 mt-0.5 text-[13.5px] font-semibold text-[var(--color-text-secondary)]">
                       <CrownBadge tier={journey.next.tier} size={13} />
-                      <span className="truncate">{titleText(journey.next.title)}</span>
+                      <span className="min-w-0">{titleText(journey.next.title)}</span>
                     </p>
                   </div>
                 </div>
@@ -393,7 +393,7 @@ export const ProfileView = ({ user, onBack, setView, unreadMessagesCount = 0, pe
               <>
                 <p className="flex items-center gap-1.5 mt-1 text-[17px] font-extrabold leading-tight">
                   <CrownBadge tier={journey.tier} size={17} />
-                  <span className="truncate">{currentTitle}</span>
+                  <span className="min-w-0">{currentTitle}</span>
                 </p>
                 <div
                   role="progressbar"

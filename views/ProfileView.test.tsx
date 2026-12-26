@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -703,4 +705,12 @@ describe('ProfileView — avatar moderation timeout matches the 120-second serve
             act(() => r.unmount());
         }
     });
+});
+
+describe('rank names', () => {
+  it('wrap on a narrow phone instead of being cut off (Spanish names are long)', () => {
+    const source = readFileSync(path.resolve(__dirname, 'ProfileView.tsx'), 'utf8');
+    expect(source).not.toContain('<span className="truncate">{currentTitle}</span>');
+    expect(source).not.toContain('<span className="truncate">{titleText(journey.next.title)}</span>');
+  });
 });
