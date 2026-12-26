@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { getStorage, ref, uploadBytes } from 'firebase/storage';
-import { doc, setDoc, serverTimestamp, onSnapshot, collection, query, where, orderBy, limit, getCountFromServer } from 'firebase/firestore';
+import { doc, setDoc, serverTimestamp, onSnapshot, collection, query, where, getCountFromServer } from 'firebase/firestore';
 import { createActivityFeed, ACTIVITY_LABEL_KEYS, type ActivityEvent } from '../utils/activityHistory';
 import { db } from '../firebase';
 import { ChevronLeft, ChevronRight, Camera, Clock, Info, Settings, Crown, MapPin, Handshake, ParkingSquare, Plus, AlertTriangle, History } from 'lucide-react';

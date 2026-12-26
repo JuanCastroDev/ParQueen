@@ -5,7 +5,7 @@
 // (firestore.rules.launch.test.ts).
 const { randomUUID } = require('node:crypto');
 const { getApps, initializeApp } = require('firebase-admin/app');
-const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
+const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const { screenClientChat } = require('./chatShellScreen');
 const { submitReportHandler } = require('./submitReport');
