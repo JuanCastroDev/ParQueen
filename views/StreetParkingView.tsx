@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { singleFlight } from '../utils/singleFlight';
 import { AppView } from '../types';
 import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { db } from '../firebase';
@@ -232,6 +233,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
 
     const [isPinging, setIsPinging] = useState(false);
+    const savingSpotRef = useRef(false);
     const [showPingConfirmation, setShowPingConfirmation] = useState(false);
     const [pingError, setPingError] = useState<string | null>(null);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -2271,7 +2273,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     onSaveError(error);
                 }
             } else {
-                void getCurrentPosition({ enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 })
+                await getCurrentPosition({ enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 })
                     .then(async (position) => {
                         const location: [number, number] = [position.coords.longitude, position.coords.latitude];
                         const geohash = geofire.geohashForLocation([location[1], location[0]]);
@@ -2315,6 +2317,8 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         }
     };
+
+    const savePing = (departureTime: Date | null) => singleFlight(savingSpotRef, () => handleSaveSpot(departureTime));
 
     // The claim bar: show the claim's own sheet again, with the driving route to it.
     const openMyClaim = (spotId: string) => {
@@ -2709,7 +2713,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     setSelectedItem(null);
                     isDepartureFlowRef.current = false; // session stays alive if they back out
                 }}
-                onSave={handleSaveSpot}
+                onSave={savePing}
                 spot={selectedItem}
                 spotAddress={spotAddress}
                 user={user}
