@@ -14,6 +14,13 @@ describe('iOS push wiring', () => {
         expect(project).toContain('productName = FirebaseMessaging;');
     });
 
+    it('defines every object in the project file exactly once', () => {
+        // A reused ID makes Xcode unable to open the project.
+        const ids = [...read('ios/App/App.xcodeproj/project.pbxproj').matchAll(/^\t\t([0-9A-F]{24}) \/\* .*? \*\/ = \{/gm)].map(match => match[1]);
+        expect(ids.length).toBeGreaterThan(30);
+        expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+    });
+
     it('gives the push plugin the FCM token and still gives phone sign-in the APNs token', () => {
         expect(appDelegate).toContain('setAPNSToken(deviceToken, type: .unknown)');
         expect(appDelegate).toContain('Messaging.messaging().apnsToken = deviceToken');
