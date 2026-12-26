@@ -152,7 +152,7 @@ export const NotificationsSettingsView: React.FC<NotificationsSettingsViewProps>
     };
 
     return (
-        <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] pt-4 pb-20 px-4">
+        <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] mobile-safe-top md:pt-4 pb-20 px-4">
             <div className="max-w-md mx-auto flex flex-col">
 
                 {/* Header */}

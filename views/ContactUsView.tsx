@@ -6,7 +6,7 @@ export const ContactUsView = ({ onBack }: { onBack: () => void }) => {
   useLang();
 
   return (
-    <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] pt-4 pb-20 px-4 max-w-md mx-auto">
+    <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] mobile-safe-top md:pt-4 pb-20 px-4 max-w-md mx-auto">
       {/* Header */}
       <div className="flex items-center gap-4 mb-6">
         <button onClick={onBack} aria-label={t('profile.back_aria')} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
