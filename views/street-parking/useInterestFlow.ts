@@ -193,16 +193,30 @@ export function useInterestFlow({
 
     // A claim that ended without the driver doing anything (P8).
     const [claimEnded, setClaimEnded] = useState<EndedClaim | null>(null);
-    const heldClaimRef = useRef<{ spotId: string; address: string; name?: string; releaseAtMs?: number } | null>(null);
+    const heldClaimRef = useRef<{ spotId: string; address: string; name?: string; releaseAtMs?: number; expiresAtMs?: number } | null>(null);
     useEffect(() => {
         const held = freeSpots.find((s: any) => s.interestedUserId === user?.id && s.status === 'interested') as any;
-        if (!held) return;
+        if (!held) {
+            // An immediate claim that runs out sends no notification: the spot just comes back as available.
+            const previous = heldClaimRef.current;
+            if (!previous?.expiresAtMs || Date.now() < previous.expiresAtMs
+                || !freeSpots.some((s: any) => s.id === previous.spotId && s.status === 'available')) return;
+            heldClaimRef.current = null;
+            setClaimEnded({ kind: 'expired', address: previous.address });
+            setTrackedItemId(null);
+            activeRouteDestinationRef.current = null;
+            if (mapRef.current) clearRoute(mapRef.current);
+            setSelectedItem(null);
+            return;
+        }
         setClaimEnded(null);
         heldClaimRef.current = {
             spotId: held.id,
             address: held.address || held.title || '',
             name: held.finderName,
             releaseAtMs: held.claimAutoReleaseAt?.toMillis?.(),
+            // A reservation that is not started is released by its own notification.
+            expiresAtMs: held.claimAutoReleaseAt ? undefined : held.interestExpiresAt?.toMillis?.(),
         };
     }, [freeSpots, user?.id]);
     const dismissClaimEnded = useCallback(() => setClaimEnded(null), []);
@@ -951,6 +965,8 @@ export function useInterestFlow({
     }, []);
 
     const handleCancelByClaimer = async (reason: string) => {
+        // Cancelling is the driver's own action, so no "your claim ended" notice follows it.
+        heldClaimRef.current = null;
         if (!user || !db || cancelingClaimRef.current || claimingRef.current || arrivingRef.current) return;
         const openAttempt = cancelAttemptRef.current;
         if (!openAttempt && !selectedItem?.id) return;

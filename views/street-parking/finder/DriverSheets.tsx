@@ -406,8 +406,9 @@ export function ReservedSpot({
 }
 
 export interface EndedClaim {
-    /** 'owner': the driver who shared it cancelled. 'released': a reservation was not started in time. */
-    kind: 'owner' | 'released';
+    /** 'owner': the driver who shared it cancelled. 'released': a reservation was not started in time.
+     * 'expired': the hold ran out. */
+    kind: 'owner' | 'released' | 'expired';
     address: string;
     name?: string | null;
     releaseAtMs?: number;
@@ -418,15 +419,17 @@ export function ClaimEnded({ ended, onDone }: { ended: EndedClaim; onDone: () =>
     useLang();
     const address = ended.address || ft('address_unknown');
     const owner = ended.kind === 'owner';
-    const Icon = owner ? XCircle : CheckCircle2;
+    const expired = ended.kind === 'expired';
+    const Icon = owner ? XCircle : expired ? Clock : CheckCircle2;
     return (
         <div className="pqf pqf-sheet">
             <div className="pqf-done" role="alert">
                 <span className="pqf-done-icon is-muted"><Icon size={30} aria-hidden="true" /></span>
-                <h2>{owner ? ft('end_owner_title', { name: driverNameOf(ended.name) }) : ft('end_released_title')}</h2>
+                <h2>{owner ? ft('end_owner_title', { name: driverNameOf(ended.name) }) : ft(expired ? 'end_expired_title' : 'end_released_title')}</h2>
                 <p>
                     {owner
                         ? ft('end_owner_body', { address })
+                        : expired ? ft('end_expired_body', { address })
                         : ft('end_released_body', { address, time: fmtTime(ended.releaseAtMs || Date.now()) })}
                 </p>
             </div>
