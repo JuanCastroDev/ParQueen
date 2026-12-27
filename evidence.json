@@ -1,0 +1,67 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "101011e7ba6f587fb65ec2b11342faf1ababf3b9",
+    "tree": "e54907a85ea72ef9a3867582dff2948e7ccd3974",
+    "base": "0aebfef70144a8440aaf65a5dbdbd413a02d202c",
+    "criticalPaths": [
+      "functions/adminReadViews.js",
+      "functions/blockAuthority.js",
+      "functions/chatShellScreen.js",
+      "functions/claimSpot.js",
+      "functions/cleaningReminderMessage.js",
+      "functions/clientStage.js",
+      "functions/conversations.js",
+      "functions/curbIntelligence/canonicalRuleSources.js",
+      "functions/curbIntelligence/upstreamCostGuard.js",
+      "functions/deletionMinimize.js",
+      "functions/deletionStatus.js",
+      "functions/discoverPings.js",
+      "functions/errorCodes.js",
+      "functions/handoffPush.js",
+      "functions/index.js",
+      "functions/messageModeration.js",
+      "functions/messagePush.js",
+      "functions/moderation.js",
+      "functions/mutualSuccessJoin.js",
+      "functions/notifyFanout.js",
+      "functions/privateRootFields.js",
+      "functions/publicProfile.js",
+      "functions/pushCopy.js",
+      "functions/pushDelivery.js",
+      "functions/pushTargets.js",
+      "functions/reportRetention.js",
+      "functions/submitReport.js",
+      "functions/test-fixtures/messageModerationCorpus.json"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-27T18:16:01.350Z",
+    "attestationId": "99e9e9be-7cbc-42a3-b58a-899e0d9add7f",
+    "expiresAt": "2027-01-10T18:16:01.350Z"
+  },
+  "signature": "t9mOoIoAsGKVMoFf8594LygP94hIbHdw3kh5YXk3HoFSfz3qO5foE8Hc/B4mlOs6X4EwEdPo/djNutKVUId7Bw=="
+}
