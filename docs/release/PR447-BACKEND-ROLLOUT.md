@@ -58,7 +58,9 @@ the other changed functions.
 1. `sendMessage`, verified on its own. **Always before `generateSmartReplies`.**
 2. `generateSmartReplies`.
 3. Indexes. Wait until the collection-group index on `private.blockedUsers` is built.
-4. Rules.
+4. Rules: the transition set, `firestore.rules`, named explicitly. Not `firestore.interim.rules`
+   (see below) and not yet the launch rules (step 10).
+   `firebase deploy --config firebase.json --only firestore:rules,storage --project parkqueen-46475363-ccf36`
 5. The new functions, then the other changed functions. `deleteAccount` must not go
    out before step 3 finishes: it would stop at the block lists (safely, retryable).
 6. `node scripts/retire-private-root-fields.js` (dry run), then `--apply`, then `--verify`.
@@ -71,6 +73,11 @@ the other changed functions.
 
 Steps 6 to 8 write live data and need separate approval. The two new scripts' command
 wrappers have never been run; their core functions are tested.
+
+`firestore.interim.rules`, selected only by `firebase.interim-rules.json`, is not part of this release.
+It was prepared (t721u, never published) to harden the ruleset deployed at the time for suspended and
+deleted accounts while old clients remained. The transition rules replace it. Its files and tests are
+kept as history; publishing it after step 4 would undo the new rules.
 
 ## Compatibility stages
 
@@ -93,6 +100,12 @@ Installed apps after release: the context line under a chat they start is remove
 messages when its Ping completes or ends (their generic send error); a direct report needs a chat both drivers
 share; a claimer can no longer push their own hold past the drive window or the
 promised time.
+
+Handoff notices: a client can now write only the leaving-now notice, in the wording installed builds
+send. Cancellation and success notices are written by the server. The delay notice is removed: no
+distributed build has a button for it. The cancel and success writes of older builds were checked in
+the emulator on 2026-12-26: they are refused the same way under `main`'s rules, so nothing that
+worked stops working.
 
 ### Evidence
 
