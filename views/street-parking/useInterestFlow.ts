@@ -34,6 +34,7 @@ import { ALREADY_CLAIMED_MESSAGE, markClaimArrived } from './activeIncomingClaim
 import { commitClaimToHeading } from './commitToHeading';
 import { reservedUntilMs } from './pingMarkerPlan';
 import { notifyOwnerLeaving, ownerLeaveNow, type OwnerLeaveNowResult } from './ownerLeaveNow';
+import { isRepeatLeavingNotice } from './leavingNotice';
 import { ft } from './finder/format';
 import type { EndedClaim } from './finder/DriverSheets';
 import { reportClaimFailure, reportClaimCancelFailure } from './claimFailureReporting';
@@ -193,7 +194,7 @@ export function useInterestFlow({
 
     // A claim that ended without the driver doing anything (P8).
     const [claimEnded, setClaimEnded] = useState<EndedClaim | null>(null);
-    const heldClaimRef = useRef<{ spotId: string; address: string; name?: string; releaseAtMs?: number; expiresAtMs?: number } | null>(null);
+    const heldClaimRef = useRef<{ spotId: string; address: string; name?: string; releaseAtMs?: number; expiresAtMs?: number; claimedAtMs?: number } | null>(null);
     useEffect(() => {
         const held = freeSpots.find((s: any) => s.interestedUserId === user?.id && s.status === 'interested') as any;
         if (!held) {
@@ -215,6 +216,7 @@ export function useInterestFlow({
             address: held.address || held.title || '',
             name: held.finderName,
             releaseAtMs: held.claimAutoReleaseAt?.toMillis?.(),
+            claimedAtMs: held.claimStartedAt?.toMillis?.(),
             // A reservation that is not started is released by its own notification.
             expiresAtMs: held.claimAutoReleaseAt ? undefined : held.interestExpiresAt?.toMillis?.(),
         };
@@ -234,6 +236,11 @@ export function useInterestFlow({
             snap.docChanges().forEach(change => {
                 if (change.type === 'added') {
                     const data = change.doc.data();
+                    if (data.type === 'owner_leaving_now' && isRepeatLeavingNotice(`${user.id}:${data.spotId}`,
+                        heldClaimRef.current?.spotId === data.spotId ? heldClaimRef.current?.claimedAtMs : undefined)) {
+                        deleteDoc(change.doc.ref).catch(() => {});
+                        return;
+                    }
                     const notifMeta: Record<string, { title: string; variant: 'success' | 'warning' | 'info' }> = {
                         cancelled: { title: t('claim_toast.spot_cancelled'), variant: 'warning' },
                         claimer_cancelled: { title: t('claim_toast.spot_available'), variant: 'success' },
@@ -1037,29 +1044,6 @@ export function useInterestFlow({
         }
     };
 
-    const handleDelayByFinder = async (extraMinutes = 3) => {
-        if (!selectedItem || !user || !db) return;
-        const newExpiry = Timestamp.fromMillis(Date.now() + extraMinutes * 60000);
-        await updateDoc(doc(db, 'spots', selectedItem.id), {
-            interestExpiresAt: newExpiry,
-        });
-        const interestedId = selectedItem.interestedUserId;
-        if (interestedId) {
-            await addDoc(collection(db, 'spotNotifications'), {
-                spotId: selectedItem.id,
-                senderId: user.id,
-                targetUserId: interestedId,
-                type: 'delayed',
-                message: 'Driver needs a few more minutes',
-                createdAt: Timestamp.now(),
-            });
-        }
-        setFinderToast(t('claim_toast.driver_notified'));
-        setFinderToastTitle(t('claim_toast.all_set'));
-        setFinderToastVariant('info');
-        setTimeout(() => setFinderToast(null), 3000);
-    };
-
     const handleArrival = async () => {
         if (!selectedItem || !user || !db || claimOrArriveInFlight()) return;
         arrivingRef.current = true;
@@ -1407,7 +1391,6 @@ export function useInterestFlow({
         cancelingClaim,
         claiming,
         arriving,
-        handleDelayByFinder,
         handleArrival,
         handleHandoffOutcome,
         handleFailureReason,

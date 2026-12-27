@@ -655,6 +655,8 @@ export default function App() {
           // deletePhase stays 'deleting' and the modal survives the Auth transition.
           clearReauthState();
           setDeletePhase('idle');
+          // Also reached when a session is revoked or expires, where no Log out ran.
+          void notificationRegistration.releaseSignedOut?.();
           setUser(null);
           if (!generation.isCurrent()) return;
           const hasSeen = !!localStorage.getItem('hasSeenOnboarding');

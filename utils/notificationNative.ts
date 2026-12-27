@@ -184,6 +184,12 @@ export function createNativeNotificationRegistrationService(
     if (await release.settle()) deps.setLocal(FCM_OWNER_UID_KEY, uid);
   };
 
+  /** No one is signed in. A token registered on this install must stop, however that session ended. */
+  const releaseSignedOut = async (): Promise<void> => {
+    if (deps.getLocal(FCM_OWNER_UID_KEY) === null) await release.settle();
+    else await release.release();
+  };
+
   const register = async (
     uid: string,
     enablePreference: boolean,
@@ -293,6 +299,7 @@ export function createNativeNotificationRegistrationService(
     enable,
     refreshGranted,
     releaseForeignToken,
+    releaseSignedOut,
     releaseDevicePush: release.release,
     finishRelease: async () => { await release.settle(); },
     subscribeForeground,

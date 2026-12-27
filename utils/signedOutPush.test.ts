@@ -30,11 +30,20 @@ const world = vi.hoisted(() => {
     /** Holds the token or the preference write back until released. */
     holdToken: null as null | Promise<void>,
     holdWrite: null as null | Promise<void>,
+    /** Token deletion answers late, or not at all while this is true. */
+    holdDelete: null as null | Promise<void>,
+    deleteFails: false,
   };
   const issue = () => { state.token = `token-${++state.issued}`; state.alive.add(state.token); };
   const drop = () => { if (state.token) state.alive.delete(state.token); state.token = null; };
   const requireNetwork = () => { if (!state.online) throw new Error('SERVICE_NOT_AVAILABLE'); };
-  return { state, issue, drop, requireNetwork };
+  const remove = async () => {
+    await state.holdDelete;
+    requireNetwork();
+    if (state.deleteFails) throw new Error('INTERNAL_SERVER_ERROR');
+    drop();
+  };
+  return { state, issue, drop, requireNetwork, remove };
 });
 
 vi.mock('../firebaseConfig', () => ({
@@ -89,8 +98,7 @@ vi.mock('firebase/messaging', () => ({
   },
   // The web SDK asks the server first and only then drops the subscription.
   deleteToken: async () => {
-    world.requireNetwork();
-    world.drop();
+    await world.remove();
     world.state.subscribed = false;
     return true;
   },
@@ -101,7 +109,7 @@ vi.mock('@capacitor/core', () => ({
     isNativePlatform: () => world.state.platform !== 'web',
   },
   registerPlugin: () => ({
-    resetPushToken: async () => { world.requireNetwork(); world.drop(); },
+    resetPushToken: () => world.remove(),
     setPushMuted: async ({ muted }: { muted: boolean }) => { world.state.muted = muted; },
   }),
 }));
@@ -179,7 +187,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(world.state, {
     online: true, unlink: 'ok', currentUser: null, token: null, issued: 0, apnsRegistered: false, muted: false,
-    subscribed: false, holdToken: null, holdWrite: null,
+    subscribed: false, holdToken: null, holdWrite: null, holdDelete: null, deleteFails: false,
   });
   world.state.docs.clear();
   world.state.local.clear();
@@ -295,6 +303,105 @@ describe.each<Platform>(['android', 'ios', 'web'])('%s: signed out after the ser
     await refresh;
     await settle();
 
+    expect(reaches('driver-a')).toBe(false);
+  });
+});
+
+describe.each<Platform>(['android', 'ios', 'web'])('%s: a session that ends without Log out', (platform) => {
+  beforeEach(() => { world.state.platform = platform; });
+
+  async function firstDriver() {
+    const app = await startApp();
+    await signIn(app, 'driver-a', true);
+    await settle();
+    expect(reaches('driver-a')).toBe(true);
+    return app;
+  }
+
+  // What App does once Firebase reports that no one is signed in.
+  async function sessionEnds(app: Awaited<ReturnType<typeof startApp>>) {
+    world.state.currentUser = null;
+    await app.service.releaseSignedOut();
+    await app.lifecycle.setUser(null);
+  }
+
+  it('stops alerts when the session is revoked while the app is open', async () => {
+    const app = await firstDriver();
+    await sessionEnds(app);
+    await settle();
+    expect(reaches('driver-a')).toBe(false);
+  });
+
+  it('stops alerts at the next start when the session ended while the app was closed', async () => {
+    await firstDriver();
+    const restarted = await startApp();
+    await sessionEnds(restarted);
+    await settle();
+    expect(reaches('driver-a')).toBe(false);
+  });
+
+  it('goes quiet with no network, and the next driver gets their own alerts after it returns', async () => {
+    const app = await firstDriver();
+    world.state.online = false;
+    await sessionEnds(app);
+    expect(reaches('driver-a')).toBe(false);
+
+    await networkReturns();
+    await signIn(app, 'driver-b', true);
+    await settle();
+    expect(reaches('driver-b')).toBe(true);
+    expect(reaches('driver-a')).toBe(false);
+  });
+
+  it('does nothing on a phone where no one registered', async () => {
+    const app = await startApp();
+    await sessionEnds(app);
+    await settle();
+    expect(world.state.issued).toBe(0);
+    expect(world.state.muted).toBe(false);
+  });
+
+  it('stays silent while the deletion has not answered, and a late answer does not undo the next driver', async () => {
+    const app = await firstDriver();
+    let answer!: () => void;
+    world.state.holdDelete = new Promise<void>(done => { answer = done; });
+    await logOut(app);
+    await settle(); // past the deletion timeout
+    expect(reaches('driver-a')).toBe(false);
+
+    world.state.holdDelete = null;
+    answer();
+    await settle();
+    await signIn(app, 'driver-b', true);
+    await settle();
+    expect(reaches('driver-b')).toBe(true);
+    expect(reaches('driver-a')).toBe(false);
+  });
+});
+
+// A browser drops its own subscription with no server call, so only a phone can be left holding the token.
+describe.each<Platform>(['android', 'ios'])('%s: the token cannot be deleted', (platform) => {
+  beforeEach(() => { world.state.platform = platform; });
+
+  it('keeps the old account silent, gives the next one nothing on its token, and recovers', async () => {
+    const app = await startApp();
+    await signIn(app, 'driver-a', true);
+    await settle();
+    const oldToken = world.state.token!;
+    world.state.deleteFails = true;
+
+    await logOut(app);
+    await settle();
+    await signIn(app, 'driver-b', true);
+    await settle();
+    expect(reaches('driver-a')).toBe(false);
+    expect(reaches('driver-b')).toBe(false);
+
+    world.state.deleteFails = false;
+    await app.lifecycle.setUser({ uid: 'driver-b', productPreferenceEnabled: true }); // next start or resume
+    await settle();
+    expect(world.state.alive.has(oldToken)).toBe(false);
+    expect(reaches('driver-b')).toBe(true);
     expect(reaches('driver-a')).toBe(false);
   });
 });

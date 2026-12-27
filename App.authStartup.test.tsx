@@ -37,6 +37,7 @@ const harness = vi.hoisted(() => {
     return unsubscribe;
   });
   const notificationEnable = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
+  const releaseSignedOut = vi.fn(async () => {});
   const renderedUsers: any[] = [];
   const renderedMapProps: any[] = [];
   const receiveAnalyticsConsentSnapshot = vi.fn();
@@ -83,6 +84,7 @@ const harness = vi.hoisted(() => {
     notificationRefreshGranted,
     notificationSubscribeForeground,
     notificationEnable,
+    releaseSignedOut,
     foregroundUnsubscribers,
     renderedUsers,
     renderedMapProps,
@@ -163,6 +165,7 @@ vi.mock('./utils/notificationRegistration', () => ({
     subscribeForeground: harness.notificationSubscribeForeground,
     subscribeOpen: vi.fn(async () => () => {}),
     enable: harness.notificationEnable,
+    releaseSignedOut: harness.releaseSignedOut,
   },
 }));
 
@@ -234,6 +237,7 @@ describe('auth startup watchdog', () => {
       harness.foregroundUnsubscribers.push(unsubscribe);
       return unsubscribe;
     });
+    harness.releaseSignedOut.mockClear();
     harness.notificationEnable.mockReset().mockResolvedValue({ capability: 'supported', permission: 'granted', registration: 'registered' });
     harness.renderedUsers.length = 0;
     harness.renderedMapProps.length = 0;
@@ -311,6 +315,18 @@ describe('auth startup watchdog', () => {
     expect(hasStartupError(renderer!)).toBe(false);
     expect(harness.captureClientException).not.toHaveBeenCalled();
     expect(treeText(renderer!)).toContain('Get Started');
+  });
+
+  // A revoked or expired session reaches App only as "no user": no Log out runs.
+  it('releases push when auth reports no one, and not before auth has answered', async () => {
+    await act(async () => { TestRenderer.create(<App />); });
+    expect(harness.releaseSignedOut).not.toHaveBeenCalled();
+
+    await act(async () => { await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) }); });
+    expect(harness.releaseSignedOut).not.toHaveBeenCalled();
+
+    await act(async () => { await harness.listeners[0](null); });
+    expect(harness.releaseSignedOut).toHaveBeenCalledTimes(1);
   });
 
   it('lets a late auth callback replace the startup error with normal logged-out routing', async () => {
