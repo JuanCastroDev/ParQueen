@@ -1,5 +1,5 @@
 import { auth, db } from './firebaseConfig';
-import { signOut, sendPasswordResetEmail as _sendPasswordResetEmail } from 'firebase/auth';
+import { signOut, sendPasswordResetEmail as _sendPasswordResetEmail, type User } from 'firebase/auth';
 import { doc, updateDoc, deleteField } from "firebase/firestore";
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { assertDeletionComplete, checkDeletionOutcome } from './utils/accountDeletionStatus';
@@ -71,9 +71,11 @@ export const sendPasswordResetEmail = (email: string) =>
 
 // Best-effort push removal before account deletion, while Auth is still valid.
 // Errors and slow connections are swallowed: deletion must not be blocked by a failed token unlink.
-export const unlinkFcmTokenBeforeDeletion = async (): Promise<void> => {
+// Only for the account being deleted: whoever else is signed in keeps their push.
+export const unlinkFcmTokenBeforeDeletion = async (accountUid: string): Promise<void> => {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  if (uid !== accountUid) return;
   await Promise.all([
     settlesInTime(unregisterPushDevice(uid)),
     settlesInTime(updateDoc(
@@ -84,33 +86,35 @@ export const unlinkFcmTokenBeforeDeletion = async (): Promise<void> => {
 };
 
 /**
- * Deletes the account on the server, then signs out. Throws unless the server says the deletion is complete,
- * so the driver stays signed in to an account that still exists.
+ * Deletes the named account on the server, then signs it out. Throws unless the server says the deletion is
+ * complete, so the driver stays signed in to an account that still exists.
  */
-export const deleteUser = async (): Promise<void> => {
-  if (!auth.currentUser) throw new Error("No user is currently signed in.");
+export const deleteUser = async (accountUid: string): Promise<void> => {
+  if (auth.currentUser?.uid !== accountUid) throw new Error('deletion_account_not_signed_in');
   const fn = httpsCallable(getFunctions(undefined, 'us-central1'), 'deleteAccount', { timeout: 300_000 });
-  assertDeletionComplete((await fn()).data);
-  await finishAccountDeletion();
+  // The request carries whoever is signed in when it leaves, so the server is told who it is for.
+  assertDeletionComplete((await fn({ expectedUid: accountUid })).data);
+  await finishAccountDeletion(accountUid);
 };
 
 /** After the server confirmed the deletion. The Auth account is gone, so a failed sign-out must not stop this. */
-export const finishAccountDeletion = async (): Promise<void> => {
-  const uid = auth.currentUser?.uid ?? null;
+export const finishAccountDeletion = async (accountUid: string): Promise<void> => {
+  const current = auth.currentUser?.uid;
+  // Another account signed in meanwhile: the session, and the push on this phone, are theirs now.
+  if (current && current !== accountUid) return;
   await signOut(auth).catch(() => {});
-  await runLogoutCleanups({ uid, event: 'deletion' });
+  await runLogoutCleanups({ uid: accountUid, event: 'deletion' });
 };
 
-/** Where an account deletion stands, for "Check again" after the answer was lost. */
-export const checkAccountDeletion = async () => {
-  const user = auth.currentUser;
-  if (!user) return 'complete' as const;
-  return checkDeletionOutcome({
-    reloadAccount: () => user.reload(),
-    readJob: async () => {
-      const { getDocFromServer } = await import('firebase/firestore');
-      const snap = await getDocFromServer(doc(db, 'accountDeletionJobs', user.uid));
-      return snap.exists() ? snap.data() : null;
-    },
-  });
-};
+/** Where the deletion of this account stands, for "Check again" after the answer was lost. */
+export const checkAccountDeletion = async (account: User) => checkDeletionOutcome({
+  // Asked of the account itself, whoever is signed in by now.
+  reloadAccount: () => account.reload(),
+  readJob: async () => {
+    // Only its owner can read the job, so from another session nothing is proven.
+    if (auth.currentUser?.uid !== account.uid) throw new Error('deletion_account_not_signed_in');
+    const { getDocFromServer } = await import('firebase/firestore');
+    const snap = await getDocFromServer(doc(db, 'accountDeletionJobs', account.uid));
+    return snap.exists() ? snap.data() : null;
+  },
+});

@@ -96,7 +96,7 @@ describe('FCM token logout and deletion cleanup', () => {
   it('account deletion unlinks the same private scalar token without blocking on failure', async () => {
     mocks.updateDoc.mockRejectedValue(new Error('offline'));
 
-    await expect(unlinkFcmTokenBeforeDeletion()).resolves.toBeUndefined();
+    await expect(unlinkFcmTokenBeforeDeletion('user-a')).resolves.toBeUndefined();
 
     expect(mocks.updateDoc).toHaveBeenCalledWith(
       { path: 'users/user-a/private/preferences' },

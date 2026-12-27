@@ -55,7 +55,7 @@ describe('phone-auth flow integration', () => {
     expect(reauthHelper).toContain('signInWithCustomToken');
     expect(authNullBranch).toContain('clearReauthState()');
     expect(successfulConfirmation).toContain('clearReauthState()');
-    expect(successfulConfirmation.indexOf('clearReauthState()')).toBeLessThan(successfulConfirmation.indexOf('await unlinkFcmTokenBeforeDeletion()'));
+    expect(successfulConfirmation.indexOf('clearReauthState()')).toBeLessThan(successfulConfirmation.indexOf('await unlinkFcmTokenBeforeDeletion('));
   });
 
   it('keeps all phone-auth flows on unique container IDs', () => {
@@ -140,8 +140,8 @@ describe('deletion reauth race / stale-flow source contracts (App.tsx, not mount
     const confirmIdx = verify.indexOf('await activeSession.confirm');
     const staleIdx = verify.indexOf('if (sessionGen !== reauthSessionGenRef.current) return', confirmIdx);
     const uidIdx = verify.indexOf('verifyUidUnchanged', confirmIdx);
-    const unlinkIdx = verify.indexOf('unlinkFcmTokenBeforeDeletion()', confirmIdx);
-    const deleteIdx = verify.indexOf('await deleteUser()', confirmIdx);
+    const unlinkIdx = verify.indexOf('await unlinkFcmTokenBeforeDeletion(', confirmIdx);
+    const deleteIdx = verify.indexOf('await deleteUser(', confirmIdx);
     expect(staleIdx).toBeGreaterThan(confirmIdx);
     expect(uidIdx).toBeGreaterThan(staleIdx);
     expect(unlinkIdx).toBeGreaterThan(staleIdx);

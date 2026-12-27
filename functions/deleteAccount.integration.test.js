@@ -193,6 +193,32 @@ function callDirect(uid, authTime) {
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
+describe('deleteAccount — the account the request names', () => {
+    const uid = 'expecteduid-signed-in';
+    afterEach(() => nukeTestData(uid));
+
+    it('deletes nothing when the request is signed in as another account', async () => {
+        const idToken = await signInUser(uid);
+
+        const body = await callDeleteAccount(idToken, { expectedUid: 'expecteduid-asked-for' });
+
+        expect(body.error).toMatchObject({ status: 'PERMISSION_DENIED', message: 'account_mismatch' });
+        expect(body.error.details).toBeUndefined();
+        expect((await db.doc(`accountDeletionJobs/${uid}`).get()).exists).toBe(false);
+        await expect(adminAuth.getUser(uid)).resolves.toMatchObject({ uid });
+    });
+
+    it('deletes the account when the request names it', async () => {
+        const idToken = await signInUser(uid);
+
+        const body = await callDeleteAccount(idToken, { expectedUid: uid });
+
+        expect(body.error).toBeUndefined();
+        await expect(adminAuth.getUser(uid)).rejects.toMatchObject({ code: 'auth/user-not-found' });
+    });
+});
+
+
 describe('deleteAccount — Functions emulator integration', () => {
     let uid;
 

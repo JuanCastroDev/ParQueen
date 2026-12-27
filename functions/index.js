@@ -3989,6 +3989,12 @@ async function deletionProgress(uid) {
 
 exports.deleteAccount = onCall({ region: 'us-central1', serviceAccount: 'parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com' }, async (request) => {
     const uid = request.auth?.uid;
+    // The app names the account the driver asked to delete. A request that arrives signed in as another one deletes
+    // nothing. Checked outside the try: that other account's progress says nothing about the one named.
+    const expectedUid = request.data?.expectedUid;
+    if (uid && expectedUid !== undefined && expectedUid !== uid) {
+        throw new HttpsError('permission-denied', 'account_mismatch');
+    }
     try {
         return await deleteAccountHandler(request);
     } catch (error) {

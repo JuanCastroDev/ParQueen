@@ -102,7 +102,7 @@ import {
 } from './utils/phoneReauth';
 import { maskPhoneNumber, verifyUidUnchanged } from './utils/reauthBeforeDelete';
 import { auth, db } from './firebaseConfig';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
@@ -368,6 +368,8 @@ export default function App() {
   const [reauthError, setReauthError] = useState('');
   const reauthRecaptchaRef = useRef<RecaptchaVerifier | null>(null);
   const reauthCooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The account the driver asked to delete. Set when the sheet opens: every step of the deletion, its
+  // reauthentication, its cleanup and its status checks acts for this account and no other.
   const originalUidRef = useRef<string | null>(null);
   const reauthSendingRef = useRef(false);
   const reauthVerifyingRef = useRef(false);
@@ -390,6 +392,14 @@ export default function App() {
     clearReauthState();
     setDeletePhase('idle');
   };
+
+  /** The account being deleted, only while it is still the one signed in. */
+  const deletionAccount = () => {
+    const current = auth.currentUser;
+    return current && current.uid === originalUidRef.current ? current : null;
+  };
+
+  const signedInAsSomeoneElse = (uid: string) => !!auth.currentUser && auth.currentUser.uid !== uid;
 
   useEffect(() => {
     let userProfileUnsubscribe = () => {};
@@ -424,6 +434,10 @@ export default function App() {
       if (!active) return;
       sawInitialAuthState = true;
       clearTimeout(initialStateTimer);
+      // A deletion belongs to the account that asked for it. Another sign-in closes it.
+      if (firebaseUser && originalUidRef.current && firebaseUser.uid !== originalUidRef.current) {
+        handleDeleteModalDismiss();
+      }
       // Messages F-06: no account's local copy, drafts or unsent text outlives its sign-out.
       clearMessageStores(firebaseUser?.uid ?? null);
       if (!active) return;
@@ -1023,23 +1037,31 @@ export default function App() {
   };
 
   const handleDeleteAccount = () => {
+    originalUidRef.current = auth.currentUser?.uid ?? null;
     setDeletionOutcome('not_started');
     setDeletePhase('confirming');
   };
 
   // The server confirmed a deletion whose first answer was lost or unfinished.
-  const completeConfirmedDeletion = async () => {
-    await finishAccountDeletion();
-    await forgetAllReminders();
-    clearLocalAccountState();
-    setDeletePhase('idle');
+  // Once another account is signed in, what is on this phone is theirs and stays.
+  const completeConfirmedDeletion = async (uid: string) => {
+    await finishAccountDeletion(uid);
+    if (!signedInAsSomeoneElse(uid)) await forgetAllReminders();
+    if (!signedInAsSomeoneElse(uid)) clearLocalAccountState();
+    if (originalUidRef.current === uid) setDeletePhase('idle');
   };
 
   // The request failed or its answer was lost. Say only what the server can confirm.
-  const handleDeletionFailure = async (error: unknown) => {
-    const outcome = deletionStatusFromError(error) ?? await checkAccountDeletion();
+  const handleDeletionFailure = async (error: unknown, account: User, sessionGen: number) => {
+    const outcome = deletionStatusFromError(error) ?? await checkAccountDeletion(account);
     if (outcome === 'complete') {
-      await completeConfirmedDeletion();
+      await completeConfirmedDeletion(account.uid);
+      return;
+    }
+    // The session ended or changed meanwhile: whoever is here now is told nothing about it.
+    if (sessionGen !== reauthSessionGenRef.current) return;
+    if (signedInAsSomeoneElse(account.uid)) {
+      handleDeleteModalDismiss();
       return;
     }
     setDeletionOutcome(outcome);
@@ -1048,10 +1070,15 @@ export default function App() {
 
   const handleCheckDeletion = async () => {
     if (deletePhase === 'deleting') return;
+    const account = deletionAccount();
+    if (!account) {
+      handleDeleteModalDismiss();
+      return;
+    }
     setCheckingDeletion(true);
     setDeletePhase('deleting');
     try {
-      await handleDeletionFailure(null);
+      await handleDeletionFailure(null, account, reauthSessionGenRef.current);
     } finally {
       setCheckingDeletion(false);
     }
@@ -1070,6 +1097,10 @@ export default function App() {
 
   const handleReauthSendOtp = async () => {
     if (reauthSendingRef.current) return;
+    if (!deletionAccount()) {
+      handleDeleteModalDismiss();
+      return;
+    }
     let currentUser;
     try {
       currentUser = requireAuthPhoneUser(auth);
@@ -1128,7 +1159,7 @@ export default function App() {
     reauthVerifyingRef.current = true;
     setDeletePhase('deleting');
     let codeAccepted = false;
-    let deletionRequested = false;
+    let requestedFor: User | null = null;
     try {
       await activeSession.confirm(reauthOtp);
       if (sessionGen !== reauthSessionGenRef.current) return;
@@ -1139,20 +1170,27 @@ export default function App() {
       // That clear is this attempt's own, so a later failure must still be shown.
       // Only a clear from elsewhere (the session ending) makes the attempt stale.
       sessionGen = reauthSessionGenRef.current;
-      await unlinkFcmTokenBeforeDeletion();
-      deletionRequested = true;
-      await deleteUser();
-      await forgetAllReminders();
-      clearLocalAccountState();
-      setDeletePhase('idle');
+      const account = auth.currentUser!;
+      await unlinkFcmTokenBeforeDeletion(originalUid);
+      if (sessionGen !== reauthSessionGenRef.current) return;
+      requestedFor = account;
+      await deleteUser(originalUid);
+      if (!signedInAsSomeoneElse(originalUid)) await forgetAllReminders();
+      if (!signedInAsSomeoneElse(originalUid)) clearLocalAccountState();
+      if (originalUidRef.current === originalUid) setDeletePhase('idle');
     } catch (e: any) {
+      // A request that was sent is followed up even if the session has ended since.
+      if (requestedFor) {
+        await handleDeletionFailure(e, requestedFor, sessionGen);
+        return;
+      }
       if (sessionGen !== reauthSessionGenRef.current) return;
       if (!codeAccepted) reportIosPhoneAuthConfirmFailure(e, 'deletion_reauth_confirm');
       if (e?.code === 'auth/account-switched' || e?.code === 'ios_phone_auth_uid_mismatch') {
         try { await signOut(auth); } catch {}
       }
       clearReauthState();
-      if (deletionRequested) await handleDeletionFailure(e);
+      if (codeAccepted && signedInAsSomeoneElse(originalUid)) setDeletePhase('idle');
       else setDeletePhase('failed');
     } finally {
       reauthVerifyingRef.current = false;
@@ -1161,6 +1199,10 @@ export default function App() {
 
   const handleReauthResend = async () => {
     if (reauthResendCooldown > 0 || reauthSendingRef.current) return;
+    if (!deletionAccount()) {
+      handleDeleteModalDismiss();
+      return;
+    }
     let currentUser;
     try {
       currentUser = requireAuthPhoneUser(auth);
@@ -1208,20 +1250,32 @@ export default function App() {
 
   const handleDeleteConfirm = async () => {
     if (deletePhase === 'deleting') return;
+    const account = deletionAccount();
+    if (!account) {
+      handleDeleteModalDismiss();
+      return;
+    }
+    const { uid } = account;
+    const sessionGen = reauthSessionGenRef.current;
     setDeletePhase('deleting');
     try {
-      await unlinkFcmTokenBeforeDeletion();
-      await deleteUser();
-      await forgetAllReminders();
-      clearLocalAccountState();
-      setDeletePhase('idle');
+      await unlinkFcmTokenBeforeDeletion(uid);
+      if (sessionGen !== reauthSessionGenRef.current) return;
+      if (!deletionAccount()) {
+        handleDeleteModalDismiss();
+        return;
+      }
+      await deleteUser(uid);
+      if (!signedInAsSomeoneElse(uid)) await forgetAllReminders();
+      if (!signedInAsSomeoneElse(uid)) clearLocalAccountState();
+      if (originalUidRef.current === uid) setDeletePhase('idle');
     } catch (error: any) {
       console.error("Failed to delete account:", error);
-      if (error?.code === 'functions/failed-precondition') {
-        originalUidRef.current = auth.currentUser?.uid ?? null;
-        setDeletePhase('reauth_entering_phone');
-      } else {
-        await handleDeletionFailure(error);
+      if (error?.code !== 'functions/failed-precondition') {
+        await handleDeletionFailure(error, account, sessionGen);
+      } else if (sessionGen === reauthSessionGenRef.current) {
+        if (deletionAccount()) setDeletePhase('reauth_entering_phone');
+        else handleDeleteModalDismiss();
       }
     }
   };

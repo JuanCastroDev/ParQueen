@@ -75,7 +75,7 @@ describe('deleteAccount flow — overlay lifecycle', () => {
     // on an already-deleted account. Verify logoutUser() does not appear after the
     // first await deleteUser() in the file (handleLogout, which is before deleteUser,
     // may still use it for the normal logout path).
-    const firstDeleteUserIdx = appTsx.indexOf('await deleteUser()');
+    const firstDeleteUserIdx = appTsx.indexOf('await deleteUser(');
     const logoutAfterDelete  = appTsx.indexOf('await logoutUser()', firstDeleteUserIdx);
     expect(logoutAfterDelete).toBe(-1);
   });
@@ -84,8 +84,8 @@ describe('deleteAccount flow — overlay lifecycle', () => {
     // assertDeletionComplete only rejects an answer that carries an unfinished `status`
     // (utils/accountDeletionStatus.test.ts), so { success: true } and { alreadyCompleted: true }
     // reach the same post-deletion cleanup path.
-    expect(dbTs).toContain('await fn()');
-    expect(dbTs).not.toContain('const result = await fn()');
+    expect(dbTs).toContain('await fn({ expectedUid: accountUid })');
+    expect(dbTs).not.toContain('const result = await fn(');
     expect(dbTs).not.toContain('alreadyCompleted');
   });
 
@@ -142,14 +142,14 @@ describe('deleteAccount flow — overlay lifecycle', () => {
 
   it('(DA-15) clearLocalAccountState is called after deleteUser in handleDeleteConfirm', () => {
     const confirmStart    = appTsx.indexOf('const handleDeleteConfirm');
-    const deleteUserIdx   = appTsx.indexOf('await deleteUser()', confirmStart);
+    const deleteUserIdx   = appTsx.indexOf('await deleteUser(', confirmStart);
     const clearLocalIdx   = appTsx.indexOf('clearLocalAccountState()', deleteUserIdx);
     expect(clearLocalIdx).toBeGreaterThan(deleteUserIdx);
   });
 
   it('(DA-16) clearLocalAccountState is called after deleteUser in handleReauthVerifyOtp', () => {
     const reauthStart   = appTsx.indexOf('const handleReauthVerifyOtp');
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', reauthStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', reauthStart);
     const clearLocalIdx = appTsx.indexOf('clearLocalAccountState()', deleteUserIdx);
     expect(clearLocalIdx).toBeGreaterThan(deleteUserIdx);
   });
@@ -158,16 +158,16 @@ describe('deleteAccount flow — overlay lifecycle', () => {
     // Token must be unlinked while auth.currentUser is still valid — before deleteUser()
     // calls signOut. This covers the pre-recursiveDelete server gap.
     const confirmStart = appTsx.indexOf('const handleDeleteConfirm');
-    const unlinkIdx    = appTsx.indexOf('unlinkFcmTokenBeforeDeletion()', confirmStart);
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', confirmStart);
+    const unlinkIdx    = appTsx.indexOf('await unlinkFcmTokenBeforeDeletion(', confirmStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', confirmStart);
     expect(unlinkIdx).toBeGreaterThan(confirmStart);
     expect(unlinkIdx).toBeLessThan(deleteUserIdx);
   });
 
   it('(DA-18) unlinkFcmTokenBeforeDeletion is called before deleteUser in handleReauthVerifyOtp', () => {
     const reauthStart   = appTsx.indexOf('const handleReauthVerifyOtp');
-    const unlinkIdx     = appTsx.indexOf('unlinkFcmTokenBeforeDeletion()', reauthStart);
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', reauthStart);
+    const unlinkIdx     = appTsx.indexOf('await unlinkFcmTokenBeforeDeletion(', reauthStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', reauthStart);
     expect(unlinkIdx).toBeGreaterThan(reauthStart);
     expect(unlinkIdx).toBeLessThan(deleteUserIdx);
   });
