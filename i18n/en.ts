@@ -414,9 +414,7 @@ const en: Record<string, string> = {
     'claim_toast.update': "Update",
     'claim_toast.confirmed': "Confirmed!",
     'claim_toast.heads_up': "Heads up",
-    'claim_toast.all_set': "All set",
     'claim_toast.claim_expiring': "Your claim expires in 2 minutes — still heading there?",
-    'claim_toast.driver_notified': "The other driver has been notified",
     // Bodies of server notices, by type: the stored sentence is English and can name a blocked driver.
     'claim_toast.body_cancelled': "The Ping you claimed is no longer available.",
     'claim_toast.body_claimer_cancelled': "The driver is no longer coming. Check your Ping.",
