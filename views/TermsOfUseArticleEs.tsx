@@ -20,7 +20,7 @@ export const TermsOfUseArticleEs = () => (
 
     <section aria-labelledby="terms-service">
       <h2 id="terms-service" className="text-base font-bold text-[var(--color-text)] mb-2">2. El Servicio</h2>
-      <p>ParQueen ofrece Pings comunitarios de estacionamiento en la calle, búsqueda de estacionamiento cercano, traspasos de lugares y mensajes, recordatorios e indicaciones de Mi carro, orientación sobre las reglas públicas de la calle, notificaciones opcionales e interpretación de letreros asistida por inteligencia artificial. Algunas entradas del mapa pueden describir anuncios de estacionamiento privado, pero ParQueen actualmente no procesa pagos de alquiler ni garantiza una reserva ni una transacción.</p>
+      <p>ParQueen ofrece Pings comunitarios de estacionamiento en la calle, búsqueda de estacionamiento cercano, traspasos de lugares y mensajes, recordatorios e indicaciones de Mi carro, orientación sobre las reglas públicas de la calle, notificaciones opcionales e interpretación de señales asistida por inteligencia artificial. Algunas entradas del mapa pueden describir anuncios de estacionamiento privado, pero ParQueen actualmente no procesa pagos de alquiler ni garantiza una reserva ni una transacción.</p>
     </section>
 
     <section aria-labelledby="terms-parking">
@@ -28,7 +28,7 @@ export const TermsOfUseArticleEs = () => (
       <ul className="list-disc pl-5 space-y-2">
         <li>Un Ping informa lo que otro usuario compartió. No reserva un espacio en la vía pública ni garantiza que el espacio siga libre cuando llegues.</li>
         <li>Street Intelligence, los horarios de limpieza, los datos del mapa, las notificaciones, las horas estimadas de llegada y las interpretaciones de la inteligencia artificial pueden estar incompletos, retrasados, desactualizados o equivocados.</li>
-        <li>Los letreros, las marcas en la acera, las restricciones temporales, las indicaciones de las autoridades y la ley vigente prevalecen. Eres responsable de comprobar que estacionar sea legal y seguro.</li>
+        <li>Las señales, las marcas en la acera, las restricciones temporales, las indicaciones de las autoridades y la ley vigente prevalecen. Eres responsable de comprobar que estacionar sea legal y seguro.</li>
         <li>ParQueen no es responsable de multas, remolques, cargos, daños, lesiones ni otras pérdidas causadas por confiar en información de estacionamiento comunitaria o calculada.</li>
       </ul>
     </section>
@@ -50,7 +50,7 @@ export const TermsOfUseArticleEs = () => (
 
     <section aria-labelledby="terms-ai">
       <h2 id="terms-ai" className="text-base font-bold text-[var(--color-text)] mb-2">6. Funciones asistidas por inteligencia artificial</h2>
-      <p>Las respuestas de la inteligencia artificial son orientativas, pueden estar incompletas o equivocadas y no son asesoramiento legal. Revisa siempre el letrero completo en persona y las restricciones a su alrededor.</p>
+      <p>Las respuestas de la inteligencia artificial son orientativas, pueden estar incompletas o equivocadas y no son asesoramiento legal. Revisa siempre la señal completa en persona y las restricciones a su alrededor.</p>
     </section>
 
     <section aria-labelledby="terms-listings">
