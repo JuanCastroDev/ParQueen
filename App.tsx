@@ -155,8 +155,9 @@ export default function App() {
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
   const [pendingSpotId, setPendingSpotId] = useState<string | null>(null);
   const [pendingMyCarOpen, setPendingMyCarOpen] = useState(false);
-  // Onboarding 2.0: whether Back on Create account returns to the completed story, and the one-shot map intention.
-  const [onboardingReturn, setOnboardingReturn] = useState<'story' | null>(null);
+  // Onboarding 2.0: where Back on the phone-number screen returns (the completed story, or the welcome when the driver
+  // said they already have an account), and the one-shot map intention.
+  const [onboardingReturn, setOnboardingReturn] = useState<'story' | 'account' | null>(null);
   // The branded hand-off from the story to Create account (one per Get Started, never replayed on return).
   const onboardingHandoff = useOnboardingHandoff();
   const [focusCreateAccount, setFocusCreateAccount] = useState(false);
@@ -242,7 +243,7 @@ export default function App() {
         const handoff = state.cancelHandoff();
         diag('back:handoff', { result: handoff });
         if (handoff === 'before-swap') return;
-        if (handoff === 'after-swap' && state.onboardingReturn === 'story') {
+        if (handoff === 'after-swap' && state.onboardingReturn !== null) {
           setCurrentView(AppView.ONBOARDING);
           return;
         }
@@ -259,7 +260,7 @@ export default function App() {
             currentView: state.currentView,
             vehicleOnboarding: state.vehicleOnboarding,
             locationAccess: state.locationAccess,
-            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
+            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn !== null,
             editProfileReturn: lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS,
             locationSettingsReturn: locationReturnRef.current,
           });
@@ -1382,7 +1383,7 @@ export default function App() {
               onboardingHandoff.start('fade', null, () => {
                 clearPendingIntent();
                 localStorage.setItem('hasSeenOnboarding', '1');
-                setOnboardingReturn(null);
+                setOnboardingReturn('account');
                 setCurrentView(AppView.CREATE_ACCOUNT);
                 setFocusCreateAccount(true);
               });
@@ -1397,12 +1398,14 @@ export default function App() {
       case AppView.CREATE_ACCOUNT:
         return <CreateAccountView
           onContinue={handleCreateAccount}
-          onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'story' ? () => setCurrentView(AppView.ONBOARDING) : undefined}
+          onBack={ONBOARDING_V2_ENABLED && onboardingReturn !== null ? () => setCurrentView(AppView.ONBOARDING) : undefined}
+          existingAccount={onboardingReturn === 'account'}
           onOpenLegal={document => setViewWithLegalReturn(legalViewFor(document))}
         />;
       case AppView.VERIFY_PHONE:
         return <VerifyPhoneView
           phone={phone}
+          existingAccount={onboardingReturn === 'account'}
           confirmationResult={confirmationResult!}
           onVerify={async () => {
             // Primary: look up by UID — all user docs use firebaseUser.uid as doc ID.

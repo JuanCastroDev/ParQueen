@@ -29,6 +29,8 @@ interface CreateAccountViewProps {
     onOpenLegal?: (document: PublicLegalDocument) => void;
     /** Onboarding 2.0: return to the intention choices (only passed when Create account was reached from them). */
     onBack?: () => void;
+    /** The driver said they already have an account: the same phone sign-in, worded as logging in. */
+    existingAccount?: boolean;
 }
 
 const NANP_PLACEHOLDERS: Partial<Record<string, string>> = {
@@ -49,7 +51,7 @@ function formatNANP(digits: string): string {
     return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
 }
 
-export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue, onOpenLegal, onBack }) => {
+export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue, onOpenLegal, onBack, existingAccount }) => {
     useLang();
     const [selectedCountry, setSelectedCountry] = useState<CountryCode>('US');
     const [nationalInput, setNationalInput] = useState('');
@@ -164,15 +166,19 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
                 ) : (
                     <div className="w-11 h-11" aria-hidden="true" />
                 )}
-                <span className="text-[12px] font-semibold text-[var(--color-text-secondary)] tracking-wide">
-                    {ONBOARDING_V2_ENABLED ? t('onboarding_v2.signup_step', { n: 1 }) : t('create_account.step')}
-                </span>
+                {!existingAccount && (
+                    <span className="text-[12px] font-semibold text-[var(--color-text-secondary)] tracking-wide">
+                        {ONBOARDING_V2_ENABLED ? t('onboarding_v2.signup_step', { n: 1 }) : t('create_account.step')}
+                    </span>
+                )}
             </div>
 
             {/* 4-segment progress */}
-            <div className="shrink-0">
-                <SignupProgress step={1} total={ONBOARDING_V2_ENABLED ? 3 : 4} />
-            </div>
+            {!existingAccount && (
+                <div className="shrink-0">
+                    <SignupProgress step={1} total={ONBOARDING_V2_ENABLED ? 3 : 4} />
+                </div>
+            )}
 
             {/* Content block — entrance animation. shrink-0 so the keyboard
                 cannot vertically crush the phone field or trust copy. */}
@@ -180,7 +186,7 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
 
                 {/* Eyebrow */}
                 <p className="text-[11px] font-bold tracking-[0.13em] text-[var(--color-accent)] uppercase mb-3 mt-2">
-                    {t('create_account.eyebrow')}
+                    {t(existingAccount ? 'auth.welcome_back' : 'create_account.eyebrow')}
                 </p>
 
                 {/* Headline */}
@@ -191,7 +197,7 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
 
                 {/* Supporting */}
                 <p className="text-[15px] text-[var(--color-text-secondary)] leading-relaxed mb-8">
-                    {t('create_account.supporting')}
+                    {t(existingAccount ? 'create_account.login_supporting' : 'create_account.supporting')}
                 </p>
 
                 {/* Phone input */}

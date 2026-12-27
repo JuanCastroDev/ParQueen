@@ -530,6 +530,7 @@ const en: Record<string, string> = {
     'create_account.eyebrow': 'CREATE YOUR ACCOUNT',
     'create_account.headline': "What's your number?",
     'create_account.supporting': "We'll send a one-time code to verify your account.",
+    'create_account.login_supporting': "We'll send a one-time code to log you in.",
     'create_account.label': 'Mobile number',
     'create_account.trust': 'We use your number to verify and secure your account.',
     'create_account.send': 'Send code',

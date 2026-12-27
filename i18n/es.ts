@@ -529,6 +529,7 @@ const es: Record<string, string> = {
     'create_account.eyebrow': 'CREA TU CUENTA',
     'create_account.headline': '¿Cuál es tu número?',
     'create_account.supporting': 'Te enviaremos un código de un solo uso para verificar tu cuenta.',
+    'create_account.login_supporting': 'Te enviaremos un código de un solo uso para iniciar sesión.',
     'create_account.label': 'Número de teléfono',
     'create_account.trust': 'Usamos tu número para verificar y proteger tu cuenta.',
     'create_account.send': 'Enviar código',

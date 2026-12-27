@@ -15,6 +15,8 @@ interface VerifyPhoneViewProps {
     confirmationResult: PhoneVerificationSession;
     onVerify: (confirmationResult: PhoneVerificationSession) => void;
     onEditNumber: () => void;
+    /** Logging in rather than signing up: no signup step count. */
+    existingAccount?: boolean;
 }
 
 /** Format seconds as m:ss for the resend countdown */
@@ -25,6 +27,7 @@ export const VerifyPhoneView: React.FC<VerifyPhoneViewProps> = ({
     confirmationResult: initialConfirmation,
     onVerify,
     onEditNumber,
+    existingAccount,
 }) => {
     useLang();
     const [code, setCode] = useState('');
@@ -151,15 +154,19 @@ export const VerifyPhoneView: React.FC<VerifyPhoneViewProps> = ({
             {/* Top nav row — matches Step 1 layout */}
             <div className="flex items-center justify-between mb-3 shrink-0">
                 <div className="w-11 h-11" aria-hidden="true" />
-                <span className="text-[12px] font-semibold text-[var(--color-text-secondary)] tracking-wide">
-                    {ONBOARDING_V2_ENABLED ? t('onboarding_v2.signup_step', { n: 2 }) : t('verify_phone.step')}
-                </span>
+                {!existingAccount && (
+                    <span className="text-[12px] font-semibold text-[var(--color-text-secondary)] tracking-wide">
+                        {ONBOARDING_V2_ENABLED ? t('onboarding_v2.signup_step', { n: 2 }) : t('verify_phone.step')}
+                    </span>
+                )}
             </div>
 
             {/* 4-segment progress */}
-            <div className="shrink-0">
-                <SignupProgress step={2} total={ONBOARDING_V2_ENABLED ? 3 : 4} />
-            </div>
+            {!existingAccount && (
+                <div className="shrink-0">
+                    <SignupProgress step={2} total={ONBOARDING_V2_ENABLED ? 3 : 4} />
+                </div>
+            )}
 
             {/* Content — entrance animation. shrink-0 so a short keyboard
                 viewport scrolls instead of crushing the OTP row. */}
