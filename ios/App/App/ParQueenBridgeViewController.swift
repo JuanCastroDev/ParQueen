@@ -5,5 +5,6 @@ class ParQueenBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(PhoneAuthPlugin())
         bridge?.registerPluginInstance(AppCheckBridgePlugin())
+        bridge?.registerPluginInstance(DeviceSettingsPlugin())
     }
 }

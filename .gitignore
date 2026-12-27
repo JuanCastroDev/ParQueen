@@ -91,3 +91,6 @@ functions/scripts/*.csv
 /test-results/
 /playwright-report/
 /blob-report/
+
+# Written at deploy time by scripts/release/launch-config.mjs --config.
+firebase.launch.json

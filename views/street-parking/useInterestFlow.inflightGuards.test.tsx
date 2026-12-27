@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { t } from '../../i18n';
 
 vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -240,7 +241,7 @@ describe('useInterestFlow in-flight claim and arrive guards', () => {
 
     await act(async () => { await getFlow().handleExpressInterest(5); });
     expect(getFlow().claiming).toBe(false);
-    expect(getFlow().interestError).toBe('unavailable');
+    expect(getFlow().interestError).toBe(t('finder.err_claim'));
 
     claimSpotCallable.mockResolvedValueOnce({
       outcome: 'claimed',

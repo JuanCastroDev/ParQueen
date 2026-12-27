@@ -12,13 +12,16 @@ const intents: Record<string, NotificationIntent> = {
 };
 
 describe('notification intent destination mapping', () => {
-  it('maps only the three launch destinations to existing App navigation actions', () => {
-    const actions = { openPing: vi.fn(), openMyCar: vi.fn(), openNotifications: vi.fn() };
+  it('maps only the four launch destinations to existing App navigation actions', () => {
+    const actions = { openPing: vi.fn(), openMyCar: vi.fn(), openMessages: vi.fn(), openNotifications: vi.fn() };
     executeNotificationIntent(intents.ping, actions);
     executeNotificationIntent(intents.my_car, actions);
     executeNotificationIntent(intents.notifications, actions);
     expect(actions.openPing).toHaveBeenCalledWith('spot_42');
     expect(actions.openMyCar).toHaveBeenCalledTimes(1);
+    expect(actions.openNotifications).toHaveBeenCalledTimes(1);
+    executeNotificationIntent({ version: 1, type: 'messages' }, actions);
+    expect(actions.openMessages).toHaveBeenCalledTimes(1);
     expect(actions.openNotifications).toHaveBeenCalledTimes(1);
   });
 });

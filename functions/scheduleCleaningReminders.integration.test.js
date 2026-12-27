@@ -298,7 +298,7 @@ describe('F7 / R3 — poison-doc isolation', () => {
 });
 
 describe('F7 — display text bounding', () => {
-    it('SCR-20: streetName is sanitized and truncated; reminderMinutesBefore is coerced', async () => {
+    it('SCR-20: streetName never reaches the push; reminderMinutesBefore is coerced', async () => {
         const a = uid('long');
         await seedOwner(a);
         await db.doc(`parkingSessions/${a}`).set(session(a, {
@@ -308,10 +308,8 @@ describe('F7 — display text bounding', () => {
         await run();
         expect(sent).toHaveLength(1);
         const body = sent[0].notification.body;
-        expect(body).not.toMatch(/[<>\n]/);
-        expect(body).toContain('starts in 60 minutes');
-        const street = body.replace(/^Street cleaning on /, '').replace(/ starts in 60 minutes$/, '');
-        expect(street.length).toBeLessThanOrEqual(80);
+        // Nothing from the saved street reaches the lock screen.
+        expect(body).toBe('Street cleaning starts in 60 minutes');
     });
 
     it('SCR-21: missing or non-string streetName falls back to a generic body', async () => {
@@ -320,6 +318,14 @@ describe('F7 — display text bounding', () => {
         await db.doc(`parkingSessions/${a}`).set(session(a, { streetName: { evil: true } }));
         await run();
         expect(sent[0].notification.body).toBe('Street cleaning starts in 60 minutes');
+    });
+
+    it('a Spanish account gets the title and body in Spanish', async () => {
+        const a = uid('es');
+        await db.doc(`users/${a}/private/preferences`).set({ fcmToken: `prefs-token-${a}`, lang: 'es' });
+        await db.doc(`parkingSessions/${a}`).set(session(a));
+        await run();
+        expect(sent[0].notification).toEqual({ title: 'Mueve tu carro', body: 'Limpieza de calle empieza en 60 minutos' });
     });
 
     it('SCR-22: sanitizer unit cases', () => {

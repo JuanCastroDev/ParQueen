@@ -873,7 +873,7 @@ jobs:
           expected = {
               "CFBundleIdentifier": "app.parqueen",
               "CFBundleShortVersionString": "1.0",
-              "CFBundleVersion": "14",
+              "CFBundleVersion": "15",
               "CFBundleDisplayName": "ParQueen",
           }
           failed = False

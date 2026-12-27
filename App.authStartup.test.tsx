@@ -37,6 +37,13 @@ const harness = vi.hoisted(() => {
     return unsubscribe;
   });
   const notificationEnable = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
+  const releaseSignedOut = vi.fn(async () => {});
+  const deleteUser = vi.fn();
+  const unlinkBeforeDeletion = vi.fn();
+  const checkAccountDeletion = vi.fn();
+  const startReauth = vi.fn();
+  const finishAccountDeletion = vi.fn(async () => {});
+  const settingsProps: any[] = [];
   const renderedUsers: any[] = [];
   const renderedMapProps: any[] = [];
   const receiveAnalyticsConsentSnapshot = vi.fn();
@@ -83,6 +90,13 @@ const harness = vi.hoisted(() => {
     notificationRefreshGranted,
     notificationSubscribeForeground,
     notificationEnable,
+    releaseSignedOut,
+    deleteUser,
+    unlinkBeforeDeletion,
+    checkAccountDeletion,
+    startReauth,
+    finishAccountDeletion,
+    settingsProps,
     foregroundUnsubscribers,
     renderedUsers,
     renderedMapProps,
@@ -163,10 +177,30 @@ vi.mock('./utils/notificationRegistration', () => ({
     subscribeForeground: harness.notificationSubscribeForeground,
     subscribeOpen: vi.fn(async () => () => {}),
     enable: harness.notificationEnable,
+    releaseSignedOut: harness.releaseSignedOut,
+  },
+}));
+vi.mock('./database', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  deleteUser: harness.deleteUser,
+  unlinkFcmTokenBeforeDeletion: harness.unlinkBeforeDeletion,
+  checkAccountDeletion: harness.checkAccountDeletion,
+  finishAccountDeletion: harness.finishAccountDeletion,
+}));
+vi.mock('./utils/phoneReauth', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  startPhoneReauthentication: harness.startReauth,
+}));
+vi.mock('./views/SettingsView', () => ({
+  SettingsView: (props: unknown) => {
+    harness.settingsProps.push(props);
+    return null;
   },
 }));
 
 import App from './App';
+import { auth } from './firebaseConfig';
+import { t } from './i18n';
 import { AUTH_INITIAL_STATE_TIMEOUT_MS } from './utils/authBootstrap';
 import { AppView } from './types';
 
@@ -234,6 +268,7 @@ describe('auth startup watchdog', () => {
       harness.foregroundUnsubscribers.push(unsubscribe);
       return unsubscribe;
     });
+    harness.releaseSignedOut.mockClear();
     harness.notificationEnable.mockReset().mockResolvedValue({ capability: 'supported', permission: 'granted', registration: 'registered' });
     harness.renderedUsers.length = 0;
     harness.renderedMapProps.length = 0;
@@ -311,6 +346,18 @@ describe('auth startup watchdog', () => {
     expect(hasStartupError(renderer!)).toBe(false);
     expect(harness.captureClientException).not.toHaveBeenCalled();
     expect(treeText(renderer!)).toContain('Get Started');
+  });
+
+  // A revoked or expired session reaches App only as "no user": no Log out runs.
+  it('releases push when auth reports no one, and not before auth has answered', async () => {
+    await act(async () => { TestRenderer.create(<App />); });
+    expect(harness.releaseSignedOut).not.toHaveBeenCalled();
+
+    await act(async () => { await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) }); });
+    expect(harness.releaseSignedOut).not.toHaveBeenCalled();
+
+    await act(async () => { await harness.listeners[0](null); });
+    expect(harness.releaseSignedOut).toHaveBeenCalledTimes(1);
   });
 
   it('lets a late auth callback replace the startup error with normal logged-out routing', async () => {
@@ -1029,3 +1076,349 @@ describe('opening a chat from a Ping', () => {
     });
   });
 });
+
+describe('account deletion after the phone code', () => {
+  const click = async (renderer: TestRenderer.ReactTestRenderer, label: string) => {
+    const button = renderer.root.findAll(node => node.type === 'button' && node.props.children === label);
+    expect(button, label).toHaveLength(1);
+    await act(async () => { await button[0].props.onClick(); });
+  };
+
+  // The first request is refused until the driver confirms the phone number again.
+  const openCodeEntry = async () => {
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/failed-precondition' });
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    await act(async () => {
+      await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+    });
+    await act(async () => {
+      harness.renderedMapProps[harness.renderedMapProps.length - 1].setView(AppView.SETTINGS);
+      await import('./views/SettingsView');
+      await Promise.resolve();
+    });
+    await act(async () => { harness.settingsProps[harness.settingsProps.length - 1].onDeleteAccount(); });
+    await click(renderer, t('settings.delete_account'));
+    await click(renderer, t('settings.delete_reauth_send_code'));
+    await act(async () => {
+      renderer.root.findByProps({ autoComplete: 'one-time-code' }).props.onChange({ target: { value: '123456' } });
+    });
+    return renderer;
+  };
+
+  beforeEach(() => {
+    harness.store.clear();
+    harness.store.set('locationAccessChoice', 'granted');
+    harness.listeners.length = 0;
+    harness.getDoc.mockReset().mockResolvedValue({ exists: () => true });
+    harness.signOut.mockClear();
+    harness.settingsProps.length = 0;
+    harness.renderedMapProps.length = 0;
+    harness.finishAccountDeletion.mockClear();
+    harness.localStorage.clear.mockClear();
+    harness.deleteUser.mockReset();
+    harness.unlinkBeforeDeletion.mockReset().mockResolvedValue(undefined);
+    harness.checkAccountDeletion.mockReset().mockResolvedValue('not_started');
+    harness.startReauth.mockReset().mockResolvedValue({ confirm: vi.fn(async () => {}) });
+    Object.assign(auth, { currentUser: { uid: 'user-a', phoneNumber: '+15555550100' } });
+  });
+
+  afterEach(() => {
+    delete (auth as { currentUser?: unknown }).currentUser;
+  });
+
+  it.each([
+    ['partial', 'settings.delete_partial'],
+    ['not_started', 'settings.delete_failed'],
+    ['unknown', 'settings.delete_unknown'],
+  ] as const)('reports a %s deletion instead of staying on Deleting', async (outcome, message) => {
+    const renderer = await openCodeEntry();
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/internal' });
+    harness.checkAccountDeletion.mockResolvedValue(outcome);
+
+    await click(renderer, t('settings.delete_reauth_verify'));
+
+    expect(harness.deleteUser).toHaveBeenCalledTimes(2);
+    expect(treeText(renderer)).toContain(t(message));
+    expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('reports a failed push unlink, without requesting the deletion', async () => {
+    const renderer = await openCodeEntry();
+    harness.unlinkBeforeDeletion.mockRejectedValueOnce(new Error('offline'));
+
+    await click(renderer, t('settings.delete_reauth_verify'));
+
+    expect(harness.deleteUser).toHaveBeenCalledTimes(1);
+    expect(treeText(renderer)).toContain(t('settings.delete_failed'));
+    expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('finishes on Retry after a deletion that stopped partway', async () => {
+    const renderer = await openCodeEntry();
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/internal' });
+    harness.checkAccountDeletion.mockResolvedValue('partial');
+    await click(renderer, t('settings.delete_reauth_verify'));
+
+    harness.deleteUser.mockResolvedValueOnce(undefined);
+    await click(renderer, t('settings.delete_retry'));
+
+    expect(harness.deleteUser).toHaveBeenCalledTimes(3);
+    expect(renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t('settings.delete_confirm_title') })).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  // The connection dropped mid-request: nothing is claimed until the server answers.
+  it('finishes on Check again when the lost request turns out to have completed', async () => {
+    const renderer = await openCodeEntry();
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/unavailable' });
+    harness.checkAccountDeletion.mockResolvedValueOnce('unknown').mockResolvedValueOnce('complete');
+    await click(renderer, t('settings.delete_reauth_verify'));
+    expect(treeText(renderer)).toContain(t('settings.delete_unknown'));
+    harness.store.set('pq_messages_v1_user-a', '{}');
+
+    await click(renderer, t('settings.delete_check_again'));
+
+    expect(harness.finishAccountDeletion).toHaveBeenCalledTimes(1);
+    expect(harness.localStorage.clear).toHaveBeenCalled();
+    expect(renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t('settings.delete_confirm_title') })).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('shows no late failure once the session has ended', async () => {
+    const renderer = await openCodeEntry();
+    let fail!: (reason: unknown) => void;
+    harness.deleteUser.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    // Not awaited: the request is still open when the session ends.
+    await act(async () => {
+      renderer.root.findAll(node => node.type === 'button' && node.props.children === t('settings.delete_reauth_verify'))[0].props.onClick();
+    });
+
+    await act(async () => { await harness.listeners[0](null); });
+    await act(async () => { fail({ code: 'functions/internal' }); await Promise.resolve(); });
+
+    // Unproven, so nothing is cleaned up and the signed-out screen is told nothing.
+    expect(harness.finishAccountDeletion).not.toHaveBeenCalled();
+    expect(treeText(renderer)).not.toContain(t('settings.delete_failed'));
+    expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+});
+
+// Deletion is for the account that asked for it, whoever is signed in by the time each step runs.
+describe('account deletion stays with the original account', () => {
+  const driverA = { uid: 'user-a', phoneNumber: '+15555550100' };
+  const driverB = { uid: 'user-b', phoneNumber: '+15555550199' };
+  const sheet = (renderer: TestRenderer.ReactTestRenderer) => (
+    renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t('settings.delete_confirm_title') })
+  );
+  const press = async (renderer: TestRenderer.ReactTestRenderer, label: string) => {
+    const button = renderer.root.findAll(node => node.type === 'button' && node.props.children === label);
+    expect(button, label).toHaveLength(1);
+    // Not awaited: some steps are left open while the session changes under them.
+    await act(async () => { void button[0].props.onClick(); });
+  };
+  const held = () => {
+    let settle!: { resolve: (value?: unknown) => void; reject: (reason: unknown) => void };
+    const promise = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    return { promise, ...settle };
+  };
+  const settle = async (work: () => void) => { await act(async () => { work(); await new Promise(r => setTimeout(r, 0)); }); };
+  // Another account takes over the session. `notified` is false while the app has not heard of it yet.
+  const switchToB = async (notified = true) => {
+    Object.assign(auth, { currentUser: driverB });
+    if (notified) {
+      await act(async () => {
+        await harness.listeners[0]({ uid: 'user-b', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+      });
+    }
+  };
+  const openSheet = async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    await act(async () => {
+      await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+    });
+    await act(async () => {
+      harness.renderedMapProps[harness.renderedMapProps.length - 1].setView(AppView.SETTINGS);
+      await import('./views/SettingsView');
+      await Promise.resolve();
+    });
+    await act(async () => { harness.settingsProps[harness.settingsProps.length - 1].onDeleteAccount(); });
+    return renderer;
+  };
+  const openPhoneStep = async () => {
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/failed-precondition' });
+    const renderer = await openSheet();
+    await press(renderer, t('settings.delete_account'));
+    return renderer;
+  };
+  const openCodeStep = async () => {
+    const renderer = await openPhoneStep();
+    await press(renderer, t('settings.delete_reauth_send_code'));
+    await act(async () => {
+      renderer.root.findByProps({ autoComplete: 'one-time-code' }).props.onChange({ target: { value: '123456' } });
+    });
+    return renderer;
+  };
+  // What driver B has on this phone.
+  const keepsB = () => {
+    expect(harness.localStorage.clear).not.toHaveBeenCalled();
+    expect(harness.store.get('pq_saved_spot')).toBe('driver-b');
+    expect(harness.signOut).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    harness.store.clear();
+    harness.store.set('locationAccessChoice', 'granted');
+    harness.listeners.length = 0;
+    harness.getDoc.mockReset().mockResolvedValue({ exists: () => true });
+    harness.settingsProps.length = 0;
+    harness.renderedMapProps.length = 0;
+    harness.signOut.mockClear();
+    harness.localStorage.clear.mockClear();
+    harness.finishAccountDeletion.mockReset().mockResolvedValue(undefined);
+    harness.deleteUser.mockReset().mockResolvedValue(undefined);
+    harness.unlinkBeforeDeletion.mockReset().mockResolvedValue(undefined);
+    harness.checkAccountDeletion.mockReset().mockResolvedValue('not_started');
+    harness.startReauth.mockReset().mockResolvedValue({ confirm: vi.fn(async () => {}) });
+    Object.assign(auth, { currentUser: driverA });
+  });
+
+  afterEach(() => {
+    delete (auth as { currentUser?: unknown }).currentUser;
+  });
+
+  it.each([[true], [false]])('does not delete the account that signed in over the confirmation (heard: %s)', async (heard) => {
+    const renderer = await openSheet();
+    await switchToB(heard);
+    if (sheet(renderer).length) await press(renderer, t('settings.delete_account'));
+
+    expect(harness.unlinkBeforeDeletion).not.toHaveBeenCalled();
+    expect(harness.deleteUser).not.toHaveBeenCalled();
+    expect(sheet(renderer)).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('asks the server to delete the account it was asked for, by name', async () => {
+    const renderer = await openSheet();
+    await press(renderer, t('settings.delete_account'));
+    await settle(() => {});
+
+    expect(harness.unlinkBeforeDeletion).toHaveBeenCalledWith('user-a');
+    expect(harness.deleteUser).toHaveBeenCalledWith('user-a');
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([[true], [false]])('requests no deletion once the session changes during push removal (heard: %s)', async (heard) => {
+    const unlink = held();
+    harness.unlinkBeforeDeletion.mockReturnValueOnce(unlink.promise);
+    const renderer = await openSheet();
+    await press(renderer, t('settings.delete_account'));
+    await switchToB(heard);
+    harness.store.set('pq_saved_spot', 'driver-b');
+    harness.deleteUser.mockRejectedValue(new Error('deletion_account_not_signed_in'));
+    await settle(() => unlink.resolve());
+
+    for (const [uid] of harness.deleteUser.mock.calls) expect(uid).toBe('user-a');
+    expect(sheet(renderer)).toHaveLength(0);
+    keepsB();
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('does not text a code to the account that signed in over the phone step', async () => {
+    const renderer = await openPhoneStep();
+    await switchToB(false);
+    await press(renderer, t('settings.delete_reauth_send_code'));
+
+    expect(harness.startReauth).not.toHaveBeenCalled();
+    expect(sheet(renderer)).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('leaves the new account alone when the session changes after the code was accepted', async () => {
+    const unlink = held();
+    const renderer = await openCodeStep();
+    harness.unlinkBeforeDeletion.mockReturnValueOnce(unlink.promise);
+    await press(renderer, t('settings.delete_reauth_verify'));
+    await switchToB(false);
+    harness.store.set('pq_saved_spot', 'driver-b');
+    harness.deleteUser.mockRejectedValue(new Error('deletion_account_not_signed_in'));
+    await settle(() => unlink.resolve());
+
+    for (const [uid] of harness.deleteUser.mock.calls) expect(uid).toBe('user-a');
+    expect(sheet(renderer)).toHaveLength(0);
+    keepsB();
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([[true], [false]])('does not retry a stopped deletion on another account (heard: %s)', async (heard) => {
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/internal' });
+    harness.checkAccountDeletion.mockResolvedValue('partial');
+    const renderer = await openSheet();
+    await press(renderer, t('settings.delete_account'));
+    await settle(() => {});
+    await switchToB(heard);
+    if (sheet(renderer).length) await press(renderer, t('settings.delete_retry'));
+
+    expect(harness.deleteUser).toHaveBeenCalledTimes(1);
+    expect(sheet(renderer)).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([[true], [false]])('keeps the new account\'s phone data when the old deletion succeeds late (heard: %s)', async (heard) => {
+    const request = held();
+    harness.deleteUser.mockReturnValueOnce(request.promise);
+    const renderer = await openSheet();
+    await press(renderer, t('settings.delete_account'));
+    await switchToB(heard);
+    harness.store.set('pq_saved_spot', 'driver-b');
+    await settle(() => request.resolve());
+
+    expect(sheet(renderer)).toHaveLength(0);
+    keepsB();
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([['complete'], ['not_started'], ['unknown']] as const)(
+    'checks the original account, and shows the new one nothing, when the answer is %s',
+    async (outcome) => {
+      const request = held();
+      harness.deleteUser.mockReturnValueOnce(request.promise);
+      harness.checkAccountDeletion.mockResolvedValue(outcome);
+      const renderer = await openSheet();
+      await press(renderer, t('settings.delete_account'));
+      await switchToB();
+      harness.store.set('pq_saved_spot', 'driver-b');
+      await settle(() => request.reject({ code: 'functions/unavailable' }));
+
+      expect(harness.checkAccountDeletion).toHaveBeenCalledWith(driverA);
+      expect(sheet(renderer)).toHaveLength(0);
+      if (outcome === 'complete') expect(harness.finishAccountDeletion).toHaveBeenCalledWith('user-a');
+      keepsB();
+      await act(async () => { renderer.unmount(); });
+    },
+  );
+
+  // The server removed the account, the answer was lost and Firebase signed the phone out by itself.
+  it('cleans up a deletion proven complete after its own session ended', async () => {
+    const request = held();
+    const renderer = await openCodeStep();
+    harness.deleteUser.mockReturnValueOnce(request.promise);
+    harness.checkAccountDeletion.mockResolvedValue('complete');
+    await press(renderer, t('settings.delete_reauth_verify'));
+    Object.assign(auth, { currentUser: null });
+    await act(async () => { await harness.listeners[0](null); });
+    harness.store.set('pq_saved_spot', 'driver-a');
+    await settle(() => request.reject({ code: 'functions/internal' }));
+
+    expect(harness.checkAccountDeletion).toHaveBeenCalledWith(driverA);
+    expect(harness.finishAccountDeletion).toHaveBeenCalledWith('user-a');
+    expect(harness.localStorage.clear).toHaveBeenCalled();
+    expect(sheet(renderer)).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+});
+

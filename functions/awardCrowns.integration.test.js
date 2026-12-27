@@ -126,6 +126,7 @@ describe('awardCrowns idempotency contract', () => {
             db.doc(`spots/${seeded.spotId}`).get(),
         ]);
         expect(driverSnap.data().crowns).toBe(1);
+        expect(driverSnap.data().impactStats).toEqual({ spotsFound: 1 });
         expect(driverSnap.data().title).toBe('Newcomer');
         expect(finderSnap.data().crowns).toBe(2);
         expect(finderSnap.data().title).toBe('Newcomer');
@@ -157,6 +158,7 @@ describe('awardCrowns idempotency contract', () => {
             db.doc(`users/${finderId}`).get(),
         ]);
         expect(driverSnap.data().crowns).toBe(1);
+        expect(driverSnap.data().impactStats).toEqual({ spotsFound: 1 });
         expect(finderSnap.data().crowns).toBe(2);
         expect(finderSnap.data().trustStats.handoffsCompleted).toBe(1);
 
@@ -177,6 +179,7 @@ describe('awardCrowns idempotency contract', () => {
             db.doc(`users/${finderId}`).get(),
         ]);
         expect(driverSnap.data().crowns).toBe(1);
+        expect(driverSnap.data().impactStats).toEqual({ spotsFound: 1 });
         expect(finderSnap.data().crowns).toBe(2);
         expect(finderSnap.data().trustStats.handoffsCompleted).toBe(1);
 
@@ -193,6 +196,7 @@ describe('awardCrowns idempotency contract', () => {
         await Promise.all([completeHandler(request), completeHandler(request)]);
 
         expect((await db.doc(`users/${driverId}`).get()).data().crowns).toBe(1);
+        expect((await db.doc(`users/${driverId}`).get()).data().impactStats).toEqual({ spotsFound: 1 });
         const finder = (await db.doc(`users/${finderId}`).get()).data();
         expect(finder.crowns).toBe(2);
         expect(finder.trustStats.handoffsCompleted).toBe(1);

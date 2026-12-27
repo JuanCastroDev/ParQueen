@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   doc: vi.fn(() => ({ path: 'users/user-a/private/preferences' })),
   updateDoc: vi.fn(),
   deleteField: vi.fn(() => ({ delete: true })),
+  deleteDoc: vi.fn(),
   signOut: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock('firebase/firestore', () => ({
   doc: mocks.doc,
   updateDoc: mocks.updateDoc,
   deleteField: mocks.deleteField,
+  deleteDoc: mocks.deleteDoc,
 }));
 vi.mock('firebase/functions', () => ({ getFunctions: vi.fn(), httpsCallable: vi.fn() }));
 
@@ -42,6 +44,7 @@ describe('FCM token logout and deletion cleanup', () => {
     mocks.doc.mockClear();
     mocks.updateDoc.mockReset().mockResolvedValue(undefined);
     mocks.deleteField.mockClear();
+    mocks.deleteDoc.mockReset().mockResolvedValue(undefined);
     mocks.signOut.mockReset().mockResolvedValue(undefined);
   });
 
@@ -71,6 +74,16 @@ describe('FCM token logout and deletion cleanup', () => {
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the owner marker when this phone could not be taken off the device list', async () => {
+    values.set('parqueen_push_device_id_v1', 'phone-1');
+    mocks.deleteDoc.mockRejectedValue(new Error('offline'));
+
+    await logoutUser();
+
+    expect(mocks.deleteDoc).toHaveBeenCalledTimes(1);
+    expect(values.get('parqueen_fcm_owner_uid')).toBe('user-a');
+  });
+
   it('does not attempt a token write when already signed out', async () => {
     mocks.auth.currentUser = null;
 
@@ -83,11 +96,37 @@ describe('FCM token logout and deletion cleanup', () => {
   it('account deletion unlinks the same private scalar token without blocking on failure', async () => {
     mocks.updateDoc.mockRejectedValue(new Error('offline'));
 
-    await expect(unlinkFcmTokenBeforeDeletion()).resolves.toBeUndefined();
+    await expect(unlinkFcmTokenBeforeDeletion('user-a')).resolves.toBeUndefined();
 
     expect(mocks.updateDoc).toHaveBeenCalledWith(
       { path: 'users/user-a/private/preferences' },
       { fcmToken: { delete: true } },
     );
+  });
+});
+
+describe('logging out', () => {
+  it('waits only a short time for an offline cleanup', async () => {
+    vi.useFakeTimers();
+    mocks.updateDoc.mockReturnValue(new Promise(() => {}));
+    const done = logoutUser();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(done).resolves.toBeUndefined();
+    expect(mocks.signOut).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('keeps this phone as it was when signing out fails', async () => {
+    values.set('pq_saved_spot', 'my car');
+    mocks.signOut.mockRejectedValue(new Error('no'));
+    await expect(logoutUser()).rejects.toThrow('no');
+    expect(values.get('pq_saved_spot')).toBe('my car');
+    expect(values.get('parqueen_fcm_owner_uid')).toBe('user-a');
+  });
+
+  it('removes what a screen wrote while the session was closing', async () => {
+    mocks.signOut.mockImplementation(async () => { values.set('lastReadChat_x', 'late'); });
+    await logoutUser();
+    expect(values.has('lastReadChat_x')).toBe(false);
   });
 });

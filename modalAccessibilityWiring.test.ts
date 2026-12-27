@@ -11,7 +11,7 @@ describe('shared modal accessibility wiring', () => {
     expect(bottomSheet).not.toMatch(/ariaLabel\?:\s*string/);
 
     for (const file of [
-      'views/street-parking/SpotModal.tsx',
+      'views/street-parking/ping/PingCreateSheet.tsx',
       'views/street-parking/ParkingActivitySheet.tsx',
       'views/StreetParkingView.tsx',
     ]) {
@@ -35,18 +35,27 @@ describe('shared modal accessibility wiring', () => {
     const messages = read('views/MessagesView.tsx');
     expect(messages).toContain("from '../components/AccessibleModal'");
     expect(messages).toMatch(/ref=\{menuTriggerRef\}[\s\S]*?aria-label=\{t\('messages\.menu_aria'\)\}/);
-    expect(messages.match(/<AccessibleModal/g)).toHaveLength(2);
-    expect(messages.match(/returnFocusRef=\{menuTriggerRef\}/g)).toHaveLength(2);
-    expect(messages.match(/initialFocusRef=\{(?:delete|report)CancelRef\}/g)).toHaveLength(2);
+    // Options sheet (approved design: not a bare dropdown), delete and block dialogs
+    // live in the view; the report sheet has its own file.
+    expect(messages.match(/<AccessibleModal/g)).toHaveLength(3);
+    expect(messages.match(/returnFocusRef=\{menuTriggerRef\}/g)).toHaveLength(4);
+    expect(messages.match(/initialFocusRef=\{(?:delete|block)CancelRef\}/g)).toHaveLength(2);
+    const report = read('components/ReportSheet.tsx');
+    expect(report.match(/<AccessibleModal/g)).toHaveLength(1);
+    expect(report).toMatch(/initialFocusRef=\{cancelRef\}/);
+    expect(report).toMatch(/returnFocusRef=\{returnFocusRef\}/);
+    expect(report).toMatch(/ref=\{cancelRef\}/);
     expect(messages).toMatch(/onDismiss=\{deletingChat \? undefined : closeDeleteConfirm\}/);
   });
 
-  it('uses the shared contract for the delete-Ping dialog layered over Spot Details', () => {
+  it('asks to stop sharing inside the one Spot Details dialog, moving focus to the question', () => {
     const streetParking = read('views/StreetParkingView.tsx');
-    expect(streetParking).toContain("from '../components/AccessibleModal'");
-    expect(streetParking).toMatch(/showDeleteConfirm[\s\S]*?<AccessibleModal/);
-    expect(streetParking).toMatch(/initialFocusRef=\{deletePingCancelRef\}/);
-    expect(streetParking).toMatch(/ref=\{deletePingCancelRef\}/);
+    expect(streetParking).not.toMatch(/showDeleteConfirm && \(/);
+    const confirm = read('views/street-parking/ping/StopSharingConfirm.tsx');
+    expect(confirm).toContain('title.current?.focus(');
+    expect(confirm).toContain('aria-labelledby="pq-stop-q"');
+    // Keeping the Ping comes first, so a repeated tap never removes it.
+    expect(confirm.indexOf('onClick={onKeep}')).toBeLessThan(confirm.indexOf('onClick={onStop}'));
   });
 
   it('wires discard/crowns/radius dialogs with data-modal-root and dialog role on the inner panel', () => {
@@ -108,13 +117,17 @@ describe('shared modal accessibility wiring', () => {
     expect(bottomSheet).toContain('onNestedBack');
     expect(bottomSheet).toContain('dismissFromBack');
 
-    const ping = read('views/street-parking/SpotModal.tsx');
-    expect(ping).toContain('onNestedBack');
-    expect(ping).toContain("view !== 'timePicker'");
+    // The Ping sheet is one view: nothing nested to go back from, and Back waits while saving.
+    const ping = read('views/street-parking/ping/PingCreateSheet.tsx');
+    expect(ping).toContain('<BottomSheet isOpen className="pq-ping" locked={saving}');
+    expect(bottomSheet).toContain('if (lockedRef.current) return;');
+    expect(read('views/street-parking/SpotModal.tsx')).toContain('<PingCreateSheet');
 
     const map = read('views/StreetParkingView.tsx');
     expect(map).toContain('onNestedBack');
     expect(map).toContain('spotDetailsBackStack');
-    expect(map).toContain("myCarDepartureView !== 'timePicker'");
+    // Sharing the parked car uses the same sheet, and closing it returns to My Car.
+    expect(map).toMatch(/<PingCreateSheet\s+isOpen=\{showDepartureSheet && !!savedSpot\}/);
+    expect(map).toContain('onClose={() => { setShowDepartureSheet(false); setShowSessionSheet(true); }}');
   });
 });

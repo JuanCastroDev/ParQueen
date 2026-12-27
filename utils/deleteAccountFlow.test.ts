@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
+import { DEVICE_STATE_INVENTORY } from './deviceStatePolicy';
 
 const root = process.cwd();
 const appTsx = readFileSync(resolve(root, 'App.tsx'), 'utf-8');
@@ -74,17 +75,17 @@ describe('deleteAccount flow — overlay lifecycle', () => {
     // on an already-deleted account. Verify logoutUser() does not appear after the
     // first await deleteUser() in the file (handleLogout, which is before deleteUser,
     // may still use it for the normal logout path).
-    const firstDeleteUserIdx = appTsx.indexOf('await deleteUser()');
+    const firstDeleteUserIdx = appTsx.indexOf('await deleteUser(');
     const logoutAfterDelete  = appTsx.indexOf('await logoutUser()', firstDeleteUserIdx);
     expect(logoutAfterDelete).toBe(-1);
   });
 
   it('(DA-08) alreadyCompleted/idempotent callable response is treated as success', () => {
-    // deleteUser() calls `await fn()` without inspecting the return value.
-    // Both { success: true } and { alreadyCompleted: true } resolve the promise
-    // and reach the same post-deletion cleanup path.
-    expect(dbTs).toContain('await fn()');
-    expect(dbTs).not.toContain('const result = await fn()');
+    // assertDeletionComplete only rejects an answer that carries an unfinished `status`
+    // (utils/accountDeletionStatus.test.ts), so { success: true } and { alreadyCompleted: true }
+    // reach the same post-deletion cleanup path.
+    expect(dbTs).toContain('await fn({ expectedUid: accountUid })');
+    expect(dbTs).not.toContain('const result = await fn(');
     expect(dbTs).not.toContain('alreadyCompleted');
   });
 
@@ -133,20 +134,22 @@ describe('deleteAccount flow — overlay lifecycle', () => {
   it('(DA-14) unlinkFcmTokenBeforeDeletion swallows Firestore errors — non-blocking', () => {
     // Deletion must proceed even when the token unlink fails (offline, token already absent).
     const fnIdx = dbTs.indexOf('unlinkFcmTokenBeforeDeletion');
-    const catchIdx = dbTs.indexOf('.catch(() => {})', fnIdx);
-    expect(catchIdx).toBeGreaterThan(fnIdx);
+    const settleIdx = dbTs.indexOf('settlesInTime(updateDoc(', fnIdx);
+    expect(settleIdx).toBeGreaterThan(fnIdx);
+    // settlesInTime turns a rejection, or an offline write that never settles, into `false`.
+    expect(dbTs).toContain('work.then(() => true).catch(() => false)');
   });
 
   it('(DA-15) clearLocalAccountState is called after deleteUser in handleDeleteConfirm', () => {
     const confirmStart    = appTsx.indexOf('const handleDeleteConfirm');
-    const deleteUserIdx   = appTsx.indexOf('await deleteUser()', confirmStart);
+    const deleteUserIdx   = appTsx.indexOf('await deleteUser(', confirmStart);
     const clearLocalIdx   = appTsx.indexOf('clearLocalAccountState()', deleteUserIdx);
     expect(clearLocalIdx).toBeGreaterThan(deleteUserIdx);
   });
 
   it('(DA-16) clearLocalAccountState is called after deleteUser in handleReauthVerifyOtp', () => {
     const reauthStart   = appTsx.indexOf('const handleReauthVerifyOtp');
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', reauthStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', reauthStart);
     const clearLocalIdx = appTsx.indexOf('clearLocalAccountState()', deleteUserIdx);
     expect(clearLocalIdx).toBeGreaterThan(deleteUserIdx);
   });
@@ -155,40 +158,38 @@ describe('deleteAccount flow — overlay lifecycle', () => {
     // Token must be unlinked while auth.currentUser is still valid — before deleteUser()
     // calls signOut. This covers the pre-recursiveDelete server gap.
     const confirmStart = appTsx.indexOf('const handleDeleteConfirm');
-    const unlinkIdx    = appTsx.indexOf('unlinkFcmTokenBeforeDeletion()', confirmStart);
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', confirmStart);
+    const unlinkIdx    = appTsx.indexOf('await unlinkFcmTokenBeforeDeletion(', confirmStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', confirmStart);
     expect(unlinkIdx).toBeGreaterThan(confirmStart);
     expect(unlinkIdx).toBeLessThan(deleteUserIdx);
   });
 
   it('(DA-18) unlinkFcmTokenBeforeDeletion is called before deleteUser in handleReauthVerifyOtp', () => {
     const reauthStart   = appTsx.indexOf('const handleReauthVerifyOtp');
-    const unlinkIdx     = appTsx.indexOf('unlinkFcmTokenBeforeDeletion()', reauthStart);
-    const deleteUserIdx = appTsx.indexOf('await deleteUser()', reauthStart);
+    const unlinkIdx     = appTsx.indexOf('await unlinkFcmTokenBeforeDeletion(', reauthStart);
+    const deleteUserIdx = appTsx.indexOf('await deleteUser(', reauthStart);
     expect(unlinkIdx).toBeGreaterThan(reauthStart);
     expect(unlinkIdx).toBeLessThan(deleteUserIdx);
   });
 
-  it('(DA-19) clearLocalAccountState preserves theme and parqueen_lang', () => {
+  it('(DA-19) account deletion preserves only theme and parqueen_lang', () => {
     // Device-scoped preferences must survive account deletion.
     // FCM ownership markers must NOT be preserved (cleared markers trigger legacyInstall
     // rotation on the next sign-in, preventing a deleted account's token from being reused).
-    const helperStart = appTsx.indexOf('const clearLocalAccountState');
-    const helperEnd   = appTsx.indexOf('export default function App', helperStart);
-    const helperText  = appTsx.slice(helperStart, helperEnd);
-    expect(helperText).toContain("'theme'");
-    expect(helperText).toContain("'parqueen_lang'");
-    expect(helperText).not.toContain("'parqueen_fcm_owner_uid'");
-    expect(helperText).not.toContain("'parqueen_fcm_owner_version'");
+    const kept = DEVICE_STATE_INVENTORY
+      .filter(entry => entry.store === 'local' && entry.keepOn.includes('deletion'))
+      .map(entry => entry.key);
+    expect(kept).toEqual(['theme', 'parqueen_lang']);
   });
 
-  it('(DA-20) clearLocalAccountState calls localStorage.clear() — not selective removal', () => {
+  it('(DA-20) clearLocalAccountState uses the shared device-state policy, which clears everything first', () => {
     // Full clear is required to remove all account-scoped keys (lastReadChat_*, timer,
-    // spot state, etc.) without enumerating each key explicitly.
+    // spot state, etc.), including one that nobody listed (utils/deviceStatePolicy.test.ts).
     const helperStart = appTsx.indexOf('const clearLocalAccountState');
     const helperEnd   = appTsx.indexOf('export default function App', helperStart);
     const helperText  = appTsx.slice(helperStart, helperEnd);
-    expect(helperText).toContain('localStorage.clear()');
+    expect(helperText).toContain("clearDeviceState('deletion')");
+    expect(readFileSync(resolve(root, 'utils/deviceStatePolicy.ts'), 'utf-8')).toContain('storage.clear();');
   });
 
   it('(DA-21) no raw localStorage.clear() in deletion handlers — replaced by clearLocalAccountState', () => {

@@ -21,6 +21,15 @@ interface HeaderBarProps {
     onSelectResult: (result: any) => void;
 }
 
+/** Crosshair with a filled centre, drawn for the map's Locate control. */
+export const LocateIcon = () => (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M2 12h3M19 12h3M12 2v3M12 19v3" />
+        <circle cx="12" cy="12" r="7" />
+        <circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none" />
+    </svg>
+);
+
 const UserAvatar = ({ user, onClick }: { user: any; onClick: () => void }) => {
     const initials = (user?.fullName || user?.username || 'PQ')
         .split(' ')
@@ -67,16 +76,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     useLang();
     return (
         <header style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }} className="map-mobile-header w-full flex flex-col gap-2.5 pointer-events-auto">
-            <div className="map-header-search-row max-w-none md:max-w-[var(--shell-content-max)] mx-auto flex items-center gap-2.5">
-                <div data-tour="search" className="map-search-shell relative flex-1 min-w-0 flex items-center transition-all duration-300">
+            <div className="map-header-search-row max-w-none md:max-w-[var(--shell-content-max)] mx-auto flex items-center gap-2">
+                <div data-tour="search" className="map-search-shell relative flex-1 min-w-0 flex items-center">
                     {/* Stage A: the docked nav Profile tab replaces this at every width (same setView(PROFILE)).
                         Kept in the DOM, hidden, so the tour target is not deleted. */}
                     <span data-tour="profile" className="hidden shrink-0 ml-1">
                         <UserAvatar user={user} onClick={() => setView(AppView.PROFILE)} />
                     </span>
 
-                    <div className="map-search-content flex-1 min-w-0 ml-2.5 mr-4 flex items-center gap-2">
-                        <Search size={20} strokeWidth={2} className="map-search-icon" />
+                    <div className="map-search-content flex-1 min-w-0 flex items-center">
+                        <Search size={18} strokeWidth={2} className="map-search-icon" />
                         <input
                             ref={inputRef}
                             type="text"
@@ -84,7 +93,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                             aria-expanded={searchOpen && (loading || results.length > 0)}
                             aria-haspopup="listbox"
                             placeholder={t('common.search_placeholder')}
-                            className="map-search-input bg-transparent border-none outline-none text-[16px] md:text-[14px] w-full font-medium"
+                            className="map-search-input bg-transparent border-none outline-none w-full"
                             value={searchQuery}
                             onChange={(e) => setSearchQuery(e.target.value)}
                             onFocus={() => setSearchOpen(true)}
@@ -117,9 +126,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     aria-label={t('scanner.entry_aria')}
                     title={t('scanner.entry_aria')}
                     onClick={() => setView(AppView.AI_ASSISTANT)}
-                    className="map-ai-action flex items-center justify-center gap-1.5 rounded-full active:scale-95 transition-all shrink-0"
+                    className="map-ai-action flex items-center justify-center shrink-0"
                 >
-                    <Camera size={16} strokeWidth={2.05} aria-hidden="true" />
+                    <Camera size={18} strokeWidth={2.05} aria-hidden="true" />
                     <span className="map-ai-action-label">{t('scanner.entry_label')}</span>
                 </button>
 
@@ -162,8 +171,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </div>
 
             {searchOpen && (
-                <div className="w-full max-w-[380px] mx-auto flex justify-end px-3">
-                    <button onClick={handleCancelSearch} className="text-[var(--color-info)] font-bold text-[10px] bg-white/5 border border-[var(--color-border)] rounded-full py-1 px-3 mt-1">
+                <div className="map-search-cancel-row">
+                    <button type="button" onClick={handleCancelSearch} className="map-search-cancel">
                         {t('common.cancel_search')}
                     </button>
                 </div>

@@ -42,6 +42,7 @@ describe('native iOS phone auth project contract', () => {
     expect(pbx).toContain('productName = FirebaseCore;');
     expect(pbx).toContain('productName = FirebaseFunctions;');
     expect(pbx).toContain('productName = FirebaseAppCheck;');
+    expect(pbx).toContain('productName = FirebaseMessaging;');
     expect(pbx).not.toMatch(/kind = branch;/);
     expect(capPackage).not.toContain('firebase-ios-sdk');
   });
@@ -52,7 +53,7 @@ describe('native iOS phone auth project contract', () => {
     expect(release).toContain('OTHER_LDFLAGS = (');
     expect(release).toContain('"$(inherited)",');
     expect(release).toContain('"-ObjC",');
-    expect(release).toContain('CURRENT_PROJECT_VERSION = 14;');
+    expect(release).toContain('CURRENT_PROJECT_VERSION = 15;');
     expect(release).toContain('MARKETING_VERSION = 1.0;');
     expect(release).toContain('CODE_SIGN_ENTITLEMENTS = App/App.entitlements;');
   });

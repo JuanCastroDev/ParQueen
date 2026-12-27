@@ -90,7 +90,7 @@ describe('claimant Cancel button — loading, error, and a11y state', () => {
 
     it('is enabled with the normal label when idle', () => {
         const markup = renderCommitted();
-        expect(markup).toContain(t('scheduled_claim.cancel'));
+        expect(markup).toContain(t('finder.cancel_claim'));
         expect(markup).not.toContain('disabled=""');
     });
 
@@ -98,14 +98,14 @@ describe('claimant Cancel button — loading, error, and a11y state', () => {
         const markup = renderCommitted({ cancelingClaim: true });
         expect(markup).toContain('disabled=""');
         expect(markup).toContain('aria-busy="true"');
-        expect(markup).toContain(t('claim_flow.canceling'));
-        expect(markup).not.toContain(`>${t('scheduled_claim.cancel')}<`);
+        expect(markup).toContain(t('finder.cancel_busy'));
+        expect(markup).not.toContain(`>${t('finder.cancel_claim')}<`);
     });
 
     it('shows the localized progress label in Spanish too', () => {
         setLang('es');
         const markup = renderCommitted({ cancelingClaim: true });
-        expect(markup).toContain('Cancelando');
+        expect(markup).toContain('Cancelando…');
     });
 
     it('surfaces a visible retryable error near the button after a failed attempt', () => {
@@ -159,10 +159,16 @@ describe('claimant Cancel button — loading, error, and a11y state', () => {
                 />
             );
         });
-        const cancelButton = renderer!.root.findAll(
-            (node) => node.type === 'button' && node.props.disabled === false
-        )[0];
-        act(() => { cancelButton.props.onClick?.(); });
+        const press = (label: string) => act(() => {
+            renderer!.root.findAll(
+                (node) => node.type === 'button' && node.props.disabled === false && node.props.children === label
+            )[0].props.onClick();
+        });
+        press(t('finder.cancel_claim'));
+        // P6: the first tap only asks. Nothing is cancelled until it is confirmed.
+        expect(onCancelByClaimer).not.toHaveBeenCalled();
+        press(t('finder.cancel_claim'));
+        expect(onCancelByClaimer).toHaveBeenCalledTimes(1);
         expect(onCancelByClaimer).toHaveBeenCalledWith('Changed my mind');
         act(() => renderer!.unmount());
     });
@@ -196,9 +202,18 @@ describe('claimant Cancel button — loading, error, and a11y state', () => {
             );
         });
         const revealReasons = renderer!.root.findAll(
-            (node) => node.type === 'button' && node.props.children === t('claim_flow.cancel')
+            (node) => node.type === 'button' && node.props.children === t('finder.cancel_claim')
         )[0];
         act(() => { revealReasons.props.onClick(); });
+        const confirm = () => renderer!.root.findAll(
+            (node) => node.type === 'button' && node.props.children === t('finder.cancel_claim')
+        )[0];
+        // A reason comes before the confirmation.
+        expect(confirm().props.disabled).toBe(true);
+        const reasons = () => renderer!.root.findAll((node) => node.type === 'button' && node.props.role === 'radio');
+        expect(reasons()).toHaveLength(3);
+        act(() => { reasons()[1].props.onClick(); });
+        expect(confirm().props.disabled).toBe(false);
         act(() => { renderer!.update(
             <SpotDetailsCard
                 selectedItem={headingItem}
@@ -223,10 +238,9 @@ describe('claimant Cancel button — loading, error, and a11y state', () => {
                 nowMs={scheduledAt + 1}
             />
         ); });
-        const reasonButtons = renderer!.root.findAll(
-            (node) => node.type === 'button' && node.props.disabled === true
-        );
-        expect(reasonButtons.length).toBeGreaterThan(0);
+        const buttons = renderer!.root.findAll((node) => node.type === 'button');
+        expect(buttons.length).toBe(5);
+        expect(buttons.every((node) => node.props.disabled === true)).toBe(true);
         act(() => renderer!.unmount());
     });
 });

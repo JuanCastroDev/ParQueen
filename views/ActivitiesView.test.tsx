@@ -15,28 +15,39 @@ vi.hoisted(() => {
     };
 });
 
-// ActivitiesView's fetchHistory() used to re-query BOTH `spots`
-// (finderId==uid) and `spotFeedback` (userId==uid) from scratch on every
-// "Load More" tap, even though the first fetch already retrieved the user's
-// entire history and merely sliced 20 items off the front of it. Fixed by
-// caching the merged, sorted history and paginating that cache client-side.
+// Parking History reads both collections a page at a time with cursors, so the
+// whole history is never downloaded at once and "Load More" never re-reads rows
+// already shown.
 vi.mock('../firebase', () => ({ db: {} }));
 
 const getDocsCalls: string[] = [];
 const whereCalls: Array<{ field: string; op: string; value: any }> = [];
+const cursorCalls: string[] = [];
 let spotsDocs: Array<{ id: string; data: () => any }> = [];
 let feedbackDocs: Array<{ id: string; data: () => any }> = [];
+let spotRecords: Record<string, any> = {};
+let failReads = false;
 
 vi.mock('firebase/firestore', () => ({
     collection: (_db: any, name: string) => ({ __name: name }),
-    query: (base: any, ...clauses: any[]) => base,
+    doc: (_db: any, _name: string, id: string) => id,
+    getDoc: async (id: string) => ({ exists: () => !!spotRecords[id], data: () => spotRecords[id] }),
+    query: (base: any, ...clauses: any[]) => ({ ...base, clauses }),
     where: (field: string, op: string, value: any) => {
         whereCalls.push({ field, op, value });
-        return () => { };
+        return { kind: 'where' };
     },
+    orderBy: () => ({ kind: 'orderBy' }),
+    startAfter: (snapshot: { id: string }) => ({ kind: 'startAfter', id: snapshot.id }),
+    limit: (n: number) => ({ kind: 'limit', n }),
     getDocs: async (q: any) => {
+        if (failReads) throw new Error('unavailable');
         getDocsCalls.push(q.__name);
-        return { docs: q.__name === 'spots' ? spotsDocs : feedbackDocs };
+        const all = q.__name === 'spots' ? spotsDocs : feedbackDocs;
+        const after = q.clauses.find((c: any) => c.kind === 'startAfter');
+        if (after) cursorCalls.push(after.id);
+        const from = after ? all.findIndex(d => d.id === after.id) + 1 : 0;
+        return { docs: all.slice(from, from + q.clauses.find((c: any) => c.kind === 'limit').n) };
     },
 }));
 
@@ -52,20 +63,26 @@ function spotDoc(id: string, ageMs: number) {
     };
 }
 
+async function settle() {
+    await act(async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); });
+}
+
 async function renderAndLoad(user = { id: 'me' }) {
     let renderer: TestRenderer.ReactTestRenderer;
     await act(async () => {
         renderer = TestRenderer.create(React.createElement(ActivitiesView, { user, onBack: () => { } }));
     });
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await settle();
     return renderer!;
 }
 
-function tapLoadMore(renderer: TestRenderer.ReactTestRenderer) {
-    const buttons = renderer.root.findAll(node => node.type === 'button');
-    expect(buttons.length).toBe(2); // back button + Load More
-    return act(async () => { buttons[1].props.onClick(); });
+async function tapLoadMore(renderer: TestRenderer.ReactTestRenderer) {
+    const more = renderer.root.find(node => node.type === 'button' && node.props['data-activity-more'] !== undefined);
+    await act(async () => { more.props.onClick(); });
+    await settle();
 }
+
+const allText = (renderer: TestRenderer.ReactTestRenderer) => JSON.stringify(renderer.toJSON());
 
 function itemAddresses(renderer: TestRenderer.ReactTestRenderer): string[] {
     // Hooked on the semantic marker, not the heading level: the level is an
@@ -77,20 +94,24 @@ describe('ActivitiesView — avoids redundant re-fetch on Load More', () => {
     beforeEach(() => {
         getDocsCalls.length = 0;
         whereCalls.length = 0;
+        cursorCalls.length = 0;
+        spotRecords = {};
+        failReads = false;
         // 25 finder spots (> PAGE_SIZE of 20), no feedback docs — enough to
         // require exactly one "Load More" tap.
         spotsDocs = Array.from({ length: 25 }, (_, i) => spotDoc(`s${i}`, i * 60_000));
         feedbackDocs = [];
     });
 
-    it('fetches each collection exactly once even after tapping Load More', async () => {
+    it('reads one page first, then only what follows it', async () => {
         const renderer = await renderAndLoad();
         expect(getDocsCalls.filter(c => c === 'spots').length).toBe(1);
         expect(getDocsCalls.filter(c => c === 'spotFeedback').length).toBe(1);
 
         await tapLoadMore(renderer);
 
-        expect(getDocsCalls.filter(c => c === 'spots').length).toBe(1);
+        expect(getDocsCalls.filter(c => c === 'spots').length).toBe(2);
+        expect(cursorCalls).toEqual(['s19']);
         expect(getDocsCalls.filter(c => c === 'spotFeedback').length).toBe(1);
         act(() => renderer.unmount());
     });
@@ -124,6 +145,66 @@ describe('ActivitiesView — avoids redundant re-fetch on Load More', () => {
         expect(fullList.slice(0, 20)).toEqual(firstPage);
         // No duplicates anywhere in the combined list.
         expect(new Set(fullList).size).toBe(fullList.length);
+        act(() => renderer.unmount());
+    });
+});
+
+describe('ActivitiesView — one row per interaction, Crowns only when confirmed', () => {
+    const stamp = (ms: number) => ({ toMillis: () => ms });
+    const feedback = (id: string, data: any) => ({ id, data: () => ({ userId: 'me', createdAt: stamp(5_000), address: `addr-${id}`, ...data }) });
+
+    beforeEach(() => {
+        spotsDocs = [];
+        feedbackDocs = [];
+        spotRecords = {};
+        failReads = false;
+    });
+
+    it('shows the two success records of one handoff as a single +1 row', async () => {
+        feedbackDocs = [
+            feedback('s1_me_finder', { spotId: 's1', outcome: 'participant_success', role: 'finder' }),
+            feedback('s1_me', { spotId: 's1', outcome: 'participant_success', role: 'claimer' }),
+        ];
+        spotRecords = { s1: { claimState: 'completed_success' } };
+        const renderer = await renderAndLoad();
+        expect(itemAddresses(renderer)).toHaveLength(1);
+        expect(allText(renderer)).toContain('+1 Crown');
+        act(() => renderer.unmount());
+    });
+
+    it('claims no Crown when the spot record does not confirm the handoff', async () => {
+        feedbackDocs = [feedback('s1_me', { spotId: 's1', outcome: 'participant_success', role: 'claimer' })];
+        const renderer = await renderAndLoad();
+        expect(allText(renderer)).toContain('Parking completed');
+        expect(allText(renderer)).not.toContain('Crown');
+        act(() => renderer.unmount());
+    });
+
+    it('lists no expired Ping, marks an unconfirmed handoff, and gives +2 only for a confirmed one', async () => {
+        const spot = (id: string, data: any) => ({ id, data: () => ({ address: `addr-${id}`, reportedAt: stamp(1_000), ...data }) });
+        spotsDocs = [
+            spot('gone', { status: 'available', expiresAt: stamp(2_000) }),
+            spot('open', { status: 'occupied', claimState: 'unconfirmed' }),
+            spot('done', { status: 'occupied', claimState: 'completed_success' }),
+        ];
+        const renderer = await renderAndLoad();
+        expect(itemAddresses(renderer)).toEqual(['addr-open', 'addr-done']);
+        expect(allText(renderer)).toContain('Handoff not confirmed');
+        expect(allText(renderer)).toContain('+2 Crowns');
+        act(() => renderer.unmount());
+    });
+
+    it('says the history did not load instead of claiming there is none, and retries', async () => {
+        failReads = true;
+        const renderer = await renderAndLoad();
+        expect(allText(renderer)).toContain('Couldn’t load your history');
+        expect(allText(renderer)).not.toContain('No parking history yet');
+
+        failReads = false;
+        spotsDocs = [spotDoc('s0', 1_000)];
+        await act(async () => { renderer.root.find(n => n.type === 'button' && n.children.includes('Try again')).props.onClick(); });
+        await settle();
+        expect(itemAddresses(renderer)).toEqual(['addr-s0']);
         act(() => renderer.unmount());
     });
 });

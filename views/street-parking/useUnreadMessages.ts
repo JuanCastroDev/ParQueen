@@ -10,8 +10,9 @@ export function notifyChatRead() {
     window.dispatchEvent(new Event(CHAT_READ_EVENT));
 }
 
-export function useUnreadMessages(userId: string | undefined) {
+export function useUnreadMessages(userId: string | undefined, blockedUsers?: readonly string[]) {
     const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
+    const blockedKey = JSON.stringify(blockedUsers ?? []);
 
     useEffect(() => {
         setUnreadMessagesCount(0);
@@ -22,11 +23,14 @@ export function useUnreadMessages(userId: string | undefined) {
         );
         let active = true;
         let latestDocs: Array<{ id: string; data: () => any }> = [];
+        const blocked: string[] = JSON.parse(blockedKey);
         const recompute = () => {
             let count = 0;
             latestDocs.forEach(docSnap => {
                 const data = docSnap.data();
                 const chatId = docSnap.id;
+                // Restricted and blocked conversations can't be answered, so they are never "unread".
+                if (data.restrictedAt || data.participants?.some((p: string) => blocked.includes(p))) return;
 
                 let timestampMillis = 0;
                 if (data.lastMessageTimestamp) {
@@ -62,7 +66,7 @@ export function useUnreadMessages(userId: string | undefined) {
             window.removeEventListener(CHAT_READ_EVENT, recompute);
             unsubscribe();
         };
-    }, [userId]);
+    }, [userId, blockedKey]);
 
     return unreadMessagesCount;
 }

@@ -53,8 +53,8 @@ describe('approved events are anchored to live parking flows', () => {
   it('counts only fresh claims from both immediate and scheduled paths', () => {
     const immediate = section(interest, 'const handleExpressInterest =', 'const handleCancelByFinder =');
     const scheduled = section(interest, 'const handleScheduledClaim =', 'const handleCommitToHeading =');
-    expect(immediate).toContain("await acquirePreparedClaim(spot, 'immediate', etaMinutes, 'Someone already got this spot', true)");
-    expect(scheduled).toContain("await acquirePreparedClaim(spot, 'scheduled', null, 'Someone already claimed this spot', false)");
+    expect(immediate).toContain("await acquirePreparedClaim(spot, 'immediate', etaMinutes, true)");
+    expect(scheduled).toContain("await acquirePreparedClaim(spot, 'scheduled', null, false)");
     expect(occurrences(immediate, 'recordParkingAnalyticsEvent')).toBe(0);
     expect(occurrences(scheduled, 'recordParkingAnalyticsEvent')).toBe(0);
     expect(occurrences(immediate, 'acquirePreparedClaim(')).toBe(1);

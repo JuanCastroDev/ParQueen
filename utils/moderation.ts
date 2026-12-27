@@ -117,9 +117,3 @@ export function moderateDisplayName(val: string): string | null {
     if (checkBannedWords(val)) return "That name can't be used. Please choose another.";
     return null;
 }
-
-export function moderateMessage(text: string): string | null {
-    if (checkBannedWords(text)) return "This message couldn't be sent. Please revise and try again.";
-    if (checkContactInfo(text)) return "This message couldn't be sent. Please revise and try again.";
-    return null;
-}

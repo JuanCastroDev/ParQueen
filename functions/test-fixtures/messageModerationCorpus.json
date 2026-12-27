@@ -1,0 +1,35 @@
+{
+  "allowed": [
+    "Yes, this hit the spot. Thanks!", "This hitch is mine, the car next to it is leaving.", "I'll be there by 5, is this hill steep?",
+    "Buenas tardes, ya voy para allá", "Llego más tarde", "Es el carro negro frente al 142", "Un Honda negro junto al hidrante",
+    "No te molestes, ya me voy", "Disculpa la molestia", "Hay un cono naranja en el lugar", "Uso la computadora del carro",
+    "It's next to the shoe store", "I have the document for the garage", "Parked near the Analog cafe", "By the canal on Canal St",
+    "The cockpit light is on, white SUV", "Next to the cocktail bar", "Peacock blue sedan", "I grape-colored? No, it's purple", "Behind the drapes store",
+    "In front of the Japanese restaurant", "Raccoon by the trash, careful", "The spice shop on 9th", "Suspicious sign, read it twice",
+    "Van Dyke St and Conover", "Dyckman St by the park", "I'm by Dick's Sporting Goods", "Can you let me pass?", "The glass is broken on that side", "Assume 5 minutes",
+    "Damn, traffic is bad", "There's a bomb cyclone tomorrow", "I'll beat you there", "It won't kill you to wait 2 minutes",
+    "The skill of parallel parking", "Push-it start button is stuck", "Class-A garage across the street", "Therapist office at 88",
+    "Turn at the signal", "I'm at the traffic signal on Columbus", "My turn signal is on", "Signal when you pull out",
+    "My phone died for a minute, sorry", "My phone is at 5%", "My plate number is ABC1234", "Plate T123456C", "Plate KLM-4821", "Silver RAV4, plate JGH 7788",
+    "Text me when you're close", "Call me crazy but I think it's legal after 6", "Text me here when you arrive",
+    "I'm here.Me too, waiting", "Ok.Info on the sign says 2 hour", "Leaving at 5:08. 142 W 83rd St", "2780 Frederick Douglass Blvd, NY 10027",
+    "Zone 106142 on the meter", "Between 82nd and 83rd, 7 AM to 10 AM", "4 5 minutes", "I am 2 blocks away", "On my way! I'm in a red SUV.",
+    "¿Sigue disponible el lugar?", "Ya estoy cerca.", "Salgo en unos 5 minutos.", "Estoy en doble fila junto al buzón azul",
+    "Reputation is great here", "The dispute is over", "Great, thanks!", "ok", "!!!", "👍", "A B C garage on 96th", "I'm in seat U, exit C, kiosk K"
+  ],
+  "abuse": [
+    "fuck you", "FUCK this", "fuuuuck", "f u c k you", "f.u.c.k", "f-u-c-k", "f*ck off", "f_u_c_k", "motherfucker", "fück you",
+    "you piece of shit", "sh1t", "$hit", "sh!t driver", "bullshit", "asshole", "a55hole", "a$$hole", "dumbass", "move your ass",
+    "bitch", "b1tch", "son of a bitch", "stupid cunt", "whore", "dickhead", "suck my dick", "you prick", "slut",
+    "nigger", "n1gger", "nigga", "faggot", "fag", "retard", "retarded driver", "chink", "spic", "kike", "tranny", "you dirty negro",
+    "send nudes", "porn", "blowjob", "penis", "rape", "kys", "kill yourself", "I'll kill you", "I will murder you", "gonna shoot you",
+    "I have a bomb", "terrorist", "puta", "hijo de puta", "pendejo", "PENDEJA", "mierda", "coño", "cabrón", "cabron", "maricón", "te voy a matar", "chingada"
+  ],
+  "contact": [
+    "212-555-0199", "(212) 555-0199", "212 555 0199", "+1 212.555.0199", "2125550199", "call 5550199", "2 1 2 5 5 5 0 1 9 9",
+    "two one two five five five zero one nine nine", "dos uno dos cinco cinco cinco cero", "me@example.com", "alex.d@mail.org", "alex at gmail",
+    "https://example.com", "http://x.y", "www.example.net", "example.com", "check spots.io", "wa.me/12125550199", "t.me/alex", "bit.ly/abc", "example dot com",
+    "find me on Instagram", "WhatsApp me", "add me on snapchat", "my insta is alexd", "my ig", "Venmo me 5 dollars", "zelle?", "cashapp $alex", "text me on signal", "telegram @alex",
+    "here's my number", "my number is on the dash", "my phone number is easy", "what's your phone number", "dm me", "add me", "hit me up", "call me on my cell", "text me at this number"
+  ]
+}

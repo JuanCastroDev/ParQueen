@@ -14,7 +14,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './onboardingV2.css';
 import './onboardingGuided.css';
 import Logo from '../../assets/Parqueen_Logo.png';
-import { setLang, translateIn, useLang, type Lang } from '../../i18n';
+import { translateIn, useLang, type Lang } from '../../i18n';
+import { languageSync } from '../../utils/languageSync';
 import { WelcomeScreen } from './WelcomeScreen';
 import { baseLayout } from './onboardingV2Layout';
 import { STORY_BEATS, STORY_MESSAGE, storyCssVars, type BeatId, type ShotId } from './guidedStoryTimeline';
@@ -250,7 +251,7 @@ export const OnboardingV2View = ({ onGetStarted, onAccount, androidBackRef, init
     return `radial-gradient(${rx.toFixed(0)}px ${ry.toFixed(0)}px at ${x.toFixed(0)}px ${y.toFixed(0)}px, rgba(5,13,28,0) 0%, rgba(5,13,28,0) 42%, rgba(5,13,28,0.5) 100%, rgba(5,13,28,0.7) 165%, rgba(5,13,28,0.78) 260%)`;
   };
 
-  const switchLang = (l: Lang) => { if (l !== lang) setLang(l); };
+  const switchLang = (l: Lang) => { if (l !== lang) void languageSync.choose(l).catch(() => {}); };
   const returning = initialState === 'end' && !reduce;
 
   return (

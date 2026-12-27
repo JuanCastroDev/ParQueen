@@ -1,4 +1,5 @@
-import { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY } from './notificationOwnership';
+import { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY, PUSH_RELEASE_PENDING_KEY } from './notificationOwnership';
+import { createPushRelease } from './pushRelease';
 import type {
   NotificationPermissionState,
   NotificationRegistrationState,
@@ -42,6 +43,12 @@ export interface NativePushPlugin {
 
 export interface NativeNotificationRegistrationDependencies {
   plugin: NativePushPlugin;
+  /** Deletes this phone's push token and says so: unregister() keeps it on iPhone and reports nothing on Android. */
+  discardToken?: () => Promise<unknown>;
+  /** Android: stops or resumes showing pushes on the phone itself, with no network. */
+  setMuted?: (muted: boolean) => Promise<unknown>;
+  /** true where unregister() stops delivery on the phone itself and register() resumes it (iPhone). */
+  unregisterStopsDelivery?: boolean;
   writePreferences: (uid: string, values: { fcmToken: string; notificationsEnabled?: true }) => Promise<void>;
   getLocal: (key: string) => string | null;
   setLocal: (key: string, value: string) => void;
@@ -150,13 +157,50 @@ export function createNativeNotificationRegistrationService(
     }
   };
 
+  const release = createPushRelease({
+    quiet: async () => {
+      if (deps.unregisterStopsDelivery) await deps.plugin.unregister();
+      else await deps.setMuted?.(true);
+    },
+    invalidate: async () => {
+      if (await deps.discardToken?.() !== true) throw new Error('push token not deleted');
+    },
+    restore: async () => {
+      // iPhone: phone sign-in also relies on the registration with Apple.
+      if (deps.unregisterStopsDelivery) await deps.plugin.register();
+      else await deps.setMuted?.(false);
+    },
+    getLocal: deps.getLocal,
+    setLocal: deps.setLocal,
+  });
+
+  /** An account whose log out could not reach the server still holds this token: delete it, alerts on or not. */
+  const releaseForeignToken = async (uid: string): Promise<void> => {
+    await release.settle();
+    const owner = deps.getLocal(FCM_OWNER_UID_KEY);
+    if (owner === null || owner === uid) return;
+    await release.release();
+    // The old owner stays on record until the token is gone, so the next start tries again.
+    if (await release.settle()) deps.setLocal(FCM_OWNER_UID_KEY, uid);
+  };
+
+  /** No one is signed in. A token registered on this install must stop, however that session ended. */
+  const releaseSignedOut = async (): Promise<void> => {
+    if (deps.getLocal(FCM_OWNER_UID_KEY) === null) await release.settle();
+    else await release.release();
+  };
+
   const register = async (
     uid: string,
     enablePreference: boolean,
   ): Promise<NotificationRuntimeState> => {
     try {
+      const released = !await release.settle();
+      const asked = release.mark();
+      const abandoned = () => release.mark() !== asked;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
-      const ownerMismatch = storedOwnerUid !== null && storedOwnerUid !== uid;
+      // A token that still has to be deleted is as good as another account's.
+      const ownerMismatch = released || (storedOwnerUid !== null && storedOwnerUid !== uid);
       const legacyInstall = storedOwnerUid === null
         && deps.getLocal(FCM_OWNER_VERSION_KEY) !== FCM_OWNER_VERSION;
       if (ownerMismatch || legacyInstall) {
@@ -165,16 +209,32 @@ export function createNativeNotificationRegistrationService(
         } catch {
           // Continue; last-writer-wins still replaces the stored token.
         }
+        try {
+          await deps.discardToken?.();
+        } catch (error) {
+          // The old token may still be on the other account's list: saving it for this driver
+          // would deliver that account's alerts here. Fail now; the next start tries again.
+          if (ownerMismatch) throw error;
+        }
+        if (released) deps.setLocal(PUSH_RELEASE_PENDING_KEY, '');
       }
 
+      await deps.setMuted?.(false).catch(() => undefined);
       await ensureAlertChannel(deps.plugin);
       const token = await obtainNativeToken(deps.plugin);
       if (!token) return stateFor('granted', 'failed');
 
-      await deps.writePreferences(uid, {
-        fcmToken: token,
-        ...(enablePreference ? { notificationsEnabled: true as const } : {}),
-      });
+      // Logged out while this was running: take the phone off push again, whatever was just obtained.
+      if (!abandoned()) {
+        await deps.writePreferences(uid, {
+          fcmToken: token,
+          ...(enablePreference ? { notificationsEnabled: true as const } : {}),
+        });
+      }
+      if (abandoned()) {
+        await release.release();
+        return stateFor('granted');
+      }
       deps.setLocal(FCM_OWNER_UID_KEY, uid);
       deps.setLocal(FCM_OWNER_VERSION_KEY, FCM_OWNER_VERSION);
       return stateFor('granted', 'registered');
@@ -238,6 +298,10 @@ export function createNativeNotificationRegistrationService(
     inspect,
     enable,
     refreshGranted,
+    releaseForeignToken,
+    releaseSignedOut,
+    releaseDevicePush: release.release,
+    finishRelease: async () => { await release.settle(); },
     subscribeForeground,
     subscribeOpen,
     getVapidStatus: () => 'configured' as const,

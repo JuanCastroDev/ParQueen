@@ -1,11 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Share } from '@capacitor/share';
 import { useFocusOnMount } from '../hooks/useFocusOnMount';
-import { ChevronLeft, ChevronRight, Edit, Mail, Bell, Moon, LogOut, Trash2, Check, AlertCircle, Navigation, Play, Globe, Shield, FileText, MessageCircle, UserRoundX, Share2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Edit, Mail, Bell, Moon, LogOut, Trash2, Check, AlertCircle, Navigation, Phone, Play, Globe, Shield, FileText, MessageCircle, UserRoundX, Share2 } from 'lucide-react';
 import { t, useLang, getLang } from '../i18n';
 import { doc, updateDoc } from 'firebase/firestore';
-import { getFunctions, httpsCallable } from 'firebase/functions';
-import { getApp } from 'firebase/app';
 import { db } from '../firebase';
 import { AppView } from '../types';
 import { getNotificationsSummaryState, getLocationSummaryState } from '../utils/settingsSummary';
@@ -13,8 +11,12 @@ import { blockedUsersSummary } from '../utils/blockedUsersSummary';
 import type { LocationPermissionState } from '../utils/nearbyActivity';
 import type { NotificationRuntimeState } from '../utils/notificationRegistration';
 import { LEGAL_PATHS } from '../utils/legalRoutes';
+import type { ThemePreference } from '../utils/themePreference';
 import { isAndroidSharePlatform } from '../utils/sharePlatform';
 import { AnalyticsConsentSwitch } from './AnalyticsConsentSwitch';
+import { AiPhotoConsentRow } from './AiPhotoConsentRow';
+import { getAppInfo, type AppInfo } from '../utils/nativeBridge';
+import { maskPhoneNumber } from '../utils/reauthBeforeDelete';
 
 interface SettingsViewProps {
     user: any;
@@ -24,10 +26,12 @@ interface SettingsViewProps {
     onDeleteAccount: () => void;
     onPreviewOnboarding?: () => void;
     onPreviewLocation?: () => void;
-    theme: string;
-    toggleTheme: () => void;
+    themePreference: ThemePreference;
+    onThemeChange: (preference: ThemePreference) => void;
     permissionState?: LocationPermissionState;
     notificationRuntime?: NotificationRuntimeState | null;
+    /** The sign-in number. Shown to its owner only, masked until asked. */
+    phoneNumber?: string | null;
 }
 
 const focusRing = 'focus-visible:ring-2 focus-visible:ring-[#38bdf8] focus-visible:outline-none';
@@ -35,6 +39,12 @@ const PARQUEEN_SHARE_URL = 'https://parqueen.app/';
 const isShareCancellation = (error: unknown) => (
     error instanceof Error && (error.name === 'AbortError' || error.message === 'Share canceled')
 );
+
+const THEME_OPTIONS = [
+    ['system', 'settings.appearance_system'],
+    ['light', 'settings.appearance_light'],
+    ['dark', 'settings.appearance_dark'],
+] as const;
 
 // One row language for the whole screen: icon, title, optional detail, and a
 // trailing chevron only when the row navigates somewhere.
@@ -57,66 +67,19 @@ const RowBody = ({ icon, title, detail, trailing, tone = 'primary' }: {
 
 const Chevron = () => <ChevronRight size={17} className="pq-row-chevron shrink-0" aria-hidden="true" />;
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, theme, toggleTheme, permissionState, notificationRuntime }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBack, onLogout, onDeleteAccount, onPreviewOnboarding, onPreviewLocation, themePreference, onThemeChange, permissionState, notificationRuntime, phoneNumber }) => {
     useLang();
-    const [emailStep, setEmailStep] = useState<'view' | 'input' | 'otp'>('view');
-    const [emailDraft, setEmailDraft] = useState(user?.email || '');
-    const [otpDigits, setOtpDigits] = useState<string[]>(Array(6).fill(''));
-    const [otpCooldown, setOtpCooldown] = useState(0);
-    const [emailError, setEmailError] = useState('');
-    const [emailSending, setEmailSending] = useState(false);
+    const [phoneShown, setPhoneShown] = useState(false);
     const [shareStatus, setShareStatus] = useState<'shared' | 'copied' | 'manual' | null>(null);
-    const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
     const headingRef = useRef<HTMLHeadingElement>(null);
     useFocusOnMount(headingRef);
-
+    // The installed version, read from the phone. On the web there is no real number to show.
+    const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
     useEffect(() => {
-        if (otpCooldown <= 0) return;
-        const timer = setTimeout(() => setOtpCooldown(c => c - 1), 1000);
-        return () => clearTimeout(timer);
-    }, [otpCooldown]);
-
-    const handleSendEmailOTP = async () => {
-        setEmailError('');
-        setEmailSending(true);
-        try {
-            const functions = getFunctions(getApp(), 'us-central1');
-            await httpsCallable(functions, 'generateEmailOTP')({ email: emailDraft.trim() });
-            setEmailStep('otp');
-            setOtpDigits(Array(6).fill(''));
-            setOtpCooldown(60);
-        } catch (e: any) {
-            setEmailError(e.details || e.message || t('settings.email_send_failed'));
-        } finally {
-            setEmailSending(false);
-        }
-    };
-
-    const handleVerifyEmailOTP = async () => {
-        setEmailError('');
-        setEmailSending(true);
-        try {
-            const functions = getFunctions(getApp(), 'us-central1');
-            await httpsCallable(functions, 'verifyEmailOTP')({ email: emailDraft.trim(), code: otpDigits.join('') });
-            setEmailStep('view');
-        } catch (e: any) {
-            setEmailError(e.details || e.message || t('settings.email_verify_failed'));
-        } finally {
-            setEmailSending(false);
-        }
-    };
-
-    const handleOtpChange = (index: number, value: string) => {
-        if (!/^\d*$/.test(value)) return;
-        const next = [...otpDigits];
-        next[index] = value.slice(-1);
-        setOtpDigits(next);
-        if (value && index < 5) otpRefs.current[index + 1]?.focus();
-    };
-
-    const handleOtpKeyDown = (index: number, e: React.KeyboardEvent) => {
-        if (e.key === 'Backspace' && !otpDigits[index] && index > 0) otpRefs.current[index - 1]?.focus();
-    };
+        let current = true;
+        void getAppInfo().then(info => { if (current) setAppInfo(info); });
+        return () => { current = false; };
+    }, []);
 
     const handleShare = async () => {
         setShareStatus(null);
@@ -163,9 +126,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
         notificationRuntime,
     );
     const locSummary = permissionState
-        ? getLocationSummaryState(permissionState, user?.sharePreciseLocation ?? true)
+        ? getLocationSummaryState(permissionState)
         : null;
-    const isDark = theme === 'dark';
     const blockedSummary = blockedUsersSummary(user?.blockedUsers?.length ?? 0);
 
     // Inset ring: grouped surfaces clip overflow, so an outer ring would lose its sides.
@@ -206,72 +168,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             />
                         </button>
 
-                        {/* Email: view → input → one-time code, exactly as before. */}
-                        {emailStep === 'otp' ? (
-                            <div className="pq-settings-row px-4 py-4">
-                                <div className="flex items-center gap-3.5 mb-4">
-                                    <span className="pq-row-icon" aria-hidden="true"><Mail size={17} /></span>
-                                    <span className="min-w-0">
-                                        <span className="block text-[15px] font-semibold">{t('settings.email_enter_code')}</span>
-                                        <span className="block mt-0.5 text-[12.5px] text-[var(--color-text-secondary)] break-all">{t('settings.email_sent_to', { email: emailDraft })}</span>
-                                    </span>
-                                </div>
-                                <div className="flex gap-2 justify-center mb-3">
-                                    {otpDigits.map((d, i) => (
-                                        <input key={i} ref={el => { otpRefs.current[i] = el; }} type="text" inputMode="numeric" maxLength={1} value={d}
-                                            onChange={e => handleOtpChange(i, e.target.value)} onKeyDown={e => handleOtpKeyDown(i, e)}
-                                            aria-label={t('settings.email_code_digit', { n: i + 1 })}
-                                            className="pq-settings-input w-11 h-12 text-center text-lg font-bold"
-                                            autoFocus={i === 0} />
-                                    ))}
-                                </div>
-                                {emailError && <p role="alert" className="pq-inline-note pq-inline-note--error mb-2">{emailError}</p>}
-                                <div className="flex items-center justify-between mb-3">
-                                    <button onClick={() => setEmailStep('input')} className={`min-h-[44px] px-1 text-[13px] text-[var(--color-text-secondary)] rounded-lg ${focusRing}`}>{t('settings.email_back')}</button>
-                                    <p className="text-[13px] text-[var(--color-text-secondary)]">
-                                        {otpCooldown > 0
-                                            ? t('settings.email_resend_in', { seconds: otpCooldown })
-                                            : <button onClick={handleSendEmailOTP} className={`pq-accent-text min-h-[44px] px-1 font-semibold rounded-lg ${focusRing}`}>{t('settings.email_resend')}</button>}
-                                    </p>
-                                </div>
-                                <button onClick={handleVerifyEmailOTP} disabled={otpDigits.some(d => !d) || emailSending}
-                                    className={`pq-settings-primary w-full h-12 rounded-2xl font-bold text-white text-[15px] disabled:opacity-40 ${focusRing}`}>
-                                    {emailSending ? t('settings.email_verifying') : t('settings.email_verify')}
-                                </button>
+                        {phoneNumber && (
+                            <div className={rowClass}>
+                                <RowBody
+                                    icon={<Phone size={17} />}
+                                    title={t('settings.phone_number')}
+                                    detail={<>
+                                        <span className="block">{phoneShown ? phoneNumber : maskPhoneNumber(phoneNumber)}</span>
+                                        <span className="block mt-1">{t('settings.phone_private')}</span>
+                                    </>}
+                                    trailing={
+                                        <button type="button" onClick={() => setPhoneShown(shown => !shown)} className={`shrink-0 min-h-[44px] min-w-[44px] px-2 rounded-xl text-[13px] font-bold pq-accent-text ${focusRing}`}>
+                                            {t(phoneShown ? 'settings.phone_hide' : 'settings.phone_show')}
+                                        </button>
+                                    }
+                                />
                             </div>
-                        ) : emailStep === 'input' ? (
-                            <div className="pq-settings-row px-4 py-3">
-                                <div className="flex items-center gap-3">
-                                    <span className="pq-row-icon" aria-hidden="true"><Mail size={17} /></span>
-                                    <input type="email" value={emailDraft} onChange={(e) => setEmailDraft(e.target.value)}
-                                        placeholder={t('settings.email_placeholder')} aria-label={t('settings.email_address')}
-                                        className="pq-settings-input flex-1 min-w-0 h-11 px-3 text-[16px]" autoFocus />
-                                    <button onClick={handleSendEmailOTP} disabled={!emailDraft.includes('@') || emailSending}
-                                        className={`pq-accent-text min-h-[44px] px-1 font-bold text-[13px] shrink-0 disabled:opacity-40 rounded-lg ${focusRing}`}>
-                                        {emailSending ? t('settings.email_sending') : t('settings.email_send_code')}
-                                    </button>
-                                </div>
-                                {emailError && <p role="alert" className="pq-inline-note pq-inline-note--error mt-2 text-left pl-[50px]">{emailError}</p>}
-                            </div>
-                        ) : (
-                            <button onClick={() => setEmailStep('input')} className={rowClass}>
+                        )}
+
+                        {/* Email is read-only: ParQueen collects no new addresses. A saved one is shown as it is. */}
+                        {user?.email && (
+                            <div className={rowClass}>
                                 <RowBody
                                     icon={<Mail size={17} />}
                                     title={
                                         <span className="flex items-center gap-2 flex-wrap">
                                             {t('settings.email_address')}
-                                            {user?.email && user?.emailVerified && (
-                                                <span className="pq-badge pq-badge--ok"><Check size={11} aria-hidden="true" />{t('settings.email_verified')}</span>
-                                            )}
-                                            {user?.email && !user?.emailVerified && (
-                                                <span className="pq-badge pq-badge--warn"><AlertCircle size={11} aria-hidden="true" />{t('settings.email_unverified')}</span>
-                                            )}
+                                            {user.emailVerified
+                                                ? <span className="pq-badge pq-badge--ok"><Check size={11} aria-hidden="true" />{t('settings.email_verified')}</span>
+                                                : <span className="pq-badge pq-badge--warn"><AlertCircle size={11} aria-hidden="true" />{t('settings.email_unverified')}</span>}
                                         </span>
                                     }
-                                    detail={<span className="pq-settings-email block truncate" title={user?.email || undefined}>{user?.email || t('settings.email_add')}</span>}
-                                    trailing={<Chevron />}
+                                    detail={<>
+                                        <span className="pq-settings-email block truncate" title={user.email}>{user.email}</span>
+                                        <span className="block mt-1">{t('settings.email_unused')}</span>
+                                    </>}
                                 />
-                            </button>
+                            </div>
                         )}
                     </div>
                 </section>
@@ -293,23 +226,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             <RowBody
                                 icon={<Navigation size={17} />}
                                 title={t('settings.location')}
-                                detail={locSummary && <>{t(locSummary.permissionKey)}{locSummary.preciseKey && `${t('settings.location_summary_separator')}${t(locSummary.preciseKey)}`}</>}
+                                detail={locSummary && t(locSummary.permissionKey)}
                                 trailing={<Chevron />}
                             />
                         </button>
 
-                        {/* The whole row is the switch — a 56px target with a real
-                            switch role, name and state. */}
-                        <button role="switch" aria-checked={isDark} aria-label={t('settings.dark_theme')} onClick={toggleTheme} className={rowClass}>
-                            <RowBody
-                                icon={<Moon size={17} />}
-                                title={t('settings.dark_theme')}
-                                detail={t('settings.dark_theme_subtitle')}
-                                trailing={<span className={`pq-switch${isDark ? ' pq-switch--on' : ''}`} aria-hidden="true"><span className="pq-switch-thumb" /></span>}
-                            />
-                        </button>
+                        <div className="pq-settings-row px-4 py-3">
+                            <div className="flex items-center gap-3.5">
+                                <RowBody
+                                    icon={<Moon size={17} />}
+                                    title={<span id="pq-set-appearance">{t('settings.appearance')}</span>}
+                                    detail={t(themePreference === 'system' ? 'settings.appearance_system_detail' : 'settings.appearance_fixed_detail')}
+                                />
+                            </div>
+                            <div role="radiogroup" aria-labelledby="pq-set-appearance" className="mt-3 flex gap-2">
+                                {THEME_OPTIONS.map(([value, labelKey]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={themePreference === value}
+                                        onClick={() => onThemeChange(value)}
+                                        className={`flex-1 min-h-[44px] px-2 rounded-xl border text-[13px] font-semibold ${themePreference === value ? 'border-[var(--color-brand)] bg-[var(--color-brand)] text-white' : 'border-[var(--color-border)] text-[var(--color-text-secondary)]'} ${focusRing}`}
+                                    >
+                                        {t(labelKey)}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
                         <AnalyticsConsentSwitch
+                            userId={user?.id ?? null}
+                            rowClass={rowClass}
+                        />
+
+                        <AiPhotoConsentRow
+                            key={user?.id ?? 'signed-out'}
                             userId={user?.id ?? null}
                             rowClass={rowClass}
                         />
@@ -408,6 +360,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                         <span className="text-[11.5px] text-[var(--color-text-secondary)] mt-0.5">{t('settings.delete_account_subtitle')}</span>
                     </button>
                 </section>
+
+                {appInfo && (
+                    <p className="mt-5 text-center text-[12px] text-[var(--color-text-secondary)]">
+                        {t('settings.app_version', { version: appInfo.version, build: appInfo.build })}
+                    </p>
+                )}
 
             </div>
         </div>

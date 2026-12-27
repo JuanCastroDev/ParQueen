@@ -201,7 +201,11 @@ async function settleSpotCreateCounter(baseline) {
     let last = null;
     let stableReads = 0;
     const samples = [];
-    for (let attempt = 0; attempt < 200; attempt++) {
+    // The emulator delivers one event per create, so the time needed depends on the
+    // machine. Give up when the counter stops moving, not after a fixed wait.
+    let advancedAt = Date.now();
+    const startedAt = advancedAt;
+    while (Date.now() - advancedAt < 15_000 && Date.now() - startedAt < 150_000) {
         const current = (await statsRef.get()).data()?.totalSpotsPinged || 0;
         if (samples.length === 0 || samples[samples.length - 1] !== current) samples.push(current);
         const caughtUp = current - baseline >= spotsCreated;
@@ -210,6 +214,7 @@ async function settleSpotCreateCounter(baseline) {
             if (stableReads >= 4) return;
         } else {
             stableReads = 0;
+            if (current !== last) advancedAt = Date.now();
             last = current;
         }
         await new Promise((resolve) => setTimeout(resolve, 200));
@@ -241,7 +246,7 @@ describe('cleanupExpiredSpotsHourly durability', () => {
 
     afterAll(async () => {
         await settleSpotCreateCounter(counterBaseline);
-    }, 60000);
+    }, 180_000);
 
     it('CESH-3: keeps an expired arrived_pending_outcome Ping and still deletes ordinary expired Pings', async () => {
         const arrivedId = `cesh_arrived_${RUN}`;

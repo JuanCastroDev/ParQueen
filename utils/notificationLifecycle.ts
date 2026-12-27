@@ -2,6 +2,8 @@ import type { NotificationRuntimeState } from './notificationRegistration';
 
 interface NotificationLifecycleService {
   inspect: () => Promise<NotificationRuntimeState>;
+  releaseForeignToken?: (uid: string) => Promise<void>;
+  finishRelease?: () => Promise<void>;
   refreshGranted: (uid: string, productPreferenceEnabled: boolean) => Promise<NotificationRuntimeState>;
   subscribeForeground: (uid: string, handler: (payload: unknown) => void) => Promise<() => void>;
 }
@@ -32,9 +34,11 @@ export function createNotificationLifecycle(
     const ownGeneration = ++generation;
     clearListener();
     if (!user) {
+      void service.finishRelease?.(); // a token a log out could not delete
       callbacks.onState(null);
       return;
     }
+    if (user.productPreferenceEnabled !== true) await service.releaseForeignToken?.(user.uid);
     const state = user.productPreferenceEnabled === null
       ? await service.inspect()
       : await service.refreshGranted(user.uid, user.productPreferenceEnabled);

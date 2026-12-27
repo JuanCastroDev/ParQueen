@@ -46,7 +46,6 @@ function Fixture() {
               if (outcome === 'failed') setStep('failure_reason');
             }}
             onFailureReason={(reason) => setPicked(reason)}
-            onSetTimer={() => {}}
             onSkip={() => setMode('chip')}
           />
         )}

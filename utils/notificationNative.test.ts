@@ -232,6 +232,87 @@ describe('native Android notification registration', () => {
     expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
   });
 
+  it('saves no token for a second account until the first account\'s token is deleted', async () => {
+    const plugin = makePlugin({
+      checkPermissions: vi.fn(async () => ({ receive: 'granted' })),
+    });
+    const discardToken = vi.fn(async (): Promise<void> => { throw new Error('offline'); });
+    const { deps, local } = dependencies(plugin, { discardToken });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const service = createNativeNotificationRegistrationService(deps);
+
+    await expect(service.refreshGranted('user-new', true)).resolves.toMatchObject({ registration: 'failed' });
+    expect(deps.writePreferences).not.toHaveBeenCalled();
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+
+    discardToken.mockImplementation(async () => undefined);
+    await expect(service.refreshGranted('user-new', true)).resolves.toMatchObject({ registration: 'registered' });
+    expect(discardToken.mock.invocationCallOrder[1]).toBeLessThan(vi.mocked(plugin.register).mock.invocationCallOrder[0]);
+    warn.mockRestore();
+  });
+
+  it('still registers a fresh install when the token delete fails', async () => {
+    const plugin = makePlugin({
+      checkPermissions: vi.fn(async () => ({ receive: 'granted' })),
+    });
+    const discardToken = vi.fn(async () => { throw new Error('nothing to delete'); });
+    const service = createNativeNotificationRegistrationService(dependencies(plugin, { discardToken }).deps);
+
+    await expect(service.enable('user-a')).resolves.toMatchObject({ registration: 'registered' });
+    expect(discardToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes another account\'s leftover token even when this driver never turns alerts on', async () => {
+    const discardToken = vi.fn(async () => true);
+    const plugin = makePlugin();
+    const { deps, local } = dependencies(plugin, { discardToken });
+    const service = createNativeNotificationRegistrationService(deps);
+
+    await service.releaseForeignToken('user-new');
+    local.set(FCM_OWNER_UID_KEY, 'user-new');
+    await service.releaseForeignToken('user-new');
+    expect(discardToken).not.toHaveBeenCalled();
+
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+    await service.releaseForeignToken('user-new');
+    expect(discardToken).toHaveBeenCalledTimes(1);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
+    expect(plugin.register).not.toHaveBeenCalled();
+    expect(plugin.unregister).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['the delete fails', async () => { throw new Error('offline'); }],
+    ['the phone has no separate delete (Android)', async () => false],
+  ])('keeps the old owner on record when %s', async (_case, discard) => {
+    const { deps, local } = dependencies(makePlugin(), { discardToken: vi.fn(discard) });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+
+    await createNativeNotificationRegistrationService(deps).releaseForeignToken('user-new');
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+  });
+
+  it('goes quiet on Android until a leftover token is deleted, and stays quiet when it cannot be', async () => {
+    const muted: boolean[] = [];
+    let online = false;
+    const { deps, local } = dependencies(makePlugin(), {
+      discardToken: vi.fn(async () => { if (!online) throw new Error('offline'); return true; }),
+      setMuted: async (value: boolean) => { muted.push(value); },
+    });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+    const service = createNativeNotificationRegistrationService(deps);
+
+    await service.releaseForeignToken('user-new');
+    expect(muted.every(Boolean)).toBe(true);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+
+    online = true;
+    await service.releaseForeignToken('user-new');
+    expect(muted.at(-1)).toBe(false);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
+  });
+
   it('never logs the native FCM token', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);

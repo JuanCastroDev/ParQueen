@@ -1,5 +1,10 @@
 # S7 interim Firestore rules: release artifact and selection (t721u)
 
+> **Superseded for the 1.0 release (2026-12-26). Do not run the publication command below.**
+> The rules step of the current rollout is step 4 of `docs/release/PR447-BACKEND-ROLLOUT.md`
+> (`firestore.rules` through `firebase.json`). The order and safeguards in this document describe the
+> earlier t721u plan and are kept as history.
+
 **Status: prepared, NOT published.** Publishing requires separate founder
 authorization. S4, S7 and A5 remain NO_GO and the production freeze is active.
 

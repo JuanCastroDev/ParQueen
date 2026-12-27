@@ -24,6 +24,8 @@ const AppCheckQaPanel = import.meta.env.VITE_PARQUEEN_APPCHECK_QA === 'true'
 // time its AppView is rendered, which keeps heavy dependencies (mapbox-gl,
 // leaflet, recharts, the Gemini-backed assistant, the admin dashboard, etc.)
 // out of the critical path for users who never visit those screens.
+import { useMyClaim } from './views/street-parking/finder/useMyClaim';
+import { ClaimBar } from './views/street-parking/finder/ClaimBar';
 const MapView = lazy(() => import('./views/StreetParkingView').then(m => ({ default: m.MapView })));
 const SignScannerView = lazy(() => import('./views/sign-scanner/SignScannerView').then(m => ({ default: m.SignScannerView })));
 const MessagesView = lazy(() => import('./views/MessagesView').then(m => ({ default: m.MessagesView })));
@@ -69,11 +71,16 @@ import { startupDiagnosticPlatform } from './utils/authInitialization';
 import { nearbyPermissionState, type LocationCallbacks } from './utils/nearbyActivity';
 import { checkLocationPermission, requestLocationPermission } from './utils/geolocation';
 import { resolveGeolocationPath } from './utils/geolocationPlatform';
-import { getLang, setLang, t } from './i18n';
-import { getLanguageHydrationAction } from './utils/languageHydration';
+import { t } from './i18n';
+import { titleText } from './views/street-parking/finder/format';
+import { clearDeviceState } from './utils/deviceStatePolicy';
+import { languageSync } from './utils/languageSync';
+import { useThemePreference } from './utils/themePreference';
 import { ChevronLeft, X } from 'lucide-react';
 import ErrorBoundary from './ErrorBoundary';
-import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion } from './database';
+import { checkScannerReminders, forgetAllReminders } from './utils/scannerReminders';
+import { logoutUser, deleteUser, unlinkFcmTokenBeforeDeletion, checkAccountDeletion, finishAccountDeletion } from './database';
+import { deletionStatusFromError, type DeletionOutcome } from './utils/accountDeletionStatus';
 import { ConfirmationResult, RecaptchaVerifier, signOut } from 'firebase/auth';
 import { useInAppLegalNavigation } from './hooks/useInAppLegalNavigation';
 import { applyAndroidBackAction, useAndroidSystemBack } from './hooks/useAndroidSystemBack';
@@ -95,10 +102,11 @@ import {
 } from './utils/phoneReauth';
 import { maskPhoneNumber, verifyUidUnchanged } from './utils/reauthBeforeDelete';
 import { auth, db } from './firebaseConfig';
-import { onAuthStateChanged } from 'firebase/auth';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, onSnapshot, getDoc } from "firebase/firestore";
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
+import { UpdateRequiredGate } from './components/UpdateRequiredGate';
 import { clearRecaptchaVerifier } from './utils/recaptchaLifecycle';
 import { notificationRegistration, type NotificationRuntimeState } from './utils/notificationRegistration';
 import { createNotificationLifecycle } from './utils/notificationLifecycle';
@@ -109,22 +117,25 @@ import {
   type NotificationIntent,
 } from './utils/notificationIntent';
 import { createNotificationIntentQueue, executeNotificationIntent } from './utils/notificationNavigation';
+import { subscribeReminderTaps } from './utils/localReminders';
+import { subscribeHiddenUserIds } from './utils/hiddenUsers';
+import { clearMessageStores } from './utils/messageStore';
 import { ForegroundNotificationToast } from './components/ForegroundNotificationToast';
 import { AccessibleModal } from './components/AccessibleModal';
+import { AccountUnavailableNotice } from './components/AccountUnavailableNotice';
+import { LogoutSheet } from './components/LogoutSheet';
+import { AgeNotice } from './components/AgeNotice';
+import { confirmAge, hasConfirmedAge } from './utils/ageConfirmation';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
 
-// Clears all account-scoped browser state after account deletion.
-// Preserves device-scoped preferences (theme, language) so they survive account transitions.
+// Clears all account-scoped browser state after account deletion, down to the keep-list in
+// utils/deviceStatePolicy (theme and language), so this phone's preferences survive account transitions.
 // Clearing FCM ownership markers ensures legacyInstall detection on the next sign-in,
 // which calls deleteToken before associating a new registration with the new account.
 const clearLocalAccountState = () => {
-  const theme = localStorage.getItem('theme');
-  const lang  = localStorage.getItem('parqueen_lang');
-  localStorage.clear();
-  if (theme !== null) localStorage.setItem('theme', theme);
-  if (lang  !== null) localStorage.setItem('parqueen_lang', lang);
+  clearDeviceState('deletion');
 };
 
 export default function App() {
@@ -132,13 +143,21 @@ export default function App() {
   const isAdminDomain = window.location.hostname === 'admin.parqueen.app'
     || (window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).has('admin'));
   const [currentView, setCurrentView] = useState(AppView.CREATE_ACCOUNT);
+  // Where Edit profile was opened from, so Back returns there.
+  const lastViewRef = useRef(currentView);
+  if (currentView !== AppView.EDIT_PROFILE) lastViewRef.current = currentView;
+  const editProfileReturn = lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS;
+  // The map's locate button also opens Location; Back returns to whichever screen did.
+  const locationReturnRef = useRef(AppView.SETTINGS);
+  if (currentView !== AppView.LOCATION_SETTINGS) locationReturnRef.current = currentView === AppView.MAP ? AppView.MAP : AppView.SETTINGS;
   const [vehicleOnboarding, setVehicleOnboarding] = useState(false);
   const [locationAccess, setLocationAccess] = useState<LocationAccess>(() => readPersistedAccess());
   const [locationServicesEnabled, setLocationServicesEnabled] = useState<boolean | null>(null);
   const [pendingSpotId, setPendingSpotId] = useState<string | null>(null);
   const [pendingMyCarOpen, setPendingMyCarOpen] = useState(false);
-  // Onboarding 2.0: whether Back on Create account returns to the completed story, and the one-shot map intention.
-  const [onboardingReturn, setOnboardingReturn] = useState<'story' | null>(null);
+  // Onboarding 2.0: where Back on the phone-number screen returns (the completed story, or the welcome when the driver
+  // said they already have an account), and the one-shot map intention.
+  const [onboardingReturn, setOnboardingReturn] = useState<'story' | 'account' | null>(null);
   // The branded hand-off from the story to Create account (one per Get Started, never replayed on return).
   const onboardingHandoff = useOnboardingHandoff();
   const [focusCreateAccount, setFocusCreateAccount] = useState(false);
@@ -149,15 +168,20 @@ export default function App() {
   const [previewLocation, setPreviewLocation] = useState(false);
   const [mapOnboardingIntent, setMapOnboardingIntent] = useState<OnboardingIntent | null>(null);
   const [user, setUser] = useState(null);
-  const unreadMessagesCount = useUnreadMessages(user?.id);
+  // The claim bar follows the driver across Map, Nearby and Messages.
+  const myClaim = useMyClaim(db, user?.id);
+  const unreadMessagesCount = useUnreadMessages(user?.id, user?.blockedUsers);
   const [pendingUpdatesCount, setPendingUpdatesCount] = useState(() => {
     return parsePersistedCount(localStorage.getItem('pendingUpdatesCount'));
   });
   const [loading, setLoading] = useState(true);
   const [authStartupTimedOut, setAuthStartupTimedOut] = useState(false);
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('theme') || 'dark';
-  });
+  // Onboarding 2.0, its brand transition and the location prompt keep a night palette in light appearance too.
+  const [themePreference, setThemePreference] = useThemePreference(
+    (ONBOARDING_V2_ENABLED && currentView === AppView.ONBOARDING) || !!onboardingHandoff.tx
+    || currentView === AppView.LOCATION_PROMPT || previewLocation
+    || (previewOnboarding && !previewOnboardingAccount),
+  );
   const [activeChatContext, setActiveChatContext] = useState<{ userId: string; context: string } | null>(null);
   const [chatReturnSpotId, setChatReturnSpotId] = useState<string | null>(null);
   const [pushToast, setPushToast] = useState<{ title: string; body: string; intent: NotificationIntent } | null>(null);
@@ -219,7 +243,7 @@ export default function App() {
         const handoff = state.cancelHandoff();
         diag('back:handoff', { result: handoff });
         if (handoff === 'before-swap') return;
-        if (handoff === 'after-swap' && state.onboardingReturn === 'story') {
+        if (handoff === 'after-swap' && state.onboardingReturn !== null) {
           setCurrentView(AppView.ONBOARDING);
           return;
         }
@@ -236,7 +260,9 @@ export default function App() {
             currentView: state.currentView,
             vehicleOnboarding: state.vehicleOnboarding,
             locationAccess: state.locationAccess,
-            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story',
+            returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn !== null,
+            editProfileReturn: lastViewRef.current === AppView.PROFILE ? AppView.PROFILE : AppView.SETTINGS,
+            locationSettingsReturn: locationReturnRef.current,
           });
           diag('back:resolved', { view: state.currentView, action: action.type, to: action.type === 'navigate' ? action.view : null });
           return action;
@@ -298,6 +324,8 @@ export default function App() {
   // CodeQL alert #3 (#400): delete an expired or invalid saved parking spot at start and on every
   // return to the foreground, even when the map is not mounted.
   useEffect(() => watchSavedSpotExpiry(), []);
+  // Drop passed scanner reminders and cancel any phone notification that has no record.
+  useEffect(() => { void checkScannerReminders(); }, []);
   // QA diagnostics (VITE_OBV2_DIAG=1 builds only): view changes and app lifecycle, no user data
   useEffect(() => { diag('view', { view: currentView, onboardingReturn }); }, [currentView, onboardingReturn]);
   useEffect(() => {
@@ -325,9 +353,12 @@ export default function App() {
   };
   const notificationIntentQueueRef = useRef<ReturnType<typeof createNotificationIntentQueue> | null>(null);
   const [titleUnlock, setTitleUnlock] = useState<string | null>(null);
+  const [accountUnavailable, setAccountUnavailable] = useState(false);
   const prevTitleRef = useRef<string | null>(null);
   const privateEmailRef = useRef<string | undefined>(undefined);
   const [deletePhase, setDeletePhase] = useState<'idle' | 'confirming' | 'deleting' | 'failed' | 'reauth_entering_phone' | 'reauth_verifying_otp'>('idle');
+  const [deletionOutcome, setDeletionOutcome] = useState<DeletionOutcome>('not_started');
+  const [checkingDeletion, setCheckingDeletion] = useState(false);
   const deleteCancelRef = useRef<HTMLButtonElement>(null);
   // phone stores canonical E.164 (e.g. "+15555551234", "+51987654321")
   const [phone, setPhone] = useState('');
@@ -337,6 +368,8 @@ export default function App() {
   const [reauthError, setReauthError] = useState('');
   const reauthRecaptchaRef = useRef<RecaptchaVerifier | null>(null);
   const reauthCooldownRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The account the driver asked to delete. Set when the sheet opens: every step of the deletion, its
+  // reauthentication, its cleanup and its status checks acts for this account and no other.
   const originalUidRef = useRef<string | null>(null);
   const reauthSendingRef = useRef(false);
   const reauthVerifyingRef = useRef(false);
@@ -360,11 +393,20 @@ export default function App() {
     setDeletePhase('idle');
   };
 
+  /** The account being deleted, only while it is still the one signed in. */
+  const deletionAccount = () => {
+    const current = auth.currentUser;
+    return current && current.uid === originalUidRef.current ? current : null;
+  };
+
+  const signedInAsSomeoneElse = (uid: string) => !!auth.currentUser && auth.currentUser.uid !== uid;
+
   useEffect(() => {
     let userProfileUnsubscribe = () => {};
     let privateAccountUnsubscribe = () => {};
     let privatePreferencesUnsubscribe = () => {};
     let privateSocialUnsubscribe = () => {};
+    let hiddenUsersUnsubscribe = () => {};
     const bootstrapGenerations = createBootstrapGenerationTracker();
 
     const reportBootstrapListenerError = (error: unknown, route: string) => {
@@ -392,16 +434,24 @@ export default function App() {
       if (!active) return;
       sawInitialAuthState = true;
       clearTimeout(initialStateTimer);
+      // A deletion belongs to the account that asked for it. Another sign-in closes it.
+      if (firebaseUser && originalUidRef.current && firebaseUser.uid !== originalUidRef.current) {
+        handleDeleteModalDismiss();
+      }
+      // Messages F-06: no account's local copy, drafts or unsent text outlives its sign-out.
+      clearMessageStores(firebaseUser?.uid ?? null);
       if (!active) return;
       setAuthStartupTimedOut(false);
       const generation = bootstrapGenerations.begin();
       beginAnalyticsConsentSession(firebaseUser?.uid ?? null);
+      languageSync.setAccount(firebaseUser && !isAdminDomain ? firebaseUser.uid : null);
       if (firebaseUser) void reconcilePendingAnalyticsOptOut(firebaseUser.uid).catch(() => {});
       const deadline = createBootstrapDeadline(AUTH_BOOTSTRAP_TIMEOUT_MS);
       userProfileUnsubscribe();
       privateAccountUnsubscribe();
       privatePreferencesUnsubscribe();
       privateSocialUnsubscribe();
+      hiddenUsersUnsubscribe();
       privateEmailRef.current = undefined;
       setLoading(true);
       if (firebaseUser && !isAdminDomain) {
@@ -444,6 +494,7 @@ export default function App() {
             userDocRef,
             (userDoc) => {
               if (!generation.isCurrent()) return;
+              setAccountUnavailable(false);
               if (userDoc.exists()) {
                 const userData = userDoc.data();
                 // Prefer email from private subcollection; fall back to public doc for pre-migration accounts
@@ -462,11 +513,16 @@ export default function App() {
                   setTimeout(() => setTitleUnlock(null), 5000);
                 }
                 prevTitleRef.current = newTitle;
+                languageSync.confirmProfile(firebaseUser.uid);
               } else {
                 setUser(prev => projectPublicProfileSnapshot(prev, firebaseUser.uid, {}, {}));
               }
             },
-            (error) => reportBootstrapListenerError(error, 'auth_bootstrap_profile_listener'),
+            (error) => {
+              // A suspended account may not read its own profile.
+              if (generation.isCurrent() && (error as { code?: string })?.code === 'permission-denied') setAccountUnavailable(true);
+              reportBootstrapListenerError(error, 'auth_bootstrap_profile_listener');
+            },
           );
 
           // Listen for private account data (email) — owner-only subcollection
@@ -500,6 +556,11 @@ export default function App() {
                 void reconcilePendingAnalyticsOptOut(firebaseUser.uid).catch(() => {});
               }
               const prefs = snap.exists() ? snap.data() : {};
+              languageSync.receivePreferences(firebaseUser.uid, {
+                lang: prefs.lang,
+                fromCache: snap.metadata.fromCache,
+                hasPendingWrites: snap.metadata.hasPendingWrites,
+              });
               setUser(prev => projectPrivatePreferencesSnapshot(
                 prev,
                 firebaseUser.uid,
@@ -525,6 +586,12 @@ export default function App() {
             },
             (error) => reportBootstrapListenerError(error, 'auth_bootstrap_private_social_listener'),
           );
+
+          // Server-derived two-way block list; tolerates the document or rule not existing yet.
+          hiddenUsersUnsubscribe = subscribeHiddenUserIds(db, firebaseUser.uid, (hiddenUserIds) => {
+            if (!generation.isCurrent()) return;
+            setUser(prev => prev ? { ...prev, hiddenUserIds } : prev);
+          });
 
           // Bounded admin-claim check — shares the overall bootstrap deadline.
           let isAdmin = false;
@@ -602,6 +669,8 @@ export default function App() {
           // deletePhase stays 'deleting' and the modal survives the Auth transition.
           clearReauthState();
           setDeletePhase('idle');
+          // Also reached when a session is revoked or expires, where no Log out ran.
+          void notificationRegistration.releaseSignedOut?.();
           setUser(null);
           if (!generation.isCurrent()) return;
           const hasSeen = !!localStorage.getItem('hasSeenOnboarding');
@@ -624,12 +693,14 @@ export default function App() {
       clearRecaptchaVerifier(reauthRecaptchaRef);
       bootstrapGenerations.begin(); // invalidate any in-flight bootstrap
       beginAnalyticsConsentSession(null);
+      languageSync.dispose();
       stopAnalyticsConsentReconciliation();
       authStateUnsubscribe();
       userProfileUnsubscribe();
       privateAccountUnsubscribe();
       privatePreferencesUnsubscribe();
       privateSocialUnsubscribe();
+      hiddenUsersUnsubscribe();
     };
   }, []);
 
@@ -675,6 +746,7 @@ export default function App() {
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
+      void notificationRegistration.finishRelease?.();
       const { uid, preferenceStatus } = notificationAccountRef.current;
       if (!uid || !preferenceStatus) return;
       void (async () => {
@@ -737,6 +809,12 @@ export default function App() {
           setPendingMyCarOpen(true);
           setCurrentView(AppView.MAP);
         },
+        openMessages: () => {
+          setPendingSpotId(null);
+          setPendingMyCarOpen(false);
+          setActiveChatContext(null);
+          setCurrentView(AppView.MESSAGES);
+        },
         openNotifications: () => {
           setPendingSpotId(null);
           setPendingMyCarOpen(false);
@@ -755,6 +833,7 @@ export default function App() {
       queue.accept(normalizeNotificationIntent(message.intent) ?? { version: 1, type: 'notifications' });
     };
     navigator.serviceWorker?.addEventListener('message', onWorkerMessage);
+    const unsubscribeReminders = subscribeReminderTaps(() => queue.accept({ version: 1, type: 'my_car' }));
     let unsubscribeOpen = () => {};
     void notificationRegistration.subscribeOpen(payload => {
       queue.accept(
@@ -767,6 +846,7 @@ export default function App() {
     return () => {
       navigator.serviceWorker?.removeEventListener('message', onWorkerMessage);
       unsubscribeOpen();
+      unsubscribeReminders();
       queue.dispose();
       if (notificationIntentQueueRef.current === queue) notificationIntentQueueRef.current = null;
     };
@@ -776,16 +856,6 @@ export default function App() {
     notificationIntentQueueRef.current?.setReady(!loading && !!user?.id);
   }, [loading, user?.id]);
 
-
-  useEffect(() => {
-    const root = window.document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    localStorage.setItem('theme', theme);
-  }, [theme]);
 
   // Web lifecycle: recheck permission when returning to foreground on the Notifications screen.
   // Native adapters use AppState.addEventListener('change', ...) instead.
@@ -799,19 +869,6 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [currentView, locationAccess]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Language hydration: when a signed-in user's Firestore profile has a valid
-  // lang value that differs from the active locale, adopt it as the account
-  // source of truth. Only fires when user.lang actually changes.
-  useEffect(() => {
-    if (!user) return;
-    const action = getLanguageHydrationAction(user.lang, getLang());
-    if (action.shouldUpdate) setLang(action.language);
-  }, [user?.lang]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggleTheme = () => {
-    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-  };
 
   const handleEnableNotifications = async () => {
     if (!user?.id || notificationBusy) return;
@@ -861,6 +918,11 @@ export default function App() {
   useEffect(() => {
     if (currentView !== AppView.MESSAGES) setChatReturnSpotId(null);
   }, [currentView]);
+  // Likewise the request to open that chat: without its Ping it would create a
+  // pair chat, which the launch Rules refuse (legacyClientChatCreateAllowed).
+  useEffect(() => {
+    if (currentView !== AppView.MESSAGES) setActiveChatContext(null);
+  }, [currentView]);
   useEffect(() => {
     setChatReturnSpotId(null);
   }, [user?.id]);
@@ -889,7 +951,7 @@ export default function App() {
       }
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 
@@ -912,7 +974,7 @@ export default function App() {
       setCurrentView(AppView.MAP);
     } catch (error: any) {
       console.error("Failed to save profile: ", error);
-      alert(error.message || "Failed to save profile.");
+      alert(t('edit_profile.save_failed'));
     }
   };
 
@@ -958,14 +1020,68 @@ export default function App() {
   const handleLogout = async () => {
     try {
       await logoutUser();
+      await forgetAllReminders();
     } catch (error) {
       console.error("Failed to logout: ", error);
-      alert("Failed to logout.");
+      alert(t('settings.logout_failed'));
     }
   };
 
+  // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
+  const [logoutAsked, setLogoutAsked] = useState(false);
+  const [, setAgeAnswered] = useState(false); // re-renders once the 18+ answer is stored
+  const confirmLogout = async () => {
+    await logoutUser();
+    await forgetAllReminders();
+    setLogoutAsked(false);
+  };
+
   const handleDeleteAccount = () => {
+    originalUidRef.current = auth.currentUser?.uid ?? null;
+    setDeletionOutcome('not_started');
     setDeletePhase('confirming');
+  };
+
+  // The server confirmed a deletion whose first answer was lost or unfinished.
+  // Once another account is signed in, what is on this phone is theirs and stays.
+  const completeConfirmedDeletion = async (uid: string) => {
+    await finishAccountDeletion(uid);
+    if (!signedInAsSomeoneElse(uid)) await forgetAllReminders();
+    if (!signedInAsSomeoneElse(uid)) clearLocalAccountState();
+    if (originalUidRef.current === uid) setDeletePhase('idle');
+  };
+
+  // The request failed or its answer was lost. Say only what the server can confirm.
+  const handleDeletionFailure = async (error: unknown, account: User, sessionGen: number) => {
+    const outcome = deletionStatusFromError(error) ?? await checkAccountDeletion(account);
+    if (outcome === 'complete') {
+      await completeConfirmedDeletion(account.uid);
+      return;
+    }
+    // The session ended or changed meanwhile: whoever is here now is told nothing about it.
+    if (sessionGen !== reauthSessionGenRef.current) return;
+    if (signedInAsSomeoneElse(account.uid)) {
+      handleDeleteModalDismiss();
+      return;
+    }
+    setDeletionOutcome(outcome);
+    setDeletePhase('failed');
+  };
+
+  const handleCheckDeletion = async () => {
+    if (deletePhase === 'deleting') return;
+    const account = deletionAccount();
+    if (!account) {
+      handleDeleteModalDismiss();
+      return;
+    }
+    setCheckingDeletion(true);
+    setDeletePhase('deleting');
+    try {
+      await handleDeletionFailure(null, account, reauthSessionGenRef.current);
+    } finally {
+      setCheckingDeletion(false);
+    }
   };
 
   const startResendCooldown = () => {
@@ -981,6 +1097,10 @@ export default function App() {
 
   const handleReauthSendOtp = async () => {
     if (reauthSendingRef.current) return;
+    if (!deletionAccount()) {
+      handleDeleteModalDismiss();
+      return;
+    }
     let currentUser;
     try {
       currentUser = requireAuthPhoneUser(auth);
@@ -1034,28 +1154,44 @@ export default function App() {
     if (reauthVerifyingRef.current) return;
     const originalUid = originalUidRef.current;
     if (!originalUid) { setDeletePhase('failed'); return; }
-    const sessionGen = reauthSessionGenRef.current;
+    let sessionGen = reauthSessionGenRef.current;
     const activeSession = confirmationResult;
     reauthVerifyingRef.current = true;
     setDeletePhase('deleting');
+    let codeAccepted = false;
+    let requestedFor: User | null = null;
     try {
       await activeSession.confirm(reauthOtp);
       if (sessionGen !== reauthSessionGenRef.current) return;
       // UID preservation check — abort if a different account was signed in during OTP
       verifyUidUnchanged(auth.currentUser?.uid, originalUid);
+      codeAccepted = true;
       clearReauthState();
-      await unlinkFcmTokenBeforeDeletion();
-      await deleteUser();
-      clearLocalAccountState();
-      setDeletePhase('idle');
-    } catch (e: any) {
+      // That clear is this attempt's own, so a later failure must still be shown.
+      // Only a clear from elsewhere (the session ending) makes the attempt stale.
+      sessionGen = reauthSessionGenRef.current;
+      const account = auth.currentUser!;
+      await unlinkFcmTokenBeforeDeletion(originalUid);
       if (sessionGen !== reauthSessionGenRef.current) return;
-      reportIosPhoneAuthConfirmFailure(e, 'deletion_reauth_confirm');
+      requestedFor = account;
+      await deleteUser(originalUid);
+      if (!signedInAsSomeoneElse(originalUid)) await forgetAllReminders();
+      if (!signedInAsSomeoneElse(originalUid)) clearLocalAccountState();
+      if (originalUidRef.current === originalUid) setDeletePhase('idle');
+    } catch (e: any) {
+      // A request that was sent is followed up even if the session has ended since.
+      if (requestedFor) {
+        await handleDeletionFailure(e, requestedFor, sessionGen);
+        return;
+      }
+      if (sessionGen !== reauthSessionGenRef.current) return;
+      if (!codeAccepted) reportIosPhoneAuthConfirmFailure(e, 'deletion_reauth_confirm');
       if (e?.code === 'auth/account-switched' || e?.code === 'ios_phone_auth_uid_mismatch') {
         try { await signOut(auth); } catch {}
       }
       clearReauthState();
-      setDeletePhase('failed');
+      if (codeAccepted && signedInAsSomeoneElse(originalUid)) setDeletePhase('idle');
+      else setDeletePhase('failed');
     } finally {
       reauthVerifyingRef.current = false;
     }
@@ -1063,6 +1199,10 @@ export default function App() {
 
   const handleReauthResend = async () => {
     if (reauthResendCooldown > 0 || reauthSendingRef.current) return;
+    if (!deletionAccount()) {
+      handleDeleteModalDismiss();
+      return;
+    }
     let currentUser;
     try {
       currentUser = requireAuthPhoneUser(auth);
@@ -1110,19 +1250,32 @@ export default function App() {
 
   const handleDeleteConfirm = async () => {
     if (deletePhase === 'deleting') return;
+    const account = deletionAccount();
+    if (!account) {
+      handleDeleteModalDismiss();
+      return;
+    }
+    const { uid } = account;
+    const sessionGen = reauthSessionGenRef.current;
     setDeletePhase('deleting');
     try {
-      await unlinkFcmTokenBeforeDeletion();
-      await deleteUser();
-      clearLocalAccountState();
-      setDeletePhase('idle');
+      await unlinkFcmTokenBeforeDeletion(uid);
+      if (sessionGen !== reauthSessionGenRef.current) return;
+      if (!deletionAccount()) {
+        handleDeleteModalDismiss();
+        return;
+      }
+      await deleteUser(uid);
+      if (!signedInAsSomeoneElse(uid)) await forgetAllReminders();
+      if (!signedInAsSomeoneElse(uid)) clearLocalAccountState();
+      if (originalUidRef.current === uid) setDeletePhase('idle');
     } catch (error: any) {
       console.error("Failed to delete account:", error);
-      if (error?.code === 'functions/failed-precondition') {
-        originalUidRef.current = auth.currentUser?.uid ?? null;
-        setDeletePhase('reauth_entering_phone');
-      } else {
-        setDeletePhase('failed');
+      if (error?.code !== 'functions/failed-precondition') {
+        await handleDeletionFailure(error, account, sessionGen);
+      } else if (sessionGen === reauthSessionGenRef.current) {
+        if (deletionAccount()) setDeletePhase('reauth_entering_phone');
+        else handleDeleteModalDismiss();
       }
     }
   };
@@ -1214,6 +1367,7 @@ export default function App() {
               user={user}
               onMessageUser={handleMessageUser}
               setView={navigatePrimary}
+              myClaim={myClaim}
               pendingSpotId={pendingSpotId}
               onPendingSpotConsumed={() => setPendingSpotId(null)}
               onPendingSpotUnavailable={() => {
@@ -1250,7 +1404,20 @@ export default function App() {
                 unreadMessagesCount={unreadMessagesCount}
                 pendingUpdatesCount={pendingUpdatesCount}
                 androidBackRef={messagesAndroidBackRef}
+                onViewPing={(id) => {
+                  setActiveChatContext(null);
+                  setChatReturnSpotId(null);
+                  setPendingSpotId(id);
+                  setCurrentView(AppView.MAP);
+                }}
               />
+              <ClaimBar className="is-over-nav" state={myClaim} onOpen={(id) => {
+                myClaim.markOpened();
+                setActiveChatContext(null);
+                setChatReturnSpotId(null);
+                setPendingSpotId(id);
+                setCurrentView(AppView.MAP);
+              }} />
             </div>
           )}
         </>
@@ -1278,7 +1445,7 @@ export default function App() {
               onboardingHandoff.start('fade', null, () => {
                 clearPendingIntent();
                 localStorage.setItem('hasSeenOnboarding', '1');
-                setOnboardingReturn(null);
+                setOnboardingReturn('account');
                 setCurrentView(AppView.CREATE_ACCOUNT);
                 setFocusCreateAccount(true);
               });
@@ -1293,12 +1460,14 @@ export default function App() {
       case AppView.CREATE_ACCOUNT:
         return <CreateAccountView
           onContinue={handleCreateAccount}
-          onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'story' ? () => setCurrentView(AppView.ONBOARDING) : undefined}
+          onBack={ONBOARDING_V2_ENABLED && onboardingReturn !== null ? () => setCurrentView(AppView.ONBOARDING) : undefined}
+          existingAccount={onboardingReturn === 'account'}
           onOpenLegal={document => setViewWithLegalReturn(legalViewFor(document))}
         />;
       case AppView.VERIFY_PHONE:
         return <VerifyPhoneView
           phone={phone}
+          existingAccount={onboardingReturn === 'account'}
           confirmationResult={confirmationResult!}
           onVerify={async () => {
             // Primary: look up by UID — all user docs use firebaseUser.uid as doc ID.
@@ -1319,7 +1488,7 @@ export default function App() {
       case AppView.COMPLETE_PROFILE:
         return <SetupProfileView phone={phone} onSave={handleSaveProfile} onSkip={() => setCurrentView(AppView.PROFILE)} />;
       case AppView.EDIT_PROFILE:
-        return <EditProfileView onBack={() => setCurrentView(AppView.SETTINGS)} />;
+        return <EditProfileView onBack={() => setCurrentView(editProfileReturn)} />;
       case AppView.AI_ASSISTANT:
         // The Sign Scanner owns its header and Back. It replaced the Parking Tools hub, so the
         // map's Scan entry point opens the scanner directly.
@@ -1335,17 +1504,22 @@ export default function App() {
       case AppView.PROFILE:
         return <ProfileView user={user} setView={navigatePrimary} onBack={() => setCurrentView(AppView.MAP)} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
       case AppView.SETTINGS:
-        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={handleLogout} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} theme={theme} toggleTheme={toggleTheme} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} />;
+        return <SettingsView user={user} setView={setViewWithLegalReturn} onBack={() => setCurrentView(AppView.PROFILE)} onLogout={() => setLogoutAsked(true)} onDeleteAccount={handleDeleteAccount} onPreviewOnboarding={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewOnboarding(true) : undefined} onPreviewLocation={ONBOARDING_V2_ANDROID_PREVIEW_ENABLED && user?.id ? () => setPreviewLocation(true) : undefined} themePreference={themePreference} onThemeChange={setThemePreference} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} notificationRuntime={notificationRuntime} phoneNumber={auth.currentUser?.phoneNumber} />;
       case AppView.NOTIFICATIONS_SETTINGS:
         return <NotificationsSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} />;
       case AppView.LOCATION_SETTINGS:
-        return <LocationSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
+        return <LocationSettingsView onBack={() => setCurrentView(locationReturnRef.current)} returnsToMap={locationReturnRef.current === AppView.MAP} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} />;
       case AppView.LANGUAGE_SETTINGS:
         return <LanguageSettingsView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.BLOCKED_USERS:
         return <BlockedUsersView user={user} onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.NOTIFICATIONS:
-        return <NotificationsView user={user} onBack={() => setCurrentView(AppView.MAP)} onSelectSpot={(id) => { setPendingSpotId(id); setCurrentView(AppView.MAP); }} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} setView={navigatePrimary} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />;
+        return (
+          <>
+            <NotificationsView user={user} onBack={() => setCurrentView(AppView.MAP)} onSelectSpot={(id) => { setPendingSpotId(id); setCurrentView(AppView.MAP); }} permissionState={nearbyPermissionState(locationAccess, { locationServicesEnabled })} callbacks={locationCallbacks} notificationRuntime={notificationRuntime} notificationBusy={notificationBusy} onEnableNotifications={handleEnableNotifications} onRecheckNotifications={handleRecheckNotifications} setView={navigatePrimary} unreadMessagesCount={unreadMessagesCount} pendingUpdatesCount={pendingUpdatesCount} />
+            <ClaimBar className="is-over-nav" state={myClaim} onOpen={(id) => { myClaim.markOpened(); setPendingSpotId(id); setCurrentView(AppView.MAP); }} />
+          </>
+        );
       case AppView.ADMIN_LOGIN:
         return <AdminLoginView onVerified={() => setCurrentView(AppView.ADMIN_DASHBOARD)} />;
       case AppView.ADMIN_DASHBOARD:
@@ -1357,14 +1531,14 @@ export default function App() {
       case AppView.TERMS_OF_USE:
         return <TermsOfUseView onBack={closeLegal} />;
       case AppView.CONTACT_US:
-        return <ContactUsView onBack={() => setCurrentView(AppView.PROFILE)} />;
+        return <ContactUsView onBack={() => setCurrentView(AppView.SETTINGS)} />;
       case AppView.EDIT_VEHICLE: {
         const afterVehicle = locationAccess === 'unknown' ? AppView.LOCATION_PROMPT : AppView.MAP;
         return <EditVehicleView
           user={user}
           onBack={() => { setVehicleOnboarding(false); setCurrentView(vehicleOnboarding ? afterVehicle : AppView.PROFILE); }}
           isOnboarding={vehicleOnboarding}
-          onSkip={() => { setVehicleOnboarding(false); setCurrentView(afterVehicle); }}
+          onSkip={vehicleOnboarding ? () => { setVehicleOnboarding(false); setCurrentView(afterVehicle); } : undefined}
         />;
       }
       case AppView.LOCATION_PROMPT:
@@ -1392,6 +1566,7 @@ export default function App() {
           <AppCheckQaPanel />
         </Suspense>
       )}
+      <UpdateRequiredGate />
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
@@ -1405,7 +1580,8 @@ export default function App() {
           cancelling={onboardingHandoff.tx.cancelling} onDone={onboardingHandoff.done} />
       )}
 
-      {pushToast && (
+      {/* A new message is already visible while Messages is open (D-05). */}
+      {pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
         <ForegroundNotificationToast
           title={pushToast.title}
           body={pushToast.body}
@@ -1419,14 +1595,33 @@ export default function App() {
         />
       )}
 
+      {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
+
+      {user && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+        <AgeNotice
+          onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
+          onLogout={handleLogout}
+          onOpenTerms={() => setViewWithLegalReturn(AppView.TERMS_OF_USE)}
+        />
+      )}
+
       {titleUnlock && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 bg-[var(--color-glass)] backdrop-blur-xl border border-yellow-500/30 rounded-2xl px-6 py-4 shadow-2xl text-center pointer-events-none">
           <div className="text-3xl mb-1">👑</div>
-          <p className="text-sm font-bold text-[var(--color-text)]">New Title Unlocked!</p>
-          <p className="text-base font-extrabold text-[var(--color-warning)] mt-0.5">{titleUnlock}</p>
+          <p className="text-sm font-bold text-[var(--color-text)]">{t('profile.title_unlocked')}</p>
+          <p className="text-base font-extrabold text-[var(--color-warning)] mt-0.5">{titleText(titleUnlock)}</p>
         </div>
       )}
 
+      {logoutAsked && currentView === AppView.SETTINGS && (
+        <LogoutSheet
+          userId={user?.id ?? null}
+          claim={myClaim.claim}
+          onCancel={() => setLogoutAsked(false)}
+          onReturnToHandoff={id => { setLogoutAsked(false); myClaim.markOpened(); setPendingSpotId(id); setCurrentView(AppView.MAP); }}
+          onConfirm={confirmLogout}
+        />
+      )}
       {deletePhase !== 'idle' && (
         <AccessibleModal
           ariaLabel={t('settings.delete_confirm_title')}
@@ -1457,11 +1652,15 @@ export default function App() {
               </>
             )}
             {deletePhase === 'deleting' && (
-              <p className="text-center text-[var(--color-text)] py-4">{t('settings.delete_deleting')}</p>
+              <p role="status" className="text-center text-[var(--color-text)] py-4">{t(checkingDeletion ? 'settings.delete_checking' : 'settings.delete_deleting')}</p>
             )}
             {deletePhase === 'failed' && (
               <>
-                <p className="text-center text-red-500 mb-4">{t('settings.delete_failed')}</p>
+                <p role="alert" className="text-center text-red-500 mb-4">
+                  {t(deletionOutcome === 'partial' ? 'settings.delete_partial'
+                    : deletionOutcome === 'unknown' ? 'settings.delete_unknown'
+                    : 'settings.delete_failed')}
+                </p>
                 <div className="flex gap-3">
                   <button
                     ref={deleteCancelRef}
@@ -1471,10 +1670,10 @@ export default function App() {
                     {t('settings.delete_cancel')}
                   </button>
                   <button
-                    onClick={handleDeleteConfirm}
+                    onClick={deletionOutcome === 'unknown' ? handleCheckDeletion : handleDeleteConfirm}
                     className="flex-1 py-3 rounded-xl bg-red-600 text-white font-semibold"
                   >
-                    {t('settings.delete_retry')}
+                    {t(deletionOutcome === 'unknown' ? 'settings.delete_check_again' : 'settings.delete_retry')}
                   </button>
                 </div>
               </>
@@ -1515,6 +1714,8 @@ export default function App() {
                   value={reauthOtp}
                   onChange={e => setReauthOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="123456"
+                  aria-label={t('settings.delete_reauth_code_label')}
+                  autoComplete="one-time-code"
                   className="w-full mb-3 px-4 py-3 rounded-xl border border-[var(--color-border)] bg-transparent text-[var(--color-text)] text-center tracking-widest text-xl placeholder:text-[var(--color-text-secondary)] focus:outline-none focus:border-red-500"
                 />
                 <div className="flex gap-3 mb-3">

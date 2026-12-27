@@ -121,7 +121,9 @@ jobs:
         run: npm ci
 
       - name: Install Firebase CLI
-        run: npm install -g firebase-tools@15.24.0
+        # Same pin as PR Gate (#397). 15.24.0 ships cloud-firestore-emulator v1.21.0, which
+        # turns a lost T2R-G3-6 claim race into `internal`; v1.22.0 and production do not.
+        run: npm install -g firebase-tools@15.31.0
 
       # TM-16: SHA-pinned. Verify with:
       #   gh api repos/actions/cache/git/ref/tags/v4.2.4 --jq .object.sha

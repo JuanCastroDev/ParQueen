@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { readThemePreference, resolveTheme } from '../utils/themePreference';
 
 /**
  * Guard for the branded loading standard (docs/LOADING_STATES.md).
@@ -143,6 +144,7 @@ describe('public/theme-boot.js', () => {
     theme = null as string | null,
     lang = null as string | null,
     storageThrows = false,
+    phoneDark = true,
     reactMounted = false,
   } = {}) => {
     const classes = new Set<string>();
@@ -165,6 +167,7 @@ describe('public/theme-boot.js', () => {
     runInNewContext(script, {
       window: {
         location: { pathname: path, reload: () => { reloads += 1; } },
+        matchMedia: () => ({ matches: phoneDark }),
         localStorage: {
           getItem: (key: string) => {
             if (storageThrows) throw new Error('blocked');
@@ -193,12 +196,14 @@ describe('public/theme-boot.js', () => {
     };
   };
 
-  it("mirrors App.tsx: dark unless the user saved 'light'", () => {
-    expect(read('App.tsx')).toContain("return localStorage.getItem('theme') || 'dark';");
-    expect(boot().dark).toBe(true);
-    expect(boot({ theme: 'dark' }).dark).toBe(true);
-    expect(boot({ theme: 'light' }).dark).toBe(false);
-    expect(boot({ storageThrows: true }).dark).toBe(true);
+  it('mirrors utils/themePreference.ts: the saved appearance, or the phone when nothing is saved', () => {
+    for (const phoneDark of [true, false]) {
+      for (const theme of [null, 'system', 'dark', 'light']) {
+        const preference = readThemePreference({ getItem: () => theme });
+        expect(boot({ theme, phoneDark }).dark).toBe(resolveTheme(preference, phoneDark) === 'dark');
+      }
+      expect(boot({ storageThrows: true, phoneDark }).dark).toBe(phoneDark);
+    }
   });
 
   it('leaves public legal pages light, exactly as before (they never mount App)', () => {
@@ -333,7 +338,8 @@ describe('native launch screen hand-off (Android)', () => {
     expect(activity).toContain('webView.postVisualStateCallback(');
     expect(activity).toContain('webView.postOnAnimation(fadeOut)');
     expect(activity).toContain('mainHandler.postDelayed(fadeOut, MAX_EXIT_WAIT_MS)');
-    expect(activity).toContain('.withEndAction(provider::remove)');
+    expect(activity).toContain('.withEndAction(() -> removeKeepingBarStyle(provider))');
+    expect(activity).toContain('provider.remove();');
     const exitWait = Number(activity.match(/MAX_EXIT_WAIT_MS = (\d+);/)?.[1]);
     const fade = Number(activity.match(/EXIT_FADE_MS = (\d+);/)?.[1]);
     expect(exitWait).toBeGreaterThan(0);

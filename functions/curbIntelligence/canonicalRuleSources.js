@@ -14,6 +14,16 @@ function validIdentity(identity) {
     && Boolean(normalizeBlockFaceId(identity.officialBlockFaceId));
 }
 
+// Left for selecting, saving and returning the answer. Without it one slow
+// source could use the whole request and discard the rules another source found.
+const ANSWER_RESERVE_MS = 750;
+
+function answerDeadline(deadlineAt) {
+  if (!Number.isFinite(deadlineAt)) return undefined;
+  const remaining = Math.max(0, deadlineAt - Date.now());
+  return deadlineAt - Math.min(ANSWER_RESERVE_MS, remaining / 4);
+}
+
 async function boundedLookup(lookup, input, options, ownMs = CURB_RESOLUTION_POLICY.sourceDeadlineMs) {
   const controller = new AbortController();
   let finishAbort;
@@ -44,10 +54,11 @@ async function boundedLookup(lookup, input, options, ownMs = CURB_RESOLUTION_POL
   });
 }
 
-async function loadCanonicalRules(identity, options = {}) {
+async function loadCanonicalRules(identity, callerOptions = {}) {
   if (!validIdentity(identity)) {
     return { state: 'unsupported', reason: 'canonical_identity_required' };
   }
+  const options = { ...callerOptions, deadlineAt: answerDeadline(callerOptions.deadlineAt) };
   const sourceInput = { identity, signal: options.signal, deadlineAt: options.deadlineAt };
   const dotLookup = options.dotLookup || runCanonicalDotLookup;
   const parkNycLookup = options.parkNycLookup || runCanonicalMeterLookup;

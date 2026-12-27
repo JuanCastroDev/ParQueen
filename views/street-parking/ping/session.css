@@ -1,0 +1,50 @@
+/* The app's parking-session sheet on top of the approved Ping styles (ping.css). */
+
+.pq-ping .p2-car-since { font-size: 13px; line-height: 18px; color: var(--p2-muted); }
+
+/* Street Intelligence keeps its own content and honesty rules; here it loses its
+   card chrome so it reads as the sheet's "Parking rules" block. */
+.pq-ping .pq-session-rules .pq-mycar-intel,
+.pq-ping .pq-session-rules .pq-mycar-intel-unavailable,
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--p2-text);
+}
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel--danger {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--p2-danger-soft);
+}
+.pq-ping .pq-bottom-sheet .pq-session-rules :is(.pq-mycar-intel-reason, .pq-mycar-intel-label) {
+  color: var(--p2-muted);
+  font-size: 14px;
+  line-height: 19px;
+}
+.pq-ping .pq-bottom-sheet .pq-session-rules :is(.pq-mycar-intel-street, .pq-mycar-intel-street p, .pq-mycar-intel-hero) {
+  color: var(--p2-text);
+}
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-datetime { color: var(--p2-text); font-size: 17px; line-height: 23px; }
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-datetime.is-danger { color: var(--p2-danger); }
+.pq-ping .pq-session-rules .pq-mycar-intel-side-btn { min-height: 44px; }
+.pq-ping .pq-session-rules .pq-rules-retry { margin-top: 8px; }
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-hero-icon {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--p2-soft, rgba(100, 116, 139, 0.12));
+  box-shadow: none;
+  color: var(--p2-muted);
+}
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-hero-icon.is-safe { color: var(--p2-success, #0f7a4a); }
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-hero-icon.is-danger { background: var(--p2-danger-soft); color: var(--p2-danger); }
+.pq-ping .pq-bottom-sheet .pq-session-rules .pq-mycar-intel-hero-icon.is-caution { color: var(--p2-warning, #a16207); }
+.pq-ping .pq-session-rules .pq-mycar-intel-street { min-height: 20px; }
+.p3-sign-rem { display: flex; align-items: flex-start; gap: 0.75rem; min-height: 2.75rem; padding: 0.625rem 0; cursor: pointer; }
+.p3-sign-rem input { width: 1.375rem; height: 1.375rem; flex: none; }
+.p3-sign-rem > span { display: flex; flex-direction: column; }

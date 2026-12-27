@@ -81,7 +81,7 @@ export const NavigationBar: React.FC<NavigationBarProps> = ({
                 className={`mobile-primary-nav-item${active ? ' is-active' : ''}`}
             >
                 <span className="mobile-primary-nav-icon-wrap" aria-hidden="true">
-                    <Icon size={20} strokeWidth={active ? 2.4 : 2} />
+                    <Icon size={22} strokeWidth={active ? 2.4 : 2} />
                     {!!badge && badge > 0 && badgeId && (
                         <span data-nav-badge={badgeId} className="mobile-primary-nav-badge">
                             {badgeLabel(badge)}

@@ -98,11 +98,15 @@ describe('browser mapping architecture', () => {
   it('keeps active Mapbox rendering, search, reverse geocoding, and directions wired', () => {
     const mapView = read('views/StreetParkingView.tsx');
     const search = read('views/street-parking/useSearch.ts');
-    const mapUtils = read('views/street-parking/utils.ts');
+    const palette = read('views/street-parking/mapPalette.ts');
+    const routing = read('views/street-parking/routing.ts');
 
-    expect(mapView).toContain('mapbox://styles/mapbox/');
+    expect(palette).toContain('mapbox://styles/mapbox/');
+    expect(mapView).toContain('style: mapStyleUrl(theme)');
     expect(mapView).toContain('getMapboxToken()');
     expect(search).toContain('api.mapbox.com/geocoding');
-    expect(mapUtils).toContain('api.mapbox.com/directions');
+    expect(routing).toContain('api.mapbox.com/directions');
+    expect(mapView).toMatch(/drawRoute\(mapRef\.current/);
+    expect(mapView).toContain('refreshRoute(mapRef.current');
   });
 });

@@ -1,7 +1,6 @@
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildGeoQueryRanges } from './geoQuery';
 
 // BottomSheet needs window/requestAnimationFrame; this vitest environment
 // (environment: 'node') has none of these globals at all.
@@ -32,32 +31,36 @@ vi.hoisted(() => {
 
 vi.mock('../../firebase', () => ({ db: {} }));
 
+// The discoverPings callable: one request per fetch.
 interface PendingCall {
-    constraints: any[];
+    area: { lat: number; lng: number; radiusMiles: number };
     resolve: (docs: any[]) => void;
     reject: (err: unknown) => void;
 }
 let pendingCalls: PendingCall[] = [];
-// When set, every getDocs call auto-resolves immediately with these docs —
-// the common case. Set to null to take manual control (async-safety /
-// partial-failure tests) via `pendingCalls`.
+// When set, every request is answered immediately with these docs — the common
+// case. Set to null to take manual control via `pendingCalls`.
 let broadcastDocs: any[] | null = [];
 
-vi.mock('firebase/firestore', () => ({
-    collection: (_db: any, name: string) => ({ __name: name }),
-    query: (base: any, ...constraints: any[]) => ({ __name: base.__name, __constraints: constraints }),
-    where: (field: string, op: string, value: any) => ({ __kind: 'where', field, op, value }),
-    orderBy: (field: string) => ({ __kind: 'orderBy', field }),
-    getDocs: (q: any) => new Promise((resolve, reject) => {
+vi.mock('firebase/app', () => ({ getApp: () => ({}) }));
+vi.mock('firebase/functions', () => ({
+    getFunctions: () => ({}),
+    httpsCallable: (_functions: unknown, name: string) => (area: any) => new Promise((resolve, reject) => {
+        if (name !== 'discoverPings') throw new Error(`unexpected callable ${name}`);
         const call: PendingCall = {
-            constraints: q.__constraints,
-            resolve: (docs: any[]) => resolve({ docs }),
+            area,
+            resolve: (docs: any[]) => resolve({ data: { pings: docs.map(d => {
+                const data = d.data();
+                return { ...data, id: d.id, reportedAt: data.reportedAt.toMillis(), expiresAt: data.expiresAt.toMillis() };
+            }) } }),
             reject,
         };
         pendingCalls.push(call);
         if (broadcastDocs !== null) call.resolve(broadcastDocs);
     }),
-    Timestamp: { now: () => ({ toMillis: () => Date.now() }) },
+}));
+vi.mock('firebase/firestore', () => ({
+    Timestamp: { fromMillis: (ms: number) => ({ toMillis: () => ms }) },
 }));
 
 import { ParkingActivitySheet } from './ParkingActivitySheet';
@@ -214,58 +217,16 @@ describe('ParkingActivitySheet — geo-bound fetch', () => {
         });
     });
 
-    describe('geo-bound query architecture', () => {
-        it('issues one getDocs per geohash range from buildGeoQueryRanges(lat, lng, 1mi) for the destination', async () => {
-            const expectedRanges = [...buildGeoQueryRanges(CENTER_LAT, CENTER_LNG, 1)].sort((a, b) => a.start.localeCompare(b.start));
+    // The query shape (status, expiresAt, geohash bounds, de-duplication) is the
+    // server's now: functions/discoverPings.integration.test.js.
+    describe('server discovery request', () => {
+        it('makes one request for the destination and a 1 mile radius', async () => {
             const renderer = await renderSheet();
-
-            expect(pendingCalls.length).toBe(expectedRanges.length);
-            const actualRanges = pendingCalls.map(c => {
-                const gte = c.constraints.find((x: any) => x.field === 'geohash' && x.op === '>=');
-                const lte = c.constraints.find((x: any) => x.field === 'geohash' && x.op === '<=');
-                return { start: gte.value, end: lte.value };
-            }).sort((a, b) => a.start.localeCompare(b.start));
-            expect(actualRanges).toEqual(expectedRanges);
+            expect(pendingCalls.map(c => c.area)).toEqual([{ lat: CENTER_LAT, lng: CENTER_LNG, radiusMiles: 1 }]);
             act(() => renderer.unmount());
         });
 
-        it('each per-range query preserves status/expiresAt filters and adds geohash bounds + orderBy(geohash), with no limit', async () => {
-            const renderer = await renderSheet();
-            expect(pendingCalls.length).toBeGreaterThan(0);
-            pendingCalls.forEach(c => {
-                expect(c.constraints.some((x: any) =>
-                    x.field === 'status' && x.op === 'in' && JSON.stringify(x.value) === JSON.stringify(['available', 'interested']),
-                )).toBe(true);
-                expect(c.constraints.some((x: any) => x.field === 'expiresAt' && x.op === '>')).toBe(true);
-                expect(c.constraints.some((x: any) => x.field === 'geohash' && x.op === '>=')).toBe(true);
-                expect(c.constraints.some((x: any) => x.field === 'geohash' && x.op === '<=')).toBe(true);
-                expect(c.constraints.some((x: any) => x.__kind === 'orderBy' && x.field === 'geohash')).toBe(true);
-                expect(c.constraints.some((x: any) => x.__kind === 'limit')).toBe(false);
-            });
-            act(() => renderer.unmount());
-        });
-
-        it('every range in one fetch shares the exact same expiresAt Timestamp — not recomputed per range', async () => {
-            const renderer = await renderSheet();
-            const timestamps = pendingCalls.map(c => c.constraints.find((x: any) => x.field === 'expiresAt')?.value);
-            expect(timestamps.length).toBeGreaterThan(0);
-            expect(new Set(timestamps).size).toBe(1);
-            act(() => renderer.unmount());
-        });
-
-        it('a document returned by two overlapping ranges is counted exactly once', async () => {
-            broadcastDocs = null;
-            const renderer = await renderSheet();
-            const dup = spotDoc('dup', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 });
-            await act(async () => {
-                pendingCalls.forEach(c => c.resolve([dup]));
-                for (let i = 0; i < 8; i++) await Promise.resolve();
-            });
-            expect(statValue(renderer, 'Active Pings')).toBe('1');
-            act(() => renderer.unmount());
-        });
-
-        it('a geohash false-positive (returned by a range but outside the true 1-mile radius) is excluded by the exact-distance filter', async () => {
+        it('a geohash false-positive (returned for a cell but outside the true 1-mile radius) is excluded by the exact-distance filter', async () => {
             broadcastDocs = [spotDoc('far', { reportedAtMs: T0, expiresAtMs: T0 + 60_000, lat: latOffsetForMiles(2.0), lng: CENTER_LNG })];
             const renderer = await renderSheet();
             expect(text(renderer)).toContain('No parking activity near');
@@ -279,11 +240,11 @@ describe('ParkingActivitySheet — geo-bound fetch', () => {
             act(() => renderer.unmount());
         });
 
-        it('source contract: the old bare/citywide query is replaced by geo-bounded per-range queries', () => {
+        it('source contract: discovery comes from the server feed, never a direct spots query', () => {
             const fs = require('fs');
             const source = fs.readFileSync(new URL('./ParkingActivitySheet.tsx', import.meta.url), 'utf8');
-            expect(source).toMatch(/buildGeoQueryRanges/);
-            expect(source).toMatch(/geohash/);
+            expect(source).toMatch(/fetchOpenPings/);
+            expect(source).not.toMatch(/collection\(/);
         });
     });
 
@@ -332,21 +293,6 @@ describe('ParkingActivitySheet — geo-bound fetch', () => {
         });
     });
 
-    describe('partial range failure', () => {
-        it('one range query rejecting fails the whole fetch — no partial result is shown as if it were complete', async () => {
-            broadcastDocs = null;
-            const renderer = await renderSheet();
-            const calls = [...pendingCalls];
-            expect(calls.length).toBeGreaterThan(1);
-
-            await act(async () => {
-                calls[0].resolve([spotDoc('a', { reportedAtMs: T0, expiresAtMs: T0 + 60_000 })]);
-                calls[1].reject(new Error('range failed'));
-                calls.slice(2).forEach(c => c.resolve([]));
-                for (let i = 0; i < 8; i++) await Promise.resolve();
-            });
-            expect(text(renderer)).toContain('No parking activity near');
-            act(() => renderer.unmount());
-        });
-    });
+    // A range that fails on the server fails the whole request, so there is no
+    // partial result to show (covered above by the failure fallback).
 });

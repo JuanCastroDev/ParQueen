@@ -24,7 +24,7 @@ Confirmed on `main` after Stage A:
 
 `CODE_SIGN_IDENTITY` at the project level remains the Capacitor default `iPhone Developer`. Stage B does not change it. Distribution re-signing belongs to the Stage C export.
 
-Native plugins linked from `ios/App/CapApp-SPM/Package.swift`: Capacitor, Cordova, App, Geolocation, Push Notifications. iOS product code uses native Geolocation for foreground location; camera and push remain on their existing non-native product paths. App Check remains on its dedicated iOS bridge. No background-location mode is enabled.
+Native plugins linked from `ios/App/CapApp-SPM/Package.swift`: Capacitor, Cordova, App, Geolocation, Push Notifications. iOS product code uses native Geolocation for foreground location; camera stays on its non-native product path; push uses the native plugin, with Firebase Messaging giving it the FCM token. App Check remains on its dedicated iOS bridge. No background-location mode is enabled.
 
 ## Identifiers
 
@@ -79,7 +79,7 @@ Production build inputs for the signed archive. Names only:
 | `VITE_MAPBOX_TOKEN` | Actions variable. PR Gate already uses `vars.VITE_MAPBOX_TOKEN`. | Required. `vite build` fails closed without it. |
 | `VITE_FIREBASE_APPCHECK_SITE_KEY` | Actions variable | Required for the iOS bundle. Capacitor iOS initializes App Check with `ReCaptchaEnterpriseProvider` only when this is set. |
 | `VITE_SENTRY_DSN` | Actions variable | Optional for compilation. Supply it when the TestFlight bundle should include Sentry. |
-| `VITE_FIREBASE_VAPID_KEY` | Actions variable | Not required for the first iOS TestFlight. The iOS shell does not register for push. |
+| `VITE_FIREBASE_VAPID_KEY` | Actions variable | Not required for the first iOS TestFlight. The iOS app registers for push natively, so no web key is involved. |
 | `SENTRY_AUTH_TOKEN` | Secret | Optional. Source-map upload runs only when this, `SENTRY_ORG`, and `SENTRY_PROJECT` are all set. |
 | `SENTRY_ORG` | Variable | Optional. Same rule as the auth token. |
 | `SENTRY_PROJECT` | Variable | Optional. Same rule as the auth token. |
@@ -148,7 +148,7 @@ No capability is added in Stage B.
 | Camera | Info.plist usage string only. iOS capture stays on the browser file input. No camera entitlement. |
 | Photo library | No entitlement. No photo-library usage string. iOS gallery stays on the browser file input. |
 | Location | Info.plist when-in-use and always strings are present and the linked Capacitor Geolocation plugin is used for foreground iOS location. No location entitlement and no background mode. |
-| Push | Not required. `aps-environment` stays absent. iOS notifications stay on the browser path and are classified unavailable in the native shell. |
+| Push | `aps-environment` is in the entitlements and the app registers natively for FCM. Delivery also needs an APNs key uploaded to the Firebase project and has not been tested on a device. |
 | Sign in with Apple, associated domains, Keychain sharing, background modes, App Attest | Not required. |
 
 App Check on Capacitor iOS uses the existing web reCAPTCHA Enterprise site key. Do not add App Attest for this build. Whether reCAPTCHA succeeds inside the device WebView is a later device test, not a signing change.

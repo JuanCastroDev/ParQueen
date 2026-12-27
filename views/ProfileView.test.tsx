@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -245,11 +247,12 @@ describe('ProfileView — RecentActivity bounded queries', () => {
         expect(queryFor('spotFeedback').some((c: any) => c.field === 'outcome')).toBe(false);
     });
 
-    it('4: the Spots found count query — userId == and outcome == success, no orderBy, no limit', async () => {
+    it('4: the Spots found count query — spots received and confirmed by the server, no orderBy, no limit', async () => {
         await renderProfile({ id: 'me' });
+        expect(countQueryLog[0].name).toBe('spots');
         expect(countQueryLog[0].constraints).toEqual([
-            { __kind: 'where', field: 'userId', op: '==', value: 'me' },
-            { __kind: 'where', field: 'outcome', op: '==', value: 'success' },
+            { __kind: 'where', field: 'interestedUserId', op: '==', value: 'me' },
+            { __kind: 'where', field: 'claimState', op: '==', value: 'completed_success' },
         ]);
     });
 
@@ -702,4 +705,12 @@ describe('ProfileView — avatar moderation timeout matches the 120-second serve
             act(() => r.unmount());
         }
     });
+});
+
+describe('rank names', () => {
+  it('wrap on a narrow phone instead of being cut off (Spanish names are long)', () => {
+    const source = readFileSync(path.resolve(__dirname, 'ProfileView.tsx'), 'utf8');
+    expect(source).not.toContain('<span className="truncate">{currentTitle}</span>');
+    expect(source).not.toContain('<span className="truncate">{titleText(journey.next.title)}</span>');
+  });
 });

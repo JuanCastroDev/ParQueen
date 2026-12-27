@@ -42,7 +42,7 @@ The Xcode project still inherits the Capacitor default identity `iPhone Develope
 
 The archive command now uses CI ad-hoc signing: `CODE_SIGN_IDENTITY=-`, `AD_HOC_CODE_SIGNING_ALLOWED=YES`, and `CODE_SIGN_STYLE=Automatic`. On the manual job, `DEVELOPMENT_TEAM` still comes from `APPLE_TEAM_ID`. The archive command does not update provisioning and does not pass the App Store Connect API key. No device is registered for this, and the project file is unchanged.
 
-Pull requests create the same ad-hoc archive with the Stage A CI-only web bundle and without a team. The probe checks that the archive and `App.app` exist, with bundle ID `app.parqueen`, version `1.0`, and build `5`. It does not require a distribution signature and it does not upload the archive.
+Pull requests create the same ad-hoc archive with the Stage A CI-only web bundle and without a team. The probe checks that the archive and `App.app` exist, with bundle ID `app.parqueen`, version `1.0`, and build `15` (the number in the project file). It does not require a distribution signature and it does not upload the archive.
 
 Export remains the distribution step. It uses Xcode 26 `app-store-connect`, destination `export`, automatic signing, and `manageAppVersionAndBuildNumber` false, with provisioning updates and the Team API key. The IPA stays on the ephemeral runner. The workflow does not send it to App Store Connect and does not publish it as a GitHub artifact.
 

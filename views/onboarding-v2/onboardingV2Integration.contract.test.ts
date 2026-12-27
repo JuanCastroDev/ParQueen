@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEVICE_STATE_INVENTORY } from '../../utils/deviceStatePolicy';
 import { ONBOARDING_V2_ENABLED } from '../../utils/onboardingFlags';
 
 const root = join(__dirname, '..', '..');
@@ -113,13 +114,15 @@ describe('signup with Onboarding 2.0', () => {
     expect(app).not.toMatch(/onChooseIntent|setOnboardingReturn\('choose'\)/);
   });
 
-  it('the existing-account route crossfades to the same sign-up, clears any stale intention and offers no Back to the story', () => {
+  it('the existing-account route crossfades to the same sign-up, clears any stale intention and Back returns to the welcome, not the story', () => {
     const v2 = between(app, 'return <OnboardingV2View', '/>;');
     const account = between(v2, 'onAccount={() => {', 'androidBackRef=');
     expect(account).toContain("onboardingHandoff.start('fade', null, () => {");
     expect(account).toContain('clearPendingIntent();');
     expect(account).toContain("localStorage.setItem('hasSeenOnboarding', '1');");
-    expect(account).toContain('setOnboardingReturn(null);');
+    expect(account).toContain("setOnboardingReturn('account');");
+    // 'account' returns to the welcome: only 'story' opens the completed story
+    expect(app).toContain("initialState={onboardingReturn === 'story' ? 'end' : 'welcome'}");
     expect(account).toContain('setCurrentView(AppView.CREATE_ACCOUNT);');
   });
 
@@ -139,17 +142,18 @@ describe('signup with Onboarding 2.0', () => {
     expect(read('views/CreateAccountView.tsx')).toMatch(/<h1[^>]*id="create-account-heading"[^>]*tabIndex=\{-1\}/);
   });
 
-  it('Android Back stops a running transition: before the swap nothing moved; after it, back to the completed story', () => {
+  it('Android Back stops a running transition: before the swap nothing moved; after it, back to where it started', () => {
     const back = between(app, '// Onboarding 2.0 hand-off running: Back stops it.', 'diag(\'back:press\'');
     expect(back).toContain('if (state.currentView === AppView.ONBOARDING || state.currentView === AppView.CREATE_ACCOUNT) {');
     expect(back).toContain("if (handoff === 'before-swap') return;");
-    expect(back).toMatch(/if \(handoff === 'after-swap' && state\.onboardingReturn === 'story'\) \{\s+setCurrentView\(AppView\.ONBOARDING\);/);
+    expect(back).toMatch(/if \(handoff === 'after-swap' && state\.onboardingReturn !== null\) \{\s+setCurrentView\(AppView\.ONBOARDING\);/);
   });
 
-  it('Create account offers Back to the story only when it was reached from it', () => {
+  it('the phone screen offers Back only when it was reached from onboarding, and words a returning driver as logging in', () => {
     const create = between(app, 'case AppView.CREATE_ACCOUNT:', 'case AppView.VERIFY_PHONE:');
-    expect(create).toContain("onBack={ONBOARDING_V2_ENABLED && onboardingReturn === 'story' ? () => setCurrentView(AppView.ONBOARDING) : undefined}");
-    expect(app).toContain("returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn === 'story'");
+    expect(create).toContain("onBack={ONBOARDING_V2_ENABLED && onboardingReturn !== null ? () => setCurrentView(AppView.ONBOARDING) : undefined}");
+    expect(create).toContain("existingAccount={onboardingReturn === 'account'}");
+    expect(app).toContain("returnToOnboarding: ONBOARDING_V2_ENABLED && state.onboardingReturn !== null");
   });
 });
 
@@ -293,15 +297,16 @@ describe('Guided Final design fidelity (approved prototype, docs/previews/onboar
 describe('sign-out and deletion', () => {
   it('logout clears the intention with all account state, keeping only device preferences', () => {
     const logout = between(database, 'export const logoutUser', 'await signOut(auth);');
-    expect(logout).toContain('localStorage.clear()');
-    expect(logout).toContain("ONBOARDING_V2_ENABLED ? localStorage.getItem('parqueen_lang') : null");
-    expect(logout).toContain("ONBOARDING_V2_ENABLED ? localStorage.getItem('hasSeenOnboarding') : null");
-    expect(logout).not.toContain('parqueen_onboarding_intent');
+    expect(logout).toContain("clearDeviceState('logout')");
+    const keptOnLogout = DEVICE_STATE_INVENTORY.filter(entry => entry.keepOn.includes('logout')).map(entry => entry.key);
+    expect(keptOnLogout).toEqual(expect.arrayContaining(['parqueen_lang', 'hasSeenOnboarding']));
+    expect(keptOnLogout).not.toContain('parqueen_onboarding_intent_v1');
   });
 
   it('account deletion keeps only theme and language, so the intention is removed', () => {
     const clear = between(app, 'const clearLocalAccountState = () => {', '};');
-    expect(clear).toContain('localStorage.clear()');
-    expect(clear).not.toContain('onboarding_intent');
+    expect(clear).toContain("clearDeviceState('deletion')");
+    expect(DEVICE_STATE_INVENTORY.filter(entry => entry.store === 'local' && entry.keepOn.includes('deletion')).map(entry => entry.key))
+      .toEqual(['theme', 'parqueen_lang']);
   });
 });

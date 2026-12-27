@@ -3,6 +3,7 @@ import type { NotificationIntent } from './notificationIntent';
 interface NotificationNavigationActions {
   openPing: (spotId: string) => void;
   openMyCar: () => void;
+  openMessages: () => void;
   openNotifications: () => void;
 }
 
@@ -16,6 +17,9 @@ export function executeNotificationIntent(
       return;
     case 'my_car':
       actions.openMyCar();
+      return;
+    case 'messages':
+      actions.openMessages();
       return;
     case 'notifications':
       actions.openNotifications();

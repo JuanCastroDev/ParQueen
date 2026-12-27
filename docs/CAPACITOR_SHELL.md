@@ -75,4 +75,4 @@ See `docs/ANDROID_PHASE_2E.md` for the narrow native App Check Capacitor bridge,
 
 ## Out of scope (later phases)
 
-iOS native push / APNs, iOS App Attest, iOS native auth, Mapbox native SDK, Play Console upload, background location, multi-device FCM token lists.
+iOS App Attest, iOS native auth, Mapbox native SDK, Play Console upload, background location, multi-device FCM token lists.

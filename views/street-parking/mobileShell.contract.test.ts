@@ -17,19 +17,33 @@ const ruleBetween = (css: string, startMarker: string, endMarker: string, select
 describe('mobile shell layout contract', () => {
   it('reserves the complete safe-area-aware navigation footprint for primary content and map controls', () => {
     const css = read('index.css');
-    expect(css).toContain('--mobile-primary-nav-space: calc(96px + env(safe-area-inset-bottom, 0px))');
+    expect(css).toContain('--mobile-primary-nav-space: calc(88px + env(safe-area-inset-bottom, 0px))');
     expect(css).toMatch(/\.mobile-primary-screen\s*\{[^}]*padding-bottom:\s*var\(--mobile-primary-nav-space\)/s);
     expect(css).toMatch(/\.mobile-map-controls\s*\{[^}]*padding-bottom:\s*var\(--mobile-primary-nav-space\)/s);
     expect(css).toContain('env(safe-area-inset-top, 0px)');
   });
 
+  it('keeps centre map chrome at least 8px clear of the raised Ping button', () => {
+    const css = read('index.css');
+    const px = (pattern: RegExp) => Number(css.match(pattern)![1]);
+    const dock = px(/\.mobile-primary-nav-surface\s*\{[^}]*height:\s*calc\((\d+)px/s);
+    const inset = px(/\.mobile-primary-nav-surface\s*\{[^}]*padding:\s*(\d+)px/s);
+    const rise = -px(/\.mobile-primary-nav-ping-orbit\s*\{[^}]*top:\s*(-\d+)px/s) - inset;
+    const space = px(/--mobile-primary-nav-space:\s*calc\((\d+)px/);
+    for (const selector of [
+      /@media \(max-width: 767px\) and \(min-height: 501px\)[\s\S]*?\.map-timer-chip\s*\{[^}]*bottom:[^;]*\+ (\d+)px/,
+      /\.mobile-map-controls \.handoff-action-card\s*\{[^}]*bottom:[^;]*\+ (\d+)px/,
+      /\.mobile-map-controls\.mobile-map-controls\s*\{[^}]*\+ (\d+)px/,
+    ]) expect(space + px(selector)).toBeGreaterThanOrEqual(dock + rise + 8);
+  });
+
   it('keeps mobile targets large and keyboard focus visible while desktop retains its header controls', () => {
     const css = read('index.css');
     const header = read('views/street-parking/HeaderBar.tsx');
-    expect(css).toMatch(/\.mobile-primary-nav-item\s*\{[^}]*min-height:\s*70px/s);
+    expect(css).toMatch(/\.mobile-primary-nav-item\s*\{[^}]*min-height:\s*64px/s);
     // Docked (not floating) bottom navigation: flush to the viewport, full width, safe-area inset inside the surface.
     expect(css).toMatch(/\.mobile-primary-nav\s*\{[^}]*bottom:\s*0;[^}]*padding:\s*0;/s);
-    expect(css).toMatch(/\.mobile-primary-nav-surface\s*\{[^}]*width:\s*100%[^}]*padding:[^;]*calc\(8px \+ env\(safe-area-inset-bottom, 0px\)\)[^}]*border-radius:\s*22px 22px 0 0/s);
+    expect(css).toMatch(/\.mobile-primary-nav-surface\s*\{[^}]*width:\s*100%[^}]*padding:[^;]*calc\(6px \+ env\(safe-area-inset-bottom, 0px\)\)[^}]*border-radius:\s*20px 20px 0 0/s);
     expect(css).not.toContain('width: min(92vw, 398px)');
     expect(css).toContain('.mobile-primary-nav-item:focus-visible');
     // Stage A: header avatar/chat/bell are replaced by the always-visible nav; kept hidden so tour targets survive.
@@ -94,36 +108,44 @@ describe('mobile shell layout contract', () => {
       .toContain('--mobile-shell-focus: #86c2ff');
     expect(css).toMatch(/\.map-search-shell,[^}]*backdrop-filter:\s*blur\(/s);
     expect(css).toMatch(/\.map-ai-action\s*\{[^}]*min-height:\s*44px/s);
-    expect(css).toMatch(/\.map-ai-action:focus-visible,[^}]*outline:\s*2px solid var\(--mobile-shell-focus\)/s);
-    expect(css).toMatch(/\.map-primary-cta\s*\{[^}]*letter-spacing:\s*-0\.02em/s);
-    expect(css).toContain('.map-primary-cta-icon');
+    expect(ruleBetween(css, ':root {', '.dark {', ':root')).toContain('--map-chrome-focus: #0b63e6');
+    expect(ruleBetween(css, '.dark {', 'html, body, #root', '\\.dark')).toContain('--map-chrome-focus: #86c2ff');
+    expect(css).toMatch(/\.map-ai-action:focus-visible,\s*\.map-control-button:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--map-chrome-focus\)/s);
+    // The floating desktop CTA was retired with the redesign; the centre Ping is the one share action.
+    expect(css).not.toContain('.map-primary-cta');
+    const activityCss = read('views/street-parking/mapActivityStatus.css');
     expect(css).toContain('.map-status-chip');
-    expect(css).toMatch(/\.map-status-chip\.is-available\s*\{[^}]*min-height:\s*44px/s);
-    expect(css).toMatch(/\.map-status-chip\.is-available:focus-visible\s*\{[^}]*var\(--mobile-shell-focus\)/s);
+    expect(activityCss).toMatch(/\.map-status-chip\.is-available\s*\{[^}]*min-height:\s*48px/s);
+    expect(activityCss).toMatch(/\.map-status-chip\.is-available:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--map-chrome-focus\)/s);
+    expect(activityCss).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.map-status-chip\.map-empty-card\s*\{\s*animation:\s*none/);
     expect(css).toContain('.map-control-button');
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*\.map-primary-cta/s);
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.map-search-shell,\s*\.map-ai-action,\s*\.map-control-button\s*\{\s*transition:\s*none/);
 
     expect(header).toContain('map-header-search-row');
     expect(header).toContain('map-search-shell');
     expect(header).toContain('map-ai-action');
     expect(header).toContain("{t('scanner.entry_label')}");
     expect(header).toContain("aria-label={t('scanner.entry_aria')}");
-    expect(map).toContain('map-status-chip');
+    expect(map).toContain('<MapActivityStatus');
+    expect(read('views/street-parking/MapActivityStatus.tsx')).toContain('map-status-chip');
     expect(map).toContain('map-control-button');
     expect(map).not.toContain('map-primary-cta');
   });
 
-  it('uses one slimmer portrait header grid while retaining touch and responsive geometry', () => {
+  it('uses one 48px header grid with a shared 16px inset while retaining touch and responsive geometry', () => {
     const css = read('index.css');
 
-    expect(css).toContain('--mobile-map-header-width: min(86vw, 372px)');
+    expect(css).toMatch(/--map-chrome-inset:\s*16px;/);
+    expect(css).toMatch(/--map-chrome-max:\s*398px;/);
+    expect(css).toContain('--mobile-map-header-width: min(calc(100% - var(--map-chrome-inset) * 2), var(--map-chrome-max))');
     expect(css).toMatch(/\.map-header-search-row\s*\{[^}]*width:\s*var\(--mobile-map-header-width\)/s);
-    expect(css).toMatch(/\.map-search-shell\s*\{[^}]*flex:\s*1 1 auto[^}]*height:\s*51px/s);
+    expect(css).toMatch(/\.map-search-shell\s*\{[^}]*flex:\s*1 1 auto[^}]*height:\s*48px/s);
     expect(css).toMatch(/\.map-status-row\s*\{[^}]*width:\s*var\(--mobile-map-header-width\)/s);
-    expect(css).toMatch(/\.map-ai-action\s*\{[^}]*height:\s*51px[^}]*min-height:\s*44px/s);
-    expect(css).toMatch(/@media \(max-height: 500px\)[\s\S]*?\.map-search-shell\s*\{[^}]*height:\s*52px/s);
-    expect(css).toMatch(/@media \(max-height: 500px\)[\s\S]*?\.map-ai-action\s*\{[^}]*height:\s*52px[^}]*min-height:\s*44px/s);
-    expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*?\.map-search-shell\s*\{[^}]*height:\s*50px/s);
+    expect(css).toMatch(/\.map-ai-action\s*\{[^}]*height:\s*48px[^}]*min-height:\s*44px/s);
+    expect(css).toMatch(/\.map-search-input\s*\{[^}]*height:\s*44px[^}]*font-size:\s*16px/s);
+    expect(css).toMatch(/\.map-search-cancel\s*\{[^}]*min-height:\s*44px/s);
+    // No breakpoint may override the header control heights.
+    expect(css.match(/\.map-(search-shell|ai-action)\s*\{[^}]*\bheight:/g)).toHaveLength(2);
   });
 
   it('provides intentional light and dark mobile shell palettes with theme-aware map visibility', () => {
@@ -136,17 +158,24 @@ describe('mobile shell layout contract', () => {
       '--mobile-map-overlay:',
       '--mobile-map-edge:',
       '--mobile-ping-cradle:',
+      '--map-chrome-surface:',
+      '--map-chrome-text:',
+      '--map-chrome-muted:',
+      '--map-ping-label:',
+      '--map-control-surface:',
     ]) {
       expect(ruleBetween(css, ':root {', '.dark {', ':root')).toContain(token);
       expect(ruleBetween(css, '.dark {', 'html, body, #root', '\\.dark')).toContain(token);
     }
 
-    expect(css).toMatch(/\.map-search-icon\s*\{[^}]*color:\s*var\(--mobile-shell-text-muted\)/s);
-    expect(css).toMatch(/\.map-search-input\s*\{[^}]*color:\s*var\(--mobile-shell-text\)/s);
-    expect(css).toMatch(/\.map-status-chip\s*\{[^}]*color:\s*var\(--mobile-shell-text-muted\)/s);
-    expect(css).toMatch(/\.mobile-primary-nav-surface\s*\{[^}]*color:\s*var\(--mobile-shell-text-muted\)/s);
-    expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.map-blue-tint-overlay\s*\{[^}]*background:\s*var\(--mobile-map-overlay\)/s);
-    expect(css).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.map-blue-tint-soft\s*\{[^}]*background:\s*var\(--mobile-map-edge\)/s);
+    expect(css).toMatch(/\.map-search-icon\s*\{[^}]*color:\s*var\(--map-chrome-muted\)/s);
+    expect(css).toMatch(/\.map-search-input\s*\{[^}]*color:\s*var\(--map-chrome-text\)/s);
+    expect(css).toMatch(/\.map-status-chip\s*\{[^}]*color:\s*var\(--map-chrome-text\)/s);
+    expect(css).toMatch(/\.mobile-primary-nav-surface\s*\{[^}]*color:\s*var\(--map-chrome-muted\)/s);
+    // The map is never dimmed: the overlay is transparent in both themes and only the edge fades remain.
+    expect(css.match(/--mobile-map-overlay:\s*transparent;/g)).toHaveLength(2);
+    expect(css).toMatch(/\.map-blue-tint-overlay\s*\{\s*background:\s*var\(--mobile-map-overlay\)/);
+    expect(css).toMatch(/\.map-blue-tint-soft\s*\{\s*background:\s*var\(--mobile-map-edge\)/);
   });
 
   it('keeps production Tailwind utilities from overriding semantic shell geometry and foregrounds', () => {
@@ -169,12 +198,13 @@ describe('mobile shell layout contract', () => {
     expect(searchInput).not.toContain('text-[var(--color-text)]');
     expect(searchInput).not.toContain('placeholder-[var(--color-text-secondary)]');
 
+    const activity = read('views/street-parking/MapActivityStatus.tsx');
     const statusRow = classNames(map, 'map-status-row');
     expect(statusRow).not.toMatch(/(?:^|\s)w-full(?:\s|$)/);
     expect(statusRow).toContain('md:w-full');
 
-    for (const statusClass of ['is-available', 'is-empty']) {
-      const statusChip = classNames(map, `map-status-chip ${statusClass}`);
+    for (const statusClass of ['is-available', 'map-empty-card']) {
+      const statusChip = classNames(activity, `map-status-chip ${statusClass}`);
       expect(statusChip).not.toMatch(/(?:^|\s)text-(?:emerald-400|\[var\(--color-text-secondary\)\])(?:\s|$)/);
     }
   });
@@ -194,8 +224,8 @@ describe('mobile shell layout contract', () => {
     const map = read('views/StreetParkingView.tsx');
     expect(map).toContain('map-secondary-controls flex flex-col items-end');
     expect(css).toMatch(/@media \(max-height: 500px\) \{/);
-    expect(css).toMatch(/@media \(max-height: 500px\)[\s\S]*?\.mobile-map-controls \.map-secondary-controls\s*\{[^}]*position:\s*fixed[^}]*right:\s*max\(16px,\s*env\(safe-area-inset-right,\s*0px\)\);[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 10px\)[^}]*flex-direction:\s*column[^}]*gap:\s*10px/s);
-    expect(css).toMatch(/\.map-control-button\s*\{[^}]*width:\s*50px[^}]*height:\s*50px/s);
+    expect(css).toMatch(/@media \(max-height: 500px\)[\s\S]*?\.mobile-map-controls \.map-secondary-controls\s*\{[^}]*position:\s*fixed[^}]*right:\s*max\(var\(--map-chrome-inset\),\s*env\(safe-area-inset-right,\s*0px\)\);[^}]*bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 10px\)[^}]*flex-direction:\s*column[^}]*gap:\s*10px/s);
+    expect(css).toMatch(/\.map-control-button\s*\{[^}]*width:\s*48px[^}]*height:\s*48px/s);
     expect(css).toMatch(/@media \(max-height: 500px\)[\s\S]*?\.map-timer-chip\s*\{[^}]*position:\s*fixed/s);
     expect(map).toContain('map-timer-chip');
   });
@@ -210,8 +240,8 @@ describe('mobile shell layout contract', () => {
     );
 
     expect(portraitControls).toMatch(/position:\s*fixed/);
-    expect(portraitControls).toMatch(/right:\s*max\(16px,\s*env\(safe-area-inset-right,\s*0px\),\s*calc\(50% - 195px\)\)/);
-    expect(portraitControls).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 16px\)/);
+    expect(portraitControls).toMatch(/right:\s*max\(var\(--map-chrome-inset\),\s*env\(safe-area-inset-right,\s*0px\),\s*calc\(50% - var\(--map-chrome-max\) \/ 2\)\)/);
+    expect(portraitControls).toMatch(/bottom:\s*calc\(var\(--mobile-primary-nav-space\) \+ 14px\)/);
     expect(portraitControls).toMatch(/width:\s*auto/);
     expect(portraitControls).toMatch(/margin:\s*0/);
     expect(portraitControls).toMatch(/flex-direction:\s*column/);
@@ -226,10 +256,8 @@ describe('mobile shell layout contract', () => {
     expect(css).not.toMatch(/\.mobile-primary-nav-ping-core\s*\{[^}]*animation:/s);
   });
 
-  it('restores the pre-polish map-shell geometry at the desktop breakpoint', () => {
+  it('keeps the compact 44px Locate control at the desktop breakpoint', () => {
     const css = read('index.css');
-    expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*?\.map-search-shell\s*\{[^}]*height:\s*50px/s);
     expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*?\.map-control-button\s*\{[^}]*width:\s*44px[^}]*height:\s*44px/s);
-    expect(css).toMatch(/@media \(min-width: 768px\)[\s\S]*?\.map-primary-cta\s*\{[^}]*min-height:\s*52px/s);
   });
 });

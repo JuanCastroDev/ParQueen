@@ -61,21 +61,23 @@ describe('finder cancellation notice authority', () => {
     })).rejects.toHaveProperty('code', 'permission-denied');
     await expect(getDoc(doc(finder, 'finderCancelReceipts', 'live_generation'))).rejects.toHaveProperty('code', 'permission-denied');
     const claimer = env.authenticatedContext(CLAIMER).firestore();
-    await setDoc(doc(claimer, 'spotNotifications', 'claimer-ok'), {
+    // The claimer's notice is the cancelClaim callable's to write.
+    await expect(setDoc(doc(claimer, 'spotNotifications', 'claimer-forged'), {
       spotId: 'live',
       senderId: CLAIMER,
       targetUserId: FINDER,
       type: 'claimer_cancelled',
-      message: 'The claimer released the spot.',
+      message: 'The other driver canceled — your spot is available again.',
       createdAt,
-    });
+    })).rejects.toHaveProperty('code', 'permission-denied');
   });
 
   it('keeps finder-cancel notices out of the client create list', () => {
     const rules = readFileSync('firestore.rules', 'utf8');
     const notification = rules.slice(rules.indexOf('match /spotNotifications/'), rules.indexOf('// Design A attestations'));
     expect(notification).not.toContain("'cancelled',");
-    expect(notification).toContain("'claimer_cancelled'");
+    expect(notification).not.toContain("'claimer_cancelled'");
+    expect(notification).toContain("type == 'owner_leaving_now'");
     expect(rules).toContain('match /finderCancelReceipts/{receiptId}');
     expect(rules).toContain('allow read, write: if false;');
   });

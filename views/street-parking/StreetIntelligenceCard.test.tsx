@@ -348,7 +348,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         segmentExists = false;
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).not.toContain('West side');
         expect(text).toContain('Parking information unavailable');
         expect(text).toContain('Always check posted signs.');
@@ -361,7 +361,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         segmentData = { ...SUPPORTED_ADMIN_SEGMENT, status: undefined };
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).toContain('Parking information unavailable');
         expect(text).not.toContain('ParQueen could not verify the curb and parking rules here.');
         expect(text).not.toContain('Parking info available');
@@ -372,7 +372,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         segmentData = { ...SUPPORTED_ADMIN_SEGMENT, status: 'needs_review' };
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).toContain('Parking information unavailable');
         expect(text).not.toContain('ParQueen could not verify the curb and parking rules here.');
         expect(text).not.toMatch(/review|confidence|provider|source|updated|schedule count/i);
@@ -389,7 +389,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         streetRuleRows = [{ id: 'rule1', data: { ...MELVILLE_RULE, source: 'nyc_open_data', needsReview: true } }];
         const { renderer } = await renderCard();
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).toContain('Parking information unavailable');
         expect(text).not.toContain('ParQueen could not verify the curb and parking rules here.');
         expect(text).not.toMatch(/NYC Open Data|provider|source|review/i);
@@ -564,7 +564,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         const text = renderedText(renderer);
         expect(text).toContain('Metered parking');
         expect(text).toContain('Street-cleaning schedule unavailable. Always check posted signs.');
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).not.toContain('ParQueen could not verify the curb and parking rules here.');
         expect(text).not.toContain('Safe Until');
         expect(getResult().movementResult.scheduleDescription).toBeNull();
@@ -651,7 +651,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
         holdReads = true;
         const { renderer } = await renderCard({ parkingSide: 'Northeast' });
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).not.toContain('Northeast side');
         expect(text).toContain('Checking parking information');
         expect(text).not.toContain('ParQueen could not verify the curb and parking rules here.');
@@ -668,7 +668,7 @@ describe('StreetIntelligenceCard — calibrated authority presentation', () => {
     it('shows a previously saved verified curb with its confirmed schedule', async () => {
         const { renderer } = await renderCard({ parkingSide: 'West', sideConfidence: 'high' });
         const text = renderedText(renderer);
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).not.toContain('West side');
         expect(text).toContain('Next posted restriction');
         expect(text).not.toContain('Safe Until');
@@ -729,7 +729,7 @@ describe('StreetIntelligenceCard — A1 response-provided rules', () => {
         });
         const text = renderedText(renderer);
         expect(text).toContain('BATTERY PLACE · Northwest');
-        expect(text).toContain('Curb verified');
+        expect(text).toContain('Curb identified');
         expect(text).toContain('Street cleaning');
         expect(text).toContain('Mon & Thu · 9 AM–10:30 AM');
         expect(text).toContain('Meter information unavailable');

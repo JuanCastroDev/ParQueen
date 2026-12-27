@@ -184,3 +184,24 @@ describe('PostHog release lock', () => {
     })).not.toThrow();
   });
 });
+
+describe('test switches in a production build', () => {
+  const base = { VITE_MAPBOX_TOKEN: 'pk.configured' };
+
+  it.each([
+    ['VITE_QA_AUTH', 'true'],
+    ['VITE_APPCHECK_DEBUG_TOKEN', 'dummy-debug-token'],
+    ['VITE_PARQUEEN_DEMO_FIREBASE', 'local'],
+  ])('refuses %s without echoing its value', (name, value) => {
+    const env = { ...base, [name]: value };
+    expect(() => applyProductionBuildConfigGuard('build', env))
+      .toThrow(`[configuration] Unset ${name} before a production build.`);
+    expect(() => applyProductionBuildConfigGuard('serve', env)).not.toThrow();
+  });
+
+  it('accepts the switches when they are off', () => {
+    expect(() => applyProductionBuildConfigGuard('build', {
+      ...base, VITE_QA_AUTH: 'false', VITE_APPCHECK_DEBUG_TOKEN: '', VITE_PARQUEEN_DEMO_FIREBASE: '',
+    })).not.toThrow();
+  });
+});

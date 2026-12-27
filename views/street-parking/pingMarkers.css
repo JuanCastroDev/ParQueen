@@ -1,0 +1,125 @@
+/* Ping markers: approved Finder option B on the app's own pin. The pin artwork is built in utils.ts. */
+
+.ping-marker .map-pin-pulse {
+  animation-name: ping-marker-ring;
+  animation-duration: 3.2s;
+}
+
+@keyframes ping-marker-ring {
+  0%   { transform: translate(-50%, -50%) scale(0.85); opacity: 0; }
+  20%  { opacity: 0.55; }
+  100% { transform: translate(-50%, -50%) scale(1.9); opacity: 0; }
+}
+
+.ping-marker:focus { outline: none; }
+.ping-marker:focus-visible [data-marker-hit-area] {
+  border-radius: 999px;
+  outline: 3px solid var(--map-chrome-focus);
+}
+
+/* Status badge: bolt, clock or check */
+.ping-marker [data-pin-status] {
+  position: absolute;
+  z-index: 2;
+  left: 25px;
+  top: -4px;
+  width: 17px;
+  height: 17px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  background: #0a4fa0;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.ping-marker [data-pin-status='upcoming'] { background: #92400e; }
+.ping-marker [data-pin-status='reserved'] {
+  left: 24px;
+  top: -6px;
+  width: 19px;
+  height: 19px;
+  color: #0b63e6;
+  border: 2px solid #0b63e6;
+  background: #fff;
+}
+.ping-marker[data-scheduled='true'] [data-pin-status='reserved'] { color: #92400e; border-color: #b45309; }
+
+/* Selected: a lift, a steady halo and a white outline instead of the ring */
+.ping-marker.is-selected .map-pin-pulse { display: none; }
+.ping-marker.is-selected [data-pin-box] { transform: scale(1.22); transform-origin: 50% 100%; }
+.ping-marker.is-selected [data-pin-box]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 42%;
+  width: 58px;
+  height: 58px;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(77, 148, 255, 0.9);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(77, 148, 255, 0.34) 0%, rgba(77, 148, 255, 0.14) 55%, transparent 72%);
+}
+.ping-marker.is-selected[data-scheduled='true'] [data-pin-box]::before {
+  border-color: rgba(234, 179, 8, 0.95);
+  background: radial-gradient(circle, rgba(234, 179, 8, 0.34) 0%, rgba(234, 179, 8, 0.14) 55%, transparent 72%);
+}
+.ping-marker.is-selected [data-pin-body] { stroke: #fff; stroke-width: 1.6; }
+.ping-marker[data-reserved='true'] [data-pin-body] { stroke: #fff; stroke-width: 2.2; }
+
+/* Labels: departure time, "address · status" and "Reserved for you · until …" */
+.ping-marker-label {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px 2px 6px;
+  transform: translate(-50%, 2px);
+  border: 1px solid var(--map-chrome-border);
+  border-radius: 8px;
+  color: var(--map-chrome-text);
+  background: var(--map-chrome-solid);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  font: 700 12px/16px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ping-marker-label svg { flex: 0 0 auto; }
+.ping-marker-label.is-hidden { visibility: hidden; }
+.ping-marker-label.is-upcoming svg { color: #8a5a00; }
+.dark .ping-marker-label.is-upcoming svg { color: #f5c35a; }
+.ping-marker-label.is-selected,
+.ping-marker-label.is-reserved {
+  z-index: 6;
+  max-width: calc(100vw - 32px);
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 17px;
+}
+.ping-marker-label.is-selected > span,
+.ping-marker-label.is-reserved > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ping-marker-label.is-selected {
+  transform: translate(-50%, 6px);
+  border: 1.5px solid var(--map-chrome-accent);
+}
+.ping-marker-label.is-reserved {
+  padding-left: 8px;
+  transform: translate(-50%, 4px);
+  border: 1.5px solid #fff;
+  color: #fff;
+  background: #0b63e6;
+}
+
+/* Two classes and !important because index.css switches every ring off for reduced motion; here it stays, still. */
+@media (prefers-reduced-motion: reduce) {
+  .ping-marker .map-pin-pulse {
+    animation: none !important;
+    opacity: 0.3;
+    transform: translate(-50%, -50%) scale(1.35);
+  }
+}

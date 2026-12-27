@@ -1,7 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import mapboxgl from 'mapbox-gl';
+import { ChevronRight } from 'lucide-react';
 import type { CanonicalCurbCandidate, CanonicalCurbSelector } from '../../utils/canonicalCurbClient';
 import { getMapboxToken } from '../../utils/browserCredentials';
+import { t, useLang } from '../../i18n';
+import { pt } from './ping/pingFormat';
+import { Spinner } from './ping/PingParts';
+import './ping/ping.css';
 
 type Props = Readonly<{
   selector: CanonicalCurbSelector;
@@ -9,7 +14,9 @@ type Props = Readonly<{
   loading: boolean;
 }>;
 
-const COLORS = ['#4d94ff', '#f5b942'] as const;
+/** A is solid and B is dashed, so the two never depend on colour alone. */
+const COLORS = { dark: ['#4d94ff', '#f5b942'], light: ['#0b63e6', '#b7791f'] } as const;
+const LETTERS = ['A', 'B'] as const;
 const MAX_STROKE_HIT_DISTANCE_PX = 24;
 const MIN_WINNING_MARGIN_PX = 4;
 
@@ -55,6 +62,17 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
   onSelectRef.current = onSelect;
   loadingRef.current = loading;
   const usable = useMemo(() => distinct(selector), [selector]);
+  useLang();
+  const [chosen, setChosen] = useState<string | null>(null);
+  useEffect(() => { if (!loading) setChosen(null); }, [loading, selector]);
+  // Immediate selection, as before: one tap on a street is the answer.
+  const choose = (candidateToken: string) => {
+    if (loadingRef.current) return;
+    setChosen(candidateToken);
+    onSelectRef.current(candidateToken);
+  };
+  const chooseRef = useRef(choose);
+  chooseRef.current = choose;
 
   useEffect(() => {
     if (!usable || !containerRef.current) return;
@@ -66,8 +84,9 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
       style: `mapbox://styles/mapbox/${dark ? 'dark' : 'light'}-v11`,
       center: [selector.center.lng, selector.center.lat],
       zoom: 18,
-      attributionControl: false,
+      locale: { 'Map.Title': t('nav.map') },
       interactive: true,
+      keyboard: false, // the two street buttons are the keyboard and screen-reader path
     });
     const click = (event: { point: { x: number; y: number } }) => {
       if (loadingRef.current) return;
@@ -77,7 +96,7 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
       if (ranked[0]
         && ranked[0].distance <= MAX_STROKE_HIT_DISTANCE_PX
         && (!ranked[1] || ranked[1].distance - ranked[0].distance >= MIN_WINNING_MARGIN_PX)) {
-        onSelectRef.current(ranked[0].candidate.token);
+        chooseRef.current(ranked[0].candidate.token);
       }
     };
     const load = () => {
@@ -90,7 +109,11 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
           id: `curb-candidate-${index}`,
           type: 'line',
           source: `curb-candidate-${index}`,
-          paint: { 'line-color': COLORS[index], 'line-width': 7, 'line-opacity': 0.92 },
+          layout: { 'line-cap': index === 1 ? 'butt' : 'round' },
+          paint: {
+            'line-color': COLORS[dark ? 'dark' : 'light'][index], 'line-width': 7, 'line-opacity': 0.92,
+            ...(index === 1 ? { 'line-dasharray': [1.6, 1.1] } : {}),
+          },
         });
       });
       map.addSource('saved-car', {
@@ -128,31 +151,36 @@ export const VisualCurbSelector: React.FC<Props> = ({ selector, onSelect, loadin
   }, [selector, usable]);
 
   if (!usable) {
-    return (
-      <div className="pq-curb-selector-fallback" role="status">
-        ParQueen could not verify two distinct curbs here.
-      </div>
-    );
+    return <p className="p2-q-sub pq-curb-selector-fallback" role="status">{pt('street_unclear')}</p>;
   }
 
   return (
-    <div className="pq-curb-selector" aria-label="Choose the curb where you parked">
-      <div ref={containerRef} className="pq-curb-selector-map" aria-hidden="true" />
-      <div className="pq-curb-selector-actions">
+    <div className="p2-which">
+      <h3 className="p2-q">{pt('street_q')}</h3>
+      <p className="p2-q-sub">{pt('street_hint')}</p>
+      <div ref={containerRef} className="p2-minimap" aria-hidden="true" />
+      <div className="p2-which-list" role="group" aria-label={pt('street_group')}>
         {selector.candidates.map((candidate, index) => (
           <button
             type="button"
             key={candidate.token}
-            aria-label={`Curb along ${candidate.streetName}`}
+            aria-label={`${candidate.streetName}, ${pt(index === 0 ? 'street_solid' : 'street_dashed')} ${LETTERS[index]}`}
+            aria-pressed={chosen === candidate.token}
             disabled={loading}
-            onClick={() => { if (!loading) onSelect(candidate.token); }}
-            className="pq-curb-selector-choice"
+            onClick={() => choose(candidate.token)}
+            className={`p2-which-btn is-${index}`}
           >
-            <span className={`pq-curb-selector-swatch is-${index}`} aria-hidden="true" />
-            <span>{candidate.streetName}</span>
+            <span className="p2-which-key" aria-hidden="true"><b>{LETTERS[index]}</b><i /></span>
+            <span className="p2-which-text">
+              <span className="p2-which-name">{candidate.streetName}</span>
+              <span className="p2-which-sub">{pt(index === 0 ? 'street_solid' : 'street_dashed')}</span>
+            </span>
+            {loading && chosen === candidate.token
+              ? <Spinner /> : <ChevronRight size={18} strokeWidth={2.4} aria-hidden="true" className="p2-chev" />}
           </button>
         ))}
       </div>
+      <p className="p2-fine is-center">{pt('street_map_hint')}</p>
     </div>
   );
 };

@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Package visibility (Android 11+), least privilege: only what the app asks about. -->
+    <queries>
+        <!-- Camera capture: Capacitor resolves this intent before opening the camera. Without the
+             entry it can miss the camera app and fall back to a file picker. -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <!-- Directions: offer a maps app only when it is installed (DeviceSettingsPlugin). -->
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.waze" />
+    </queries>
 
     <!-- allowBackup=false: Firebase JS Auth persists the session in WebView
          storage. Auto-backup would copy that authenticated state off-device. -->
@@ -55,4 +68,6 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Android 13+ runtime notification permission. No background location. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Local reminders use inexact alarms. The plugin declares exact alarms; ParQueen does not need them. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" tools:node="remove" />
 </manifest>

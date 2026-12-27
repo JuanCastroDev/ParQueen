@@ -160,7 +160,6 @@ function Harness({
       finderName={flow.handoffFinderName}
       onOutcome={flow.handleHandoffOutcome}
       onFailureReason={flow.handleFailureReason}
-      onSetTimer={() => {}}
       onSkip={() => {}}
       submitError={flow.handoffSubmitError}
       submitting={flow.handoffSubmitting}

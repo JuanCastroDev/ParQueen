@@ -139,10 +139,10 @@ const position = (
   ...(timestampMs === undefined ? {} : { timestampMs }),
 });
 
-describe('location burst timing isolation', () => {
-  it('keeps the production window and exposes the QA window only by explicit flag', () => {
-    expect(LOCATION_BURST_POLICY.maximumDurationMs).toBe(1_800);
-    expect(locationBurstMaximumDurationMs(false)).toBe(1_800);
+describe('location burst timing', () => {
+  it('gives production the field-proven window without loosening any quality limit', () => {
+    expect(LOCATION_BURST_POLICY.maximumDurationMs).toBe(10_000);
+    expect(locationBurstMaximumDurationMs(false)).toBe(10_000);
     expect(locationBurstMaximumDurationMs(true)).toBe(STREET_INTEL_QA_BURST_MAXIMUM_DURATION_MS);
     expect(STREET_INTEL_QA_BURST_MAXIMUM_DURATION_MS).toBe(10_000);
     expect(LOCATION_BURST_POLICY.minimumTargetSamples).toBe(3);
@@ -151,11 +151,7 @@ describe('location burst timing isolation', () => {
     expect(LOCATION_BURST_POLICY.maximumCanonicalConsistencyMeters).toBe(12);
     expect(LOCATION_BURST_POLICY.maximumSeedAgeMs).toBe(5_000);
     expect(LOCATION_BURST_POLICY.maximumSampleAgeMs).toBe(10_000);
-    expect(locationBurstWatchOptions(false, 1_800)).toEqual({
-      enableHighAccuracy: true,
-      maximumAge: 0,
-      timeout: 1_800,
-    });
+    expect(locationBurstWatchOptions(false, 10_000)).toEqual(locationBurstWatchOptions(true, 10_000));
     expect(locationBurstWatchOptions(true, 10_000)).toEqual({
       enableHighAccuracy: true,
       maximumAge: 0,
@@ -409,7 +405,7 @@ describe('collectLocationBurst', () => {
     expect(clear).toHaveBeenCalledOnce();
   });
 
-  it('requests a two-second Android update interval only for the QA burst', async () => {
+  it('requests a two-second Android update interval', async () => {
     vi.useFakeTimers();
     let clock = NOW;
     let onSuccess: ((value: AppPosition) => void) | undefined;
@@ -446,7 +442,7 @@ describe('collectLocationBurst', () => {
     expect(clear).toHaveBeenCalledOnce();
   });
 
-  it('does not request a faster Android interval for the production burst', async () => {
+  it('keeps a single production fix below the canonical requirement for the whole window', async () => {
     vi.useFakeTimers();
     let seen: AppPositionOptions | undefined;
     const startWatch = (
@@ -460,13 +456,21 @@ describe('collectLocationBurst', () => {
     };
 
     const resultPromise = collectLocationBurst({ now: () => NOW, startWatch, qaBuild: false });
-    await vi.advanceTimersByTimeAsync(1_800);
+    let settled = false;
+    void resultPromise.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
 
-    await expect(resultPromise).resolves.toMatchObject({ sampleCount: 1 });
+    const result = await resultPromise;
+    expect(result).toMatchObject({ sampleCount: 1 });
+    expect(isCanonicalLocationReady(result)).toBe(false);
     expect(seen).toEqual({
       enableHighAccuracy: true,
       maximumAge: 0,
-      timeout: 1_800,
+      timeout: 10_000,
+      interval: 2_000,
+      minimumUpdateInterval: 1_000,
     });
   });
 

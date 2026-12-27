@@ -91,6 +91,18 @@ describe('Eventarc retry configuration — parqueen-system-events handlers', () 
 
 // ── incrementTotalSpotsPinged: duplicate delivery ─────────────────────────────
 describe('incrementTotalSpotsPinged duplicate-delivery safety', () => {
+    // These cases measure stats/global, which the emulator's live trigger also raises
+    // for every spot other test files write, however late it gets to them. Pausing
+    // triggers drains what is queued and ignores the rest; the handler is called
+    // directly here. Re-enabling reloads them for the files that follow.
+    const setBackgroundTriggers = async action => {
+        const url = `http://${process.env.FIREBASE_EMULATOR_HUB}/functions/${action}BackgroundTriggers`;
+        const response = await fetch(url, { method: 'PUT' });
+        if (!response.ok) throw new Error(`${action}BackgroundTriggers returned ${response.status}`);
+    };
+    beforeAll(() => setBackgroundTriggers('disable'));
+    afterAll(() => setBackgroundTriggers('enable'));
+
     it('the same event delivered twice sequentially increments stats/global by exactly 1', async () => {
         const spotId = nextId('spot');
         const finderId = nextId('finder');

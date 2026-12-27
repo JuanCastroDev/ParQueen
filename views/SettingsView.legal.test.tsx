@@ -14,6 +14,7 @@ vi.hoisted(() => {
   });
 });
 
+vi.mock('../utils/nativeBridge', () => ({ getAppInfo: vi.fn(async () => null) }));
 vi.mock('../hooks/useFocusOnMount', () => ({ useFocusOnMount: vi.fn() }));
 vi.mock('../firebase', () => ({ db: {} }));
 vi.mock('firebase/firestore', () => ({ doc: vi.fn(), updateDoc: vi.fn() }));
@@ -31,8 +32,8 @@ describe('SettingsView legal links', () => {
         onBack={vi.fn()}
         onLogout={vi.fn()}
         onDeleteAccount={vi.fn()}
-        theme="dark"
-        toggleTheme={vi.fn()}
+        themePreference="dark"
+        onThemeChange={vi.fn()}
       />,
     );
     const links = renderer.root.findAll(node => node.type === 'a').map(node => node.props.href);

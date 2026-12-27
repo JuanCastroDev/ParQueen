@@ -58,9 +58,21 @@ describe('resolveAndroidBack', () => {
       type: 'navigate',
       view: AppView.PROFILE,
     });
+    // Contact Us is only opened from Settings.
     expect(resolveAndroidBack({ ...base, currentView: AppView.CONTACT_US })).toEqual({
       type: 'navigate',
+      view: AppView.SETTINGS,
+    });
+    expect(resolveAndroidBack({ ...base, currentView: AppView.EDIT_PROFILE, editProfileReturn: AppView.PROFILE })).toEqual({
+      type: 'navigate',
       view: AppView.PROFILE,
+    });
+  });
+
+  it('returns from Location to the map when the locate button opened it', () => {
+    expect(resolveAndroidBack({ ...base, currentView: AppView.LOCATION_SETTINGS, locationSettingsReturn: AppView.MAP })).toEqual({
+      type: 'navigate',
+      view: AppView.MAP,
     });
   });
 

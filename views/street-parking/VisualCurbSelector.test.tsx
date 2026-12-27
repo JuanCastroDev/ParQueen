@@ -75,7 +75,7 @@ describe('VisualCurbSelector', () => {
     const renderer = await render();
     const buttons = renderer.root.findAllByType('button');
     expect(buttons.map(button => button.props['aria-label'])).toEqual([
-      'Curb along Maran Place', 'Curb along White Plains Road',
+      'Maran Place, Solid line A', 'White Plains Road, Dashed line B',
     ]);
     expect(mapState.addSource).toHaveBeenCalledTimes(3);
     expect(mapState.addLayer).toHaveBeenCalledTimes(3);

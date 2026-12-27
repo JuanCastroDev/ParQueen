@@ -1,6 +1,7 @@
 export type NotificationIntent =
   | { version: 1; type: 'ping'; spotId: string }
   | { version: 1; type: 'my_car' }
+  | { version: 1; type: 'messages' }
   | { version: 1; type: 'notifications' };
 
 type LocationLike = Pick<Location, 'hash' | 'pathname' | 'search'>;
@@ -35,7 +36,7 @@ export function normalizeNotificationIntent(value: unknown): NotificationIntent 
     return spotId ? { version: 1, type: 'ping', spotId } : null;
   }
 
-  if (value.type === 'my_car' || value.type === 'notifications') {
+  if (value.type === 'my_car' || value.type === 'messages' || value.type === 'notifications') {
     if (!hasOnlyKeys(value, ['version', 'type'])) return null;
     return { version: 1, type: value.type };
   }
@@ -77,6 +78,7 @@ function parseNotificationIntentFragment(hash: string): NotificationIntent | nul
   }
 
   if (decoded === 'v1:my_car') return { version: 1, type: 'my_car' };
+  if (decoded === 'v1:messages') return { version: 1, type: 'messages' };
   if (decoded === 'v1:notifications') return { version: 1, type: 'notifications' };
   if (decoded.startsWith('v1:ping:')) {
     return normalizeNotificationIntent({ version: 1, type: 'ping', spotId: decoded.slice('v1:ping:'.length) })

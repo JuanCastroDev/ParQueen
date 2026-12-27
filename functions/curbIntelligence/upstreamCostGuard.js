@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 
 const LOCATION_WINDOW_MS = 60 * 1000;
 const LOCATION_LIMIT = 8;
+const MAX_BUCKETS = 5000;
 const defaultBuckets = new Map();
 
 function coarseLocationHash(uid, location) {
@@ -12,6 +13,19 @@ function coarseLocationHash(uid, location) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   const material = `${typeof uid === 'string' ? uid : 'anon'}|${lat.toFixed(4)}|${lng.toFixed(4)}`;
   return createHash('sha256').update(material).digest('hex');
+}
+
+// One bucket exists per driver and place. A long-lived instance must forget the
+// expired ones; the per-driver callable rate limit still holds if a live one goes.
+function pruneBuckets(store, now, windowMs) {
+  if (store.size < MAX_BUCKETS) return;
+  for (const [key, bucket] of store) {
+    if (!bucket.some(ts => now - ts < windowMs)) store.delete(key);
+  }
+  for (const key of store.keys()) {
+    if (store.size < MAX_BUCKETS) break;
+    store.delete(key);
+  }
 }
 
 function enforceUpstreamCostGuard(input = {}, store = defaultBuckets) {
@@ -31,6 +45,7 @@ function enforceUpstreamCostGuard(input = {}, store = defaultBuckets) {
       limited: true,
     };
   }
+  if (!store.has(hashed)) pruneBuckets(store, now, windowMs);
   recent.push(now);
   store.set(hashed, recent);
   return { ok: true, hashedLocationKey: hashed.slice(0, 16), limited: false };
@@ -39,6 +54,7 @@ function enforceUpstreamCostGuard(input = {}, store = defaultBuckets) {
 module.exports = {
   LOCATION_WINDOW_MS,
   LOCATION_LIMIT,
+  MAX_BUCKETS,
   coarseLocationHash,
   enforceUpstreamCostGuard,
 };

@@ -212,6 +212,10 @@ const ENFORCED_APP_CHECK_CALLABLES = [
     'finderCancelSpot',
     'completeHandoffSuccess',
     'sendMessage',
+    'submitReport',
+    'discoverPings',
+    'openConversation',
+    'startRequest',
 ];
 
 function expectReviewedAppCheckFleet(indexSrc) {
@@ -316,6 +320,25 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         await adminAuth.setCustomUserClaims(uid, { role: 'admin' });
         const resp = await callView(idToken, 'usersList');
         expect(resp.error?.status).toBe('PERMISSION_DENIED');
+    });
+
+    it('PQ447-03: admin views show an email that moved to private/account', async () => {
+        const idToken = await adminIdToken(uid);
+        const targetId = testUid('target');
+        cleanupUserIds.push(targetId);
+        await db.doc(`users/${targetId}`).set({ username: 'migrated' });
+        await db.doc(`users/${targetId}/private/account`).set({ email: 'moved@example.test' });
+
+        let found = null;
+        let cursor = null, done = false, guard = 0;
+        while (!done && !found && guard++ < 20) {
+            const resp = await callView(idToken, 'usersList', { cursor, limit: 200 });
+            expect(resp.error).toBeUndefined();
+            found = resp.result.users.find(u => u.id === targetId);
+            cursor = resp.result.nextCursor;
+            done = resp.result.done;
+        }
+        expect(found.email).toBe('moved@example.test');
     });
 
     it('AR-7: usersList returns only intended fields (data minimization)', async () => {
@@ -615,6 +638,15 @@ describe('adminReadView — coordinated read-side session hardening', () => {
         // cancelClaim, claimSpot, prepareClaimIntent, revokeClaimIntent, and
         // finderCancelSpot each declare the same parqueen-cancel identity.
         // The address must appear on those five exports and nowhere else.
+        // syncBlockAuthority and syncPublicProfile (parqueen-system-events),
+        // submitReport (parqueen-user), and one shared options object for the
+        // two handoff push triggers (parqueen-messaging) moved it from 51 to 55.
+        // openConversation and startRequest (parqueen-user) and
+        // recordConversationEvents (parqueen-system-events) moved it to 58;
+        // notifyNewMessage reuses the shared push trigger options.
+        // screenClientReport (parqueen-system-events, PQ447-04) moved it to 59.
+        // discoverPings (parqueen-user, PQ447-02) moved it to 60.
+        // screenClientChat (parqueen-system-events) moved it to 61.
         const allServiceAccountMatches = indexSrc.match(/serviceAccount:\s*'[^']+'/g) || [];
         const cancelSa = 'parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com';
         for (const name of ['cancelClaim', 'claimSpot', 'prepareClaimIntent', 'revokeClaimIntent', 'finderCancelSpot']) {
@@ -627,7 +659,7 @@ describe('adminReadView — coordinated read-side session hardening', () => {
             expect(slice).not.toMatch(/serviceAccount:\s*'(?!parqueen-cancel@)/);
         }
         expect(indexSrc.match(/parqueen-cancel@parkqueen-46475363-ccf36\.iam\.gserviceaccount\.com/g) || []).toHaveLength(5);
-        expect(allServiceAccountMatches).toHaveLength(51);
+        expect(allServiceAccountMatches).toHaveLength(61);
     });
 
     it("AR-29: Runtime-IAM canary config-contract — moderateAvatarUpload's serviceAccount is the dedicated avatar-moderator identity, Storage-trigger config unaffected", () => {

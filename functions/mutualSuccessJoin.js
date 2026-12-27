@@ -167,6 +167,8 @@ async function joinMutualSuccess(db, event, deps) {
     tx.update(driverRef, {
       crowns: FieldValue.increment(1),
       title: getTitleForCrowns(driverCrowns),
+      // PS-02: the receiver's "Spots found", counted only for a confirmed handoff.
+      'impactStats.spotsFound': FieldValue.increment(1),
     });
     tx.update(finderRef, finderUpdate);
     tx.update(spotRef, { claimState: 'completed_success' });

@@ -5,6 +5,7 @@ const { Timestamp } = require('firebase-admin/firestore');
 const { userRecordDenies, deletionFencePresent, throwIfDeleting, PRODUCT_ACCESS_DENIED } = require('./productAccess');
 const { checkRateLimit } = require('./rateLimiter');
 const { pingHoldsActiveClaim } = require('./activeIncomingClaimLogic');
+const { pairIsBlocked } = require('./blockAuthority');
 const { CLEAR_FIELDS, REASONS } = require('./cancelClaim');
 const {
   isClaimGenerationId,
@@ -414,6 +415,15 @@ function dropPrepared(tx, counterRef, uid, ids, attemptId) {
   tx.set(counterRef, { uid, preparedIds: withoutId(ids, attemptId) });
 }
 
+// BC-04: a blocked pair cannot start a claim, in either direction. The caller
+// gets the ordinary 'unavailable' outcome, which does not say why. An existing
+// claim is untouched: blocking never changes claim or handoff state.
+async function openPingIsBlockedFor(db, tx, spotSnap, uid) {
+  const spot = spotSnap.exists ? (spotSnap.data() || {}) : null;
+  if (!spot || spot.status !== 'available' || spot.finderId === uid) return false;
+  return pairIsBlocked(db, uid, spot.finderId, tx);
+}
+
 async function prepareClaimIntent(request, deps = {}) {
   const uid = requireUid(request);
   const input = parseInput(request.data);
@@ -441,6 +451,7 @@ async function prepareClaimIntent(request, deps = {}) {
       for (const siblingRef of siblingRefs) siblingSnaps.push(await tx.get(siblingRef));
       const userSnap = await tx.get(userRef);
       const spotSnap = await tx.get(spotRef);
+      const pairBlocked = await openPingIsBlockedFor(db, tx, spotSnap, uid);
       if (afterReads) await afterReads();
       const lifeSnap = await tx.get(lifeRef);
       if (afterLifecycleRead) await afterLifecycleRead(lifeSnap);
@@ -508,7 +519,7 @@ async function prepareClaimIntent(request, deps = {}) {
         tx.set(counterRef, { uid, preparedIds: liveIds });
         return prepareView(record, input);
       }
-      if (!spotIsClaimable(spot, uid, createdAt)) {
+      if (pairBlocked || !spotIsClaimable(spot, uid, createdAt)) {
         const record = attemptRecord(input, uid, 'unavailable', null, createdAt);
         tx.set(attemptRef, record);
         tx.set(counterRef, { uid, preparedIds: liveIds });
@@ -562,6 +573,7 @@ async function claimSpot(request, deps = {}) {
         const otherSnap = await tx.get(db.collection('spots').doc(lock.spotId));
         otherSpot = otherSnap.exists ? (otherSnap.data() || {}) : null;
       }
+      const pairBlocked = await openPingIsBlockedFor(db, tx, spotSnap, uid);
       if (afterReads && !hookUsed) {
         hookUsed = true;
         await afterReads();
@@ -620,7 +632,8 @@ async function claimSpot(request, deps = {}) {
       if (holdsLiveClaim(spot, uid)) {
         outcome = 'already_held';
         generationId = null;
-      } else if (!spotIsClaimable(spot, uid, createdAt)) outcome = 'unavailable';
+      } else if (pairBlocked) outcome = 'unavailable';
+      else if (!spotIsClaimable(spot, uid, createdAt)) outcome = 'unavailable';
       else if (hasLeftoverGenerationId(spot.claimGenerationId) && !leftoverRecoverable) outcome = 'refused_stale_generation';
       else if (otherSpot && pingHoldsActiveClaim(otherSpot, uid)) outcome = 'already_claimed';
       else {

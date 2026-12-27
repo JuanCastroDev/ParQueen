@@ -75,16 +75,19 @@ describe('existing Mapbox functionality preserved', () => {
   });
 
   it('map style still uses mapbox://styles/mapbox scheme', () => {
-    expect(spv).toContain('mapbox://styles/mapbox/');
+    expect(readFileSync('views/street-parking/mapPalette.ts', 'utf8')).toContain('mapbox://styles/mapbox/');
+    expect(spv).toContain('style: mapStyleUrl(theme)');
   });
 
   it('forward geocoding endpoint is unchanged', () => {
     expect(spv).toContain('api.mapbox.com/geocoding/v5/mapbox.places');
   });
 
-  it('marker rendering is unchanged', () => {
+  it('Ping markers are drawn through the marker layer', () => {
     expect(spv).toContain('new mapboxgl.Marker');
-    expect(spv).toContain('allMarkersRef');
+    expect(spv).toContain('usePingMarkers({');
+    expect(readFileSync('views/street-parking/usePingMarkers.ts', 'utf8')).toContain('createPingMarkerLayer(map');
+    expect(readFileSync('views/street-parking/pingMarkerLayer.ts', 'utf8')).toContain('new mapboxgl.Marker');
   });
 
   it('Mapbox CSS is imported from npm package, not CDN', () => {
