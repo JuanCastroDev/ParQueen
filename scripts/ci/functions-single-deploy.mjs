@@ -54,8 +54,9 @@ import {
 } from './functions-deploy-artifact.mjs';
 import * as R from './functions-deploy-release.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
+import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
 import { verifyDecision, verifyDeviceProof, decisionTemplate } from './functions-deploy-authority.mjs';
-import { liveAdapters, cliGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
+import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
 import { verifyFounderEvidence, loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from './provenance-evidence.mjs';
 import { decisionForPath, pathsFromNameStatus } from './provenance-change-guard.mjs';
 import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
@@ -357,11 +358,13 @@ export function childEnv(env, nodeDir, extra = {}) {
     : [nodeDir, '/usr/bin', '/bin'].join(delimiter);
   return { ...out, ...extra };
 }
-export function verifyToolchain({ execPath = process.execPath, version = process.version, digest = treeDigest } = {}) {
+export function verifyToolchain({ execPath = process.execPath, version = process.version, digest = treeDigest, toolsDir = null } = {}) {
   if (version !== P.TOOLCHAIN.node.version || sha256(readFileSync(execPath)) !== P.TOOLCHAIN.node.sha256) refuse('toolchain-node', 'Node executable is not the pinned build');
   const nodeDir = dirname(execPath);
-  const cliRoot = join(nodeDir, 'node_modules', 'firebase-tools'); const npmRoot = join(nodeDir, 'node_modules', 'npm');
-  if (!existsSync(join(cliRoot, 'package.json')) || digest(cliRoot).sha256 !== P.TOOLCHAIN.firebaseTools.treeSha256) refuse('toolchain-cli', 'Firebase CLI tree is not the pinned content');
+  // toolsDir: the locked install of a clean runner, pinned by its own digest.
+  const cliRoot = join(toolsDir === null ? nodeDir : resolve(toolsDir), 'node_modules', 'firebase-tools'); const npmRoot = join(nodeDir, 'node_modules', 'npm');
+  const cliPin = toolsDir === null ? P.TOOLCHAIN.firebaseTools.treeSha256 : P.TOOLCHAIN.firebaseTools.lockedTreeSha256;
+  if (!existsSync(join(cliRoot, 'package.json')) || digest(cliRoot).sha256 !== cliPin) refuse('toolchain-cli', 'Firebase CLI tree is not the pinned content');
   if (!existsSync(join(npmRoot, 'package.json')) || digest(npmRoot).sha256 !== P.TOOLCHAIN.npm.treeSha256) refuse('toolchain-npm', 'npm tree is not the pinned content');
   return Object.freeze({ nodePath: execPath, nodeDir, cliRoot, npmCli: join(npmRoot, 'bin', 'npm-cli.js') });
 }
@@ -669,6 +672,9 @@ async function assessStage(op, deps, { journal, before, predecessorReceipt, flee
   };
 }
 
+// The journal for this run: the local one, or the one the protected runner shares (FD-G2).
+const journalFor = deps => (deps.openJournal || openJournal)(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+
 // ── Prepare: everything both modes share, read-only ───────────────────────────────────────────────
 export async function prepare(input, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof'], 'input-shape');
@@ -710,7 +716,7 @@ export async function prepare(input, deps) {
   const guarded = waitlistDecide({ project: P.PROJECT.id, only, source: ws.root });
   if (!guarded.ok) refuse('waitlist-guard', guarded.message);
 
-  const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const journal = journalFor(deps);
   let predecessorReceipt = null;
   if (op.predecessor) {
     // The LATEST predecessor attempt must be the verified one: an older verified receipt never
@@ -858,6 +864,19 @@ export function isolatedEnv(env, nodeDir, home, extra = {}) {
   return { ...base, ...extra };
 }
 
+// Which build made the image that serves. The serving revision's digest is always recorded; when the
+// build record lists its images, the serving one must be among them.
+function buildToImage(snapshot, target, link) {
+  const revision = target.runtime.revision;
+  const serving = svcOf(snapshot, target)?.revisions.find(r => r.name.endsWith(`/revisions/${revision}`));
+  const reported = link.buildImages || [];
+  const problems = [];
+  if (!serving) problems.push(`no serving revision ${revision} to tie the build to`);
+  else if (reported.length && !reported.includes(serving.imageDigest)) problems.push(`the serving image of ${revision} is not one the build produced`);
+  return { problems, record: { buildId: link.buildId ?? null, sourceGeneration: link.sourceGeneration ?? null, revision,
+    imageDigest: serving?.imageDigest ?? null, buildImage: reported.length ? (serving && reported.includes(serving.imageDigest) ? 'matches' : 'mismatch') : 'not-reported' } };
+}
+
 // ── Outcome: after-read, operations, transition check, artifact linkage ────────────────────────────
 // `launch` says what is KNOWN about the launch: launched (a launch record exists), sessionConsumed
 // (the journal holds a `session-consumed` record: the predeploy gate may have opened), exitRecord (the
@@ -951,10 +970,13 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
   try {
     const links = [];
     for (const id of op.release ? op.functions.map(f => f.name) : [op.function]) {
-      const l = await deps.live.linkage(onlyFunction(after.snapshot, id));
+      const target = onlyFunction(after.snapshot, id);
+      const l = await deps.live.linkage(target);
       const cmp = compareUpload(readZip(l.upload), expectedUpload(intent.manifest));
       problems.push(...cmp.problems);
-      links.push({ ...(op.release ? { function: id } : {}), buildStatus: l.buildStatus, uploadSha256: sha256(l.upload), uploadMatchesManifest: cmp.ok });
+      const made = buildToImage(after.snapshot, target, l);
+      problems.push(...made.problems);
+      links.push({ ...(op.release ? { function: id } : {}), buildStatus: l.buildStatus, uploadSha256: sha256(l.upload), uploadMatchesManifest: cmp.ok, ...made.record });
     }
     link = op.release ? links : links[0];
   } catch (e) { problems.push(`artifact linkage: ${e.code || e.message}`); }
@@ -993,9 +1015,11 @@ export async function execute(input, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof', 'decision'], 'input-shape');
   // Production stops here while disabled, before any file, credential, network or journal access.
   if (deps?.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) refuse('production-execution-disabled', P.PRODUCTION_EXECUTION_BLOCKERS.join('; '));
-  if (deps?.environment !== 'simulation') refuse('environment', 'only simulation can launch in this build');
+  if (!['simulation', 'production'].includes(deps?.environment)) refuse('environment', 'unknown environment');
+  // Production launches only with the journal every run shares, never a machine-local one.
+  if (deps.environment === 'production' && typeof deps.openJournal !== 'function') refuse('journal-local-only', 'production execute runs only on the protected runner');
   if (typeof deps.launch !== 'function' || typeof deps.monotonic !== 'function') refuse('simulation-transport');
-  const earlyJournal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const earlyJournal = journalFor(deps);
   const unresolved = earlyJournal.blocking().filter(a => a.status === 'unresolved');
   if (unresolved.length) refuse('journal-unresolved', `${unresolved.map(a => a.id).join(', ')}: run reconcile first`);
   const op = P.operation(input.operation);
@@ -1087,7 +1111,7 @@ export async function execute(input, deps) {
 // ── Reconcile, status, revoke ────────────────────────────────────────────────────────────────────
 export async function reconcile(input, deps) {
   exactKeys(input, ['attempt', 'processGone'], 'input-shape');
-  const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const journal = journalFor(deps);
   const lock = journal.currentLock();
   // A lock whose attempt never wrote its intent launched nothing: clear it, nothing else.
   if (lock && lock.attemptId === input.attempt && !journal.attempts().some(a => a.id === input.attempt)) {
@@ -1120,16 +1144,16 @@ export async function reconcile(input, deps) {
   return outcome(deps, journal, input.attempt, token, intent, launch, { resolvedBy: 'reconcile' });
 }
 export function status(deps) {
-  const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const journal = journalFor(deps);
   return { environment: deps.environment, attempts: journal.attempts().map(a => ({ id: a.id, sequence: a.sequence, operation: a.operation, status: a.status })),
     blocking: journal.blocking().map(a => a.id), lock: journal.currentLock()?.attemptId || null, ledgerHead: journal.ledgerHead() };
 }
 export function revoke(input, deps) {
   exactKeys(input, ['decisionId'], 'input-shape');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(String(input.decisionId))) refuse('revoke-id');
-  const journal = openJournal(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
+  const journal = journalFor(deps);
   journal.revoke(input.decisionId);
-  return { status: 'revoked', decisionId: input.decisionId, scope: 'this machine only (FD-G2)' };
+  return { status: 'revoked', decisionId: input.decisionId, scope: typeof deps.openJournal === 'function' ? 'the shared journal' : 'this machine only (FD-G2)' };
 }
 // The observed fleet in baseline form, for a reviewed fleet-change PR. Read-only.
 export async function fleet(deps) {
@@ -1137,7 +1161,9 @@ export async function fleet(deps) {
   return { mode: 'fleet', baseline: fleetFromSnapshot(snapshot) };
 }
 
-// ── Production composition: READ-ONLY. No launcher exists in this build. ─────────────────────────
+// ── Production composition. Reads only: the launcher is a separate module that refuses while ──────
+// production execution is disabled. With a federated credential this is the protected runner: the
+// locked toolchain, the shared journal, and no stored login.
 function ghApi(path) {
   let out;
   try { out = execFileSync('gh', ['api', '--include', '--method', 'GET', path], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'pipe'] }); }
@@ -1159,15 +1185,19 @@ export function npmEnv(env, tc, dir) {
 // --no-bin-links: no .bin shims, so every installed file belongs to a locked tarball.
 export const NPM_CI_ARGS = Object.freeze(['ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--no-update-notifier', '--no-bin-links']);
 
-async function productionReadDeps(env = process.env) {
-  problemsOr('ambient-environment', P.ambientProblems(env).map(k => `${k} is set`));
-  let toolchain = verifyToolchain();
-  const { get, principalSha256 } = await cliGet(toolchain.cliRoot);
+async function productionReadDeps(env = process.env, { credentialsFile = null, toolsDir = null } = {}) {
+  const hosted = credentialsFile !== null;
+  if (hosted) problemsOr('protected-environment', P.protectedEnvironmentProblems(env));
+  problemsOr('ambient-environment', P.ambientProblems(env, { hosted }).map(k => `${k} is set`));
+  let toolchain = verifyToolchain({ toolsDir });
+  const { get, principalSha256 } = hosted ? await federatedGet(toolchain.cliRoot, credentialsFile) : await cliGet(toolchain.cliRoot);
   const stateDir = join(env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'ParQueen', 'functions-deploy');
   mkdirSync(stateDir, { recursive: true });
+  let shared = null;
   return Object.freeze({
+    ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, remoteUrl: P.CANONICAL_GIT_URL, env })) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
-    toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain(); return toolchain; },
+    toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain({ toolsDir }); return toolchain; },
     principalSha256, live: liveAdapters({ get }), npmCacheDir: join(stateDir, 'npm-cache'), monotonic: () => performance.now(),
     controllerBytes: f => readFileSync(join(REPO_ROOT, ...f.split('/'))),
     install: async (dir, tc) => {
@@ -1198,7 +1228,7 @@ export function parseArgs(argv) {
   const [mode, ...rest] = argv;
   if (!MODES.includes(mode)) return null;
   const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt',
-    '--decision-id': 'decisionId' };
+    '--decision-id': 'decisionId', '--credentials-file': 'credentialsFile', '--toolchain-dir': 'toolsDir' };
   const out = {};
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--process-gone') { if (out.processGone) return null; out.processGone = true; continue; }
@@ -1210,7 +1240,10 @@ export function parseArgs(argv) {
     inspect: [['operation', 'plan', 'planPr'], ['deviceProof']], execute: [['operation', 'plan', 'planPr', 'decision'], ['deviceProof']],
     reconcile: [['attempt'], ['processGone']], status: [[], []], fleet: [[], []], revoke: [['decisionId'], []],
   }[mode];
-  if (want[0].some(k => out[k] === undefined) || Object.keys(out).some(k => !want[0].includes(k) && !want[1].includes(k))) return null;
+  // The protected runner names both its credential and its toolchain, or neither.
+  const protectedRun = ['credentialsFile', 'toolsDir'];
+  if ((out.credentialsFile === undefined) !== (out.toolsDir === undefined)) return null;
+  if (want[0].some(k => out[k] === undefined) || Object.keys(out).some(k => !want[0].includes(k) && !want[1].includes(k) && !protectedRun.includes(k))) return null;
   if (out.planPr !== undefined) { if (!/^[1-9]\d{0,6}$/.test(out.planPr)) return null; out.planPr = Number(out.planPr); }
   return { mode, ...out };
 }
@@ -1223,7 +1256,13 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
     return 1;
   }
   try {
-    const deps = injected || await productionReadDeps(process.env);
+    const where = { credentialsFile: a.credentialsFile ?? null, toolsDir: a.toolsDir ?? null };
+    let deps = injected || await productionReadDeps(process.env, where);
+    if (!injected && a.mode === 'execute') {
+      // Reached only when production execution is enabled (refused above otherwise).
+      const { productionLauncher } = await import('./functions-deploy-launcher.mjs');
+      deps = { ...deps, launch: productionLauncher({ toolchain: await deps.toolchain(), credentialsFile: where.credentialsFile }) };
+    }
     const text = f => (f === undefined ? null : readText(f));
     let result;
     if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof) }, deps);

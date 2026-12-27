@@ -25,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROJECT, REGION, LIMITS, TOOLCHAIN } from './functions-deploy-policy.mjs';
 import { digestOf } from './functions-deploy-artifact.mjs';
+import { parseFederationCredential } from './functions-deploy-credentials.mjs';
 
 const FUNCTIONS_API = 'https://cloudfunctions.googleapis.com/v2';
 const RUN_API = 'https://run.googleapis.com/v2';
@@ -304,7 +305,10 @@ export function liveAdapters({ get }) {
     if (s.bucket !== p.bucket || s.object !== p.object || s.generation !== p.generation) fail('linkage-source', 'provenance differs from source');
     const bytes = await get(`${STORAGE_API}/b/${encodeURIComponent(s.bucket)}/o/${encodeURIComponent(s.object)}?alt=media&generation=${s.generation}`, { bytes: true });
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) fail('linkage-upload', 'no bytes');
-    return { buildStatus: build.status, buildCreateTime: build.createTime || null, upload: bytes };
+    // The image digests the build reports, if it reports any.
+    const buildImages = (build.results?.images || []).map(i => i?.digest).filter(d => /^sha256:[0-9a-f]{64}$/.test(d || ''));
+    return { buildStatus: build.status, buildCreateTime: build.createTime || null, upload: bytes,
+      buildId: build.id, sourceGeneration: s.generation, buildImages };
   };
 
   // The env the CLI hashed for one function (user env, then the CLI's own), values in memory only,
@@ -360,13 +364,30 @@ export async function cliGet(toolsRoot) {
   const account = getGlobalDefaultAccount();
   if (!account?.user?.email) fail('metadata-auth', 'no stored login');
   await requireAuth({ project: PROJECT.id, user: account.user, tokens: account.tokens });
+  return { get: clientGet(Client), principalSha256: sha256(`firebase-cli-login:${account.user.email.toLowerCase()}`) };
+}
+
+function clientGet(Client) {
   const clients = new Map();
-  const get = restrictedGet(async (origin, pathname, queryParams, { bytes }) => {
+  return restrictedGet(async (origin, pathname, queryParams, { bytes }) => {
     if (!clients.has(origin)) clients.set(origin, new Client({ urlPrefix: origin, auth: true }));
     if (!bytes) return (await clients.get(origin).get(pathname, { queryParams })).body;
     const res = await clients.get(origin).request({ method: 'GET', path: pathname, queryParams, responseType: 'stream', resolveOnHTTPError: false });
     const chunks = []; for await (const c of res.body) chunks.push(Buffer.from(c));
     return Buffer.concat(chunks);
   });
-  return { get, principalSha256: sha256(`firebase-cli-login:${account.user.email.toLowerCase()}`) };
+}
+
+// The same GET-only client on a clean runner: application default credentials from the federation
+// file. There is no stored login, and the CLI is told to find none.
+export async function federatedGet(toolsRoot, credentialsFile, { env = process.env } = {}) {
+  const pkg = JSON.parse(readFileSync(join(toolsRoot, 'package.json'), 'utf8'));
+  if (pkg.version !== TOOLCHAIN.firebaseTools.version) fail('cli-version');
+  const { principalSha256 } = parseFederationCredential(readFileSync(credentialsFile, 'utf8'));
+  const r = createRequire(join(toolsRoot, 'package.json'));
+  const { requireAuth } = r('./lib/requireAuth.js'); const { Client } = r('./lib/apiv2.js'); const { getGlobalDefaultAccount } = r('./lib/auth.js');
+  if (getGlobalDefaultAccount()) fail('metadata-auth', 'a stored login would take precedence over the deploy identity');
+  env.GOOGLE_APPLICATION_CREDENTIALS = credentialsFile;
+  await requireAuth({ project: PROJECT.id });
+  return { get: clientGet(Client), principalSha256 };
 }

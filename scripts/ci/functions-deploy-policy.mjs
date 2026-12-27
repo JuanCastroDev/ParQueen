@@ -22,14 +22,15 @@ export const PLAN_SCHEMA = 'parqueen-functions-single-deploy-plan/v2';
 // Production execution needs founder decisions that this repository cannot make for itself:
 // FD-G1 deployment-decision and device-evidence signing, FD-G2 a cross-machine journal, FD-G3 a
 // protected controller, FD-G4 deploy identity and audit, FD-G5 the legacy Stage A route. While this
-// is false, the module contains no production launcher at all: `execute` in production refuses
-// before it reads any authority or makes any request, and the predeploy hook refuses every
-// production session. Activation is a reviewed change that adds the launcher; never a flag flip.
+// is false, `execute` in production refuses before it reads any authority or makes any request, the
+// launcher (functions-deploy-launcher.mjs) refuses to be built, and the predeploy hook refuses every
+// production session. Activation is a reviewed change to this flag and the hook's, made only after
+// the founder decisions and a read-only dry run.
 export const PRODUCTION_EXECUTION_ENABLED = false;
 export const PRODUCTION_EXECUTION_BLOCKERS = Object.freeze([
   'FD-G1: founder approval of how deployment decisions and device evidence are signed and verified',
   'FD-G2: a cross-machine journal with conditional creation and an external ledger anchor (or an approved single-controller policy)',
-  'FD-G3: a protected execution environment for the controller, with the launcher added by review',
+  'FD-G3: a protected execution environment for the controller, with the launcher approved by review',
   'FD-G4: a constrained deploy identity, bypass denial and audit reconciliation',
   'FD-G5: the legacy Stage A deploy route retired or brought under this journal',
 ]);
@@ -206,6 +207,11 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/ci/functions-deploy-policy.mjs',
   'scripts/ci/functions-deploy-authority.mjs',
   'scripts/ci/functions-deploy-journal.mjs',
+  'scripts/ci/functions-deploy-journal-remote.mjs',
+  'scripts/ci/functions-deploy-credentials.mjs',
+  'scripts/ci/functions-deploy-launcher.mjs',
+  'scripts/ci/deploy-toolchain/package.json',
+  'scripts/ci/deploy-toolchain/package-lock.json',
   'scripts/ci/functions-deploy-artifact.mjs',
   'scripts/ci/functions-deploy-live.mjs',
   'scripts/ci/functions-deploy-discover.cjs',
@@ -234,7 +240,10 @@ export const FUNCTIONS_SOURCE = 'functions';
 // Toolchain pinned by content, not by version string. Updating any of them is a reviewed change.
 export const TOOLCHAIN = Object.freeze({
   node: Object.freeze({ version: 'v22.23.3', sha256: '9c9245166b4a8e182e0b797da9c20136117ff24368eaff1fec8343a123c8db0e' }),
-  firebaseTools: Object.freeze({ version: '15.31.0', treeSha256: 'a59d361df530c2d1306a0a661513ee8064ace56b4d112479a89ec5d85a65fbf4' }),
+  // treeSha256: the founder machine's global install. lockedTreeSha256: `npm ci` of
+  // scripts/ci/deploy-toolchain with a nested layout, which a clean runner reproduces.
+  firebaseTools: Object.freeze({ version: '15.31.0', treeSha256: 'a59d361df530c2d1306a0a661513ee8064ace56b4d112479a89ec5d85a65fbf4',
+    lockedTreeSha256: 'e9f8c31805862f0f40e26e49bf5d8a472602692f376b07135f2ce20501199d17' }),
   npm: Object.freeze({ version: '11.20.0', treeSha256: '647e79f0d69d1230d85ceca24566affc9a840cded3cc80532d139eb919853cda' }),
 });
 
@@ -254,7 +263,24 @@ export const REFUSED_ENV_PATTERNS = Object.freeze([
   /^NODE_OPTIONS$/i, /^NODE_EXTRA_CA_CERTS$/i, /^NODE_TLS_REJECT_UNAUTHORIZED$/i, /^NODE_PATH$/i,
   /^XDG_CONFIG_HOME$/i, /^GH_HOST$/i, /^GITHUB_API_URL$/i, /^SSL_CERT_(FILE|DIR)$/i, /^PARQUEEN_FUNCTIONS_DEPLOY_SESSION$/i,
 ]);
-export const ambientProblems = env => Object.keys(env || {}).filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k))).sort();
+// `hosted` allows one variable every GitHub-hosted runner sets itself, and only at its public value.
+export const ambientProblems = (env, { hosted = false } = {}) => Object.keys(env || {})
+  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)).sort();
+
+// FD-G2: the branch that holds the journal shared between runs.
+export const JOURNAL_BRANCH = 'refs/heads/deploy-journal';
+// FD-G3: the only workflow and environment a protected run comes from.
+export const DEPLOY_WORKFLOW = '.github/workflows/backend-deploy.yml';
+export const DEPLOY_ENVIRONMENT = 'production-backend';
+// These variables are a consistency check, not a boundary: anyone can set them. The boundary is the
+// credential, which only the protected environment's OIDC token can obtain.
+export function protectedEnvironmentProblems(env) {
+  const want = {
+    GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: REPOSITORY, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: `refs/heads/${MAIN_BRANCH}`,
+    GITHUB_WORKFLOW_REF: `${REPOSITORY}/${DEPLOY_WORKFLOW}@refs/heads/${MAIN_BRANCH}`, RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Windows',
+  };
+  return Object.entries(want).filter(([k, v]) => env?.[k] !== v).map(([k, v]) => `${k} is not ${v}`);
+}
 
 // Decision and proof freshness, by the trusted clock (GitHub's Date header).
 export const LIMITS = Object.freeze({

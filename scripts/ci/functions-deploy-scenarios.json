@@ -394,6 +394,58 @@
       "title": "T15 Hosting baselines and the narrow route > keeps the narrow route narrow: headers only"
     },
     {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > asks for only these permissions, pins every action by commit and holds no secret"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > is manual only, from main, behind the protected environment, one run at a time"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > never puts an input into script text, and names the reviewed identity"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "command line > takes the credential and toolchain together or not at all"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > accepts the reviewed pool and account and binds the principal to the account"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > refuses a key file, a user login, another account or pool, and any other token source"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > uses the federation file with no stored login, and refuses when the CLI has one"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > cannot be built while production execution is disabled"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > passes the arguments and environment through, and reports exit, failure to start and timeout"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > starts only a scoped functions deploy of the pinned project, never a simulation argument"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "locked toolchain > locks the pinned CLI with a registry source and an integrity for every package"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "protected environment > accepts only the reviewed workflow on main, on a GitHub-hosted Windows runner"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "protected environment > allows only the public API address GitHub sets itself, and only on the protected runner"
+    },
+    {
       "file": "scripts/ci/functions-deploy-scenarios.test.mjs",
       "title": "G14 round 2 required-scenario gate > fails on a deleted test, a skipped or todo test, a failed file, a missing suite and a malformed manifest"
     },
@@ -560,6 +612,50 @@
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
       "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > requires the device proof for A and refuses one for B"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > carries attempts, consumed decisions and the lock to the next machine"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > closes the attempt as not applied when the launch record cannot be published"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > is never created implicitly, and a deleted branch is refused"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > leaves a run that died mid-launch unresolved on every other machine"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > lets exactly one of two runs that start from the same state reserve"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > refuses a history that rewrote or removed a record"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > says so when a finished attempt cannot be published, and others still see it unfinished"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > does not launch when the launch record cannot be published"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > fails an attempt whose serving image is not one its build produced"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > publishes the whole attempt, with the build tied to the serving image"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > refuses a production execute on a machine-local journal even if execution were enabled"
     },
     {
       "file": "scripts/ci/functions-single-deploy.provenance.e2e.mjs",

@@ -94,3 +94,6 @@ functions/scripts/*.csv
 
 # Written at deploy time by scripts/release/launch-config.mjs --config.
 firebase.launch.json
+
+# Federated credential file of the protected deploy runner
+gha-creds-*.json

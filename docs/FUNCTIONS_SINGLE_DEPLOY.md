@@ -2,10 +2,11 @@
 
 Status: **remediation candidate, not approved.** Production execution is disabled in code
 (`PRODUCTION_EXECUTION_ENABLED = false` in `scripts/ci/functions-deploy-policy.mjs`) until the
-founder decides FD-G1 to FD-G5 below. While it is disabled the runner contains **no production
-launcher at all**: there is no code path that starts the Firebase CLI against production, and the
-predeploy hook refuses every production session. Activation is a reviewed change that adds the
-launcher, never a flag flip. Nothing here lifts the backend deployment HOLD.
+founder decides FD-G1 to FD-G5 below. While it is disabled `execute` in production refuses before
+it reads anything, the launcher (`functions-deploy-launcher.mjs`) refuses to be built, and the
+predeploy hook refuses every production session. The launcher and the protected runner exist but
+have never run against production. Activation is a reviewed change to both switches, made after the
+founder decisions and a read-only dry run. Nothing here lifts the backend deployment HOLD.
 
 Two single-function operations run first, in this order only, then the release stages R1 to R9 (below):
 
@@ -129,11 +130,42 @@ Simulation uses its own journal (`journal-simulation`, environment marker). Its 
 and decisions can never satisfy production: the environment is bound into every decision, proof
 and journal record, and production verifies against the anchor on main.
 
+## The protected runner (built, not set up, never run)
+
+`.github/workflows/backend-deploy.yml` runs the guard on a GitHub-hosted Windows machine. It is
+manual only, from `main` only, behind the `production-backend` environment. Passing
+`--credentials-file` and `--toolchain-dir` selects this composition; it then requires:
+
+| Control | What the code does |
+|---|---|
+| Place | The workflow, event, branch, repository and a GitHub-hosted Windows runner, or it refuses. These variables are a consistency check; the boundary is the credential. |
+| Identity | A federated `external_account` file for the reviewed pool and `parqueen-deployer` only. A key file, a user login, another account or another token source is refused, and so is a stored CLI login. |
+| Toolchain | The pinned Node and npm, and the Firebase CLI installed by `npm ci` from `scripts/ci/deploy-toolchain` (its tree has its own pin). |
+| Journal | The `deploy-journal` branch. A missing branch is refused. Of two runs from one state only one can publish its reservation. The launch record is published before the launch, or nothing is launched. History may only add records. |
+| Launcher | The sealed arguments, directory and environment of the attempt, plus the credential path. It accepts only a scoped `--only functions:` deploy of this project, never a simulation argument. |
+| Receipt | Per function: build id, source generation, upload digest, serving revision and image digest. A serving image the build did not produce fails the attempt. If the build lists no images the receipt says `not-reported`. |
+
+Set up once, by the founder, before the first dry run:
+
+1. Create the journal branch: `node scripts/ci/functions-deploy-journal-remote.mjs init <empty directory>`.
+2. Add a ruleset on `deploy-journal` that blocks force pushes and deletion. Without it, removing the
+   newest records by force push cannot be detected.
+3. Create the `production-backend` environment (required reviewer, `main` only).
+4. Create the workload identity pool `parqueen-deploy`, provider `github`, limited to this
+   repository, this environment and `main`, and the `parqueen-deployer` service account.
+
+The repository is public, so the journal branch is public. It holds function, revision, service
+account and secret **names**, environment variable names with a digest of their values, digests,
+operation ids and times. It holds no secret value and no credential.
+
+Not verified until the first dry run: that the hosted image sets no variable the guard refuses (the
+refusal names it), and whether real Cloud Build records list their images.
+
 ## Founder decisions this candidate cannot make (production stays disabled)
 
 - **FD-G1 · Deployment signing.** Whether the existing founder key may sign `functions-deploy-go` decisions and device proofs, or another approval channel is used. No new signer and no trust-anchor change were made.
-- **FD-G2 · Shared durable store.** The journal is a local filesystem store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. Exclusion across machines, cross-machine revocation and rollback resistance need a shared store with conditional writes or an external anchor for the ledger head, which is new infrastructure.
-- **FD-G3 · Independent runner trust.** The runner checks its own files against main. A protected execution environment independent of the checkout (where the production launcher would be added by review) would be new infrastructure. Same-user mutation between the hook's check and the CLI's packaging is detected only after launch (upload comparison) until then.
+- **FD-G2 · Shared durable store.** On the founder's machine the journal is a local store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. The protected runner shares it on the `deploy-journal` branch (above). Whether that public branch, with its ruleset, is acceptable is the founder's decision.
+- **FD-G3 · Independent runner trust.** The runner checks its own files against main. The protected runner above is written and reviewable, but its environment and approval rule do not exist yet. Same-user mutation between the hook's check and the CLI's packaging is detected only after launch (upload comparison) until then.
 - **FD-G4 · IAM.** Today any principal with deploy rights can bypass the runner, and who may bypass main's rules is not visible to it. Restricting the deploy identity (which also makes any ancillary CLI action fail) and adding audit alerting are IAM and cloud changes.
 - **FD-G5 · Legacy route.** Keep, retire, or bring the Stage A handoff route under the same journal.
 
@@ -153,6 +185,8 @@ Regenerate that manifest for a reviewed change with `--print <report>`. The conf
 - `functions-deploy-journal.test.mjs`: T12, including a multi-process race.
 - `functions-deploy-live.test.mjs`: T10.
 - `deploy-surface-check.test.mjs` and `functions-deploy-scenarios.test.mjs`: T14.
+- `functions-deploy-protected.test.mjs`: where the protected runner may run, its identity, the launcher, the locked toolchain and the workflow.
+- `functions-single-deploy.protected.e2e.mjs`: the shared journal between machines, and the runner publishing to it.
 - the waitlist guard tests.
 
 `node scripts/ci/deploy-surface-check.mjs --print` regenerates the pins for a reviewed change.

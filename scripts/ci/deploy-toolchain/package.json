@@ -1,0 +1,9 @@
+{
+  "name": "parqueen-deploy-toolchain",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The Firebase CLI the Functions deploy guard runs on a clean machine, locked so every install has the same content.",
+  "dependencies": {
+    "firebase-tools": "15.31.0"
+  }
+}
