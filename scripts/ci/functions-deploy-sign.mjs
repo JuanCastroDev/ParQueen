@@ -100,11 +100,14 @@ async function main([mode, first, second, ...rest]) {
   try {
     if (mode === 'keygen' && first && !second) {
       const file = outsideRepositories(first);
-      if (existsSync(file)) fail('sign-path', 'the file already exists; keys are never overwritten');
       const passphrase = await t.ask('New passphrase (hidden): ', true);
       if (passphrase !== await t.ask('Repeat it: ', true)) fail('sign-passphrase', 'the two entries differ');
       const { privatePem, anchorEntry } = createDeployKey(passphrase);
-      writeFileSync(file, privatePem, { flag: 'wx', mode: 0o600 });
+      // 'wx' creates or refuses in one step: an existing key is never overwritten.
+      try { writeFileSync(file, privatePem, { flag: 'wx', mode: 0o600 }); } catch (e) {
+        if (e.code === 'EEXIST') fail('sign-path', 'the file already exists; keys are never overwritten');
+        throw e;
+      }
       console.log(`Encrypted private key written. Add this PUBLIC entry to the "keys" list of ${DEPLOY_ANCHOR_PATH}:\n${JSON.stringify(anchorEntry, null, 2)}`);
       return;
     }

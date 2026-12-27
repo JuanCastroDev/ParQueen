@@ -22,14 +22,14 @@ export function planFiles({ pr, head }) {
     ...Object.values(P.RELEASE_STAGES).map(op => [`release-${op.id.toLowerCase()}`, op,
       `Release stage ${op.id} from the reviewed 1.0 source: ${op.function.split(',').length} named functions.`]),
   ];
-  return operations.map(([name, op, rationale]) => ({
-    path: `${P.PLAN_DIR}${name}.json`,
-    text: `${JSON.stringify({
+  return operations.map(([name, op, rationale]) => {
+    const plan = {
       schema: P.PLAN_SCHEMA, operation: op.id, function: op.function,
       project: { id: P.PROJECT.id, number: P.PROJECT.number }, region: P.REGION,
       sourceEvidence: { pr, head }, rationale,
-    }, null, 2)}\n`,
-  }));
+    };
+    return { path: `${P.PLAN_DIR}${name}.json`, text: JSON.stringify(plan, null, 2) + '\n' };
+  });
 }
 
 export function main(argv, { log = console.log, base = root } = {}) {

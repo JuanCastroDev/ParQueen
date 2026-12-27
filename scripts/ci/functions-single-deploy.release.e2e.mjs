@@ -7,7 +7,7 @@ import * as R from './functions-single-deploy.mjs';
 import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
 import { selectorOf } from './functions-deploy-release.mjs';
 import {
-  makeKey, buildCanonical, fakeCloud, fakeCli, fakeGithub, simDeps, signDecision, signDeviceProof, releaseFleet, releaseDiscovery,
+  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, releaseFleet, releaseDiscovery,
   releaseCloudSpec, releasePlanPath, defaultFleetBaseline, scheduleJobName, PID, REPO,
 } from './functions-deploy-fixtures.mjs';
 
