@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import * as P from './functions-deploy-policy.mjs';
 import { DEPLOY_IDENTITY, impersonationUrl, parseFederationCredential } from './functions-deploy-credentials.mjs';
 import { launchArgumentProblems, processRun, productionLauncher } from './functions-deploy-launcher.mjs';
+import { accessToken, storageRequest, gcsStore } from './functions-deploy-journal-gcs.mjs';
 import { federatedGet } from './functions-deploy-live.mjs';
 import { parseArgs } from './functions-single-deploy.mjs';
 
@@ -119,6 +120,69 @@ describe('launcher', () => {
   }, 60000);
 });
 
+describe('private journal store', () => {
+  const answer = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => String(body) });
+  function fakeFetch(storage) {
+    const calls = [];
+    const fetch = async (url, options = {}) => {
+      calls.push({ url: String(url), options });
+      if (String(url).startsWith('https://pipelines.actions.githubusercontent.com/')) return answer(200, { value: 'oidc-token' });
+      if (url === DEPLOY_IDENTITY.tokenUrl) return answer(200, { access_token: 'sts-token' });
+      if (String(url).startsWith('https://iamcredentials.googleapis.com/')) return answer(200, { accessToken: 'sa-token' });
+      return storage(String(url), options);
+    };
+    return { fetch, calls };
+  }
+  const text = JSON.stringify(credential());
+  it('exchanges the workflow token and impersonates only the reviewed account', async () => {
+    const { fetch, calls } = fakeFetch(() => answer(500));
+    expect(await accessToken(text, fetch)).toBe('sa-token');
+    expect(calls).toHaveLength(3);
+    expect(calls[1].options.body).toContain('subject_token=oidc-token');
+    expect(calls[2]).toMatchObject({ url: impersonationUrl(DEPLOY_IDENTITY.serviceAccount), options: { headers: { authorization: 'Bearer sts-token' } } });
+    await expect(accessToken(JSON.stringify(credential({ token_url: 'https://example.test' })), fetch)).rejects.toThrow('credential-token-url');
+    expect(calls).toHaveLength(3);
+  });
+  it('creates only if absent: a precondition failure is a refusal, not an error', async () => {
+    let status = 200;
+    const { fetch, calls } = fakeFetch(() => answer(status, {}));
+    const create = () => storageRequest({ op: 'create', name: 'journal/00000001.json', text: '{}' }, { credentialText: text, fetch });
+    expect(await create()).toBe(true);
+    expect(calls.at(-1).url).toBe(`https://storage.googleapis.com/upload/storage/v1/b/${P.JOURNAL_STORE.bucket}/o?uploadType=media&name=journal%2F00000001.json&ifGenerationMatch=0`);
+    status = 412; expect(await create()).toBe(false);
+    status = 403; await expect(create()).rejects.toThrow('store-create');
+  });
+  it('lists every page, reads an object and refuses a name outside its three folders', async () => {
+    const { fetch } = fakeFetch(url => (url.includes('alt=media') ? answer(200, 'body') : url.includes('pageToken=next')
+      ? answer(200, { items: [{ name: 'journal/b' }] }) : answer(200, { items: [{ name: 'journal/a' }], nextPageToken: 'next' })));
+    const go = request => storageRequest(request, { credentialText: text, fetch });
+    expect(await go({ op: 'list', name: 'journal/' })).toEqual(['journal/a', 'journal/b']);
+    expect(await go({ op: 'read', name: 'inbox/go.json' })).toBe('body');
+    for (const name of ['other/x', 'inbox/../journal/x', 'inbox/a/b', '', undefined]) await expect(go({ op: 'read', name })).rejects.toThrow('store-name');
+  });
+  it('runs each request in a child and never passes the child error text on', () => {
+    const file = join(tmp(), 'absent.json');
+    expect(code(() => gcsStore({ credentialsFile: file, env: { SYSTEMROOT: process.env.SYSTEMROOT || '' } }).list('journal/'))).toBe('store-unreachable');
+    const seen = [];
+    gcsStore({ credentialsFile: 'c.json', send: r => seen.push(r) }).create('journal/x', 't');
+    expect(seen).toEqual([{ op: 'create', name: 'journal/x', text: 't', credentialsFile: 'c.json' }]);
+  });
+});
+
+describe('captured launcher output', () => {
+  it('sends the CLI output to the record and nowhere else', async () => {
+    const dir = tmp(); const script = join(dir, 'fake-cli.js');
+    writeFileSync(script, `process.stdout.write('out-line'); process.stderr.write('err-line');`);
+    const env = { SYSTEMROOT: process.env.SYSTEMROOT || '' };
+    let recorded = null;
+    const ran = await processRun(process.execPath, script, [], { cwd: dir, env, timeoutMs: 30000, record: (t) => { recorded = t; } });
+    expect(ran).toEqual({ code: 0, signal: null, timedOut: false, error: null });
+    expect(recorded).toContain('out-line'); expect(recorded).toContain('err-line');
+    const broken = await processRun(process.execPath, script, [], { cwd: dir, env, timeoutMs: 30000, record: () => { throw new Error('store'); } });
+    expect(broken.code).toBe(0);
+  }, 60000);
+});
+
 describe('command line', () => {
   it('takes the credential and toolchain together or not at all', () => {
     const flags = ['--credentials-file', 'c.json', '--toolchain-dir', 'd'];
@@ -154,7 +218,7 @@ describe('backend-deploy workflow', () => {
   it('asks for only these permissions, pins every action by commit and holds no secret', () => {
     const block = wf.slice(wf.indexOf('\npermissions:'), wf.indexOf('\nconcurrency:'));
     expect([...block.matchAll(/^ {2}([a-z-]+): (\w+)/gm)].map(m => `${m[1]}:${m[2]}`))
-      .toEqual(['contents:write', 'id-token:write', 'pull-requests:read', 'actions:read']);
+      .toEqual(['contents:read', 'id-token:write', 'pull-requests:read', 'actions:read']);
     const uses = [...wf.matchAll(/uses: (\S+)/g)].map(m => m[1]);
     expect(uses).toHaveLength(3);
     for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);

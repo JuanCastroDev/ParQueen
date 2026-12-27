@@ -22,11 +22,11 @@ on:
         type: string
         required: false
       decision:
-        description: 'Signed decision JSON (execute)'
+        description: 'Name of the signed decision in the private inbox (execute)'
         type: string
         required: false
       device_proof:
-        description: 'Signed iPhone App Check proof JSON'
+        description: 'Name of the signed iPhone App Check proof in the private inbox'
         type: string
         required: false
       attempt:
@@ -40,7 +40,7 @@ on:
         required: false
 
 permissions:
-  contents: write # the deploy-journal branch
+  contents: read
   id-token: write # the short-lived Google identity
   pull-requests: read
   actions: read
@@ -96,16 +96,9 @@ jobs:
           if ($env:OPERATION) { $arguments += '--operation', $env:OPERATION }
           if ($env:PLAN) { $arguments += '--plan', $env:PLAN }
           if ($env:PLAN_PR) { $arguments += '--plan-pr', $env:PLAN_PR }
-          if ($env:DECISION) {
-            $file = Join-Path $env:RUNNER_TEMP 'decision.json'
-            Set-Content -LiteralPath $file -Value $env:DECISION -NoNewline
-            $arguments += '--decision', $file
-          }
-          if ($env:DEVICE_PROOF) {
-            $file = Join-Path $env:RUNNER_TEMP 'device-proof.json'
-            Set-Content -LiteralPath $file -Value $env:DEVICE_PROOF -NoNewline
-            $arguments += '--device-proof', $file
-          }
+          # Signed documents are named, never pasted: this log is public.
+          if ($env:DECISION) { $arguments += '--decision', "inbox:$($env:DECISION)" }
+          if ($env:DEVICE_PROOF) { $arguments += '--device-proof', "inbox:$($env:DEVICE_PROOF)" }
           if ($env:ATTEMPT) { $arguments += '--attempt', $env:ATTEMPT }
           if ($env:PROCESS_GONE -eq 'true') { $arguments += '--process-gone' }
           if ($env:DECISION_ID) { $arguments += '--decision-id', $env:DECISION_ID }

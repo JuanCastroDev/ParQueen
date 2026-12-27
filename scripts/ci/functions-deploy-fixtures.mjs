@@ -14,7 +14,7 @@ import * as P from './functions-deploy-policy.mjs';
 import { git } from './functions-deploy-artifact.mjs';
 import { liveAdapters } from './functions-deploy-live.mjs';
 import { decisionForPath } from './provenance-change-guard.mjs';
-import { signedBytes, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, decisionTemplate } from './functions-deploy-authority.mjs';
+import { signedBytes, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, decisionTemplate, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
 import {
   signFounderPayload, EVIDENCE_SCHEMA, EVIDENCE_CLASS, REPOSITORY, TRUST_ANCHOR_SCHEMA, RUNNER_PATH, SUITE_PATH,
   ARTIFACT_SIZE, ARTIFACT_SHA256, REQUIRED_TESTS, EVIDENCE_REF_PREFIX, EVIDENCE_FILE, loadTrustAnchor,
@@ -30,7 +30,14 @@ export const readRepo = p => readFileSync(join(REPO, ...p.split('/')));
 // ── Keys and signed documents ─────────────────────────────────────────────────────────────────────
 export function makeKey(id = 'sim-founder-01', status = 'active') {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-  return { id, status, privateKey, pem: publicKey.export({ type: 'spki', format: 'pem' }) };
+  // The same test founder holds a second, separate key for deployments (FD-G1).
+  const deploy = generateKeyPairSync('ed25519');
+  return { id, status, privateKey, pem: publicKey.export({ type: 'spki', format: 'pem' }),
+    deploy: { id: `${id}-deploy`, status, privateKey: deploy.privateKey, pem: deploy.publicKey.export({ type: 'spki', format: 'pem' }) } };
+}
+export function makeDeployAnchor(...keys) {
+  return Object.freeze({ repository: REPOSITORY, purpose: DEPLOY_ANCHOR_PURPOSE,
+    keys: keys.map(k => ({ id: k.deploy.id, publicKey: k.deploy.pem, status: k.status })) });
 }
 export function makeAnchor(...keys) {
   return loadTrustAnchor(JSON.stringify({ schema: TRUST_ANCHOR_SCHEMA, repository: REPOSITORY, founderIdentity: 'parqueen-founder',
@@ -48,7 +55,7 @@ export function signDecision(expected, key, { now, environment = 'simulation', l
     holdException: { id: `HOLD-EX-${expected.operation}-SIM`, operation: expected.operation, function: op.function,
       statement: `Founder lifts backend HOLD for ${op.function} only, for this one operation.`, expiresAt: iso(now + lifetimeMs), ...hold },
   }), ...override };
-  return { text: envelope(DECISION_SCHEMA, payload, key), payload };
+  return { text: envelope(DECISION_SCHEMA, payload, key.deploy || key), payload };
 }
 export function signDeviceProof(key, { now, environment = 'simulation', override = {}, app = {}, device = {}, appCheck = {} } = {}) {
   const payload = {
@@ -58,7 +65,7 @@ export function signDeviceProof(key, { now, environment = 'simulation', override
     device: { class: 'physical', model: 'iPhone15,2', ...device }, appCheck: { provider: 'app-attest', result: 'valid-token-accepted', callable: 'sendMessage', ...appCheck },
     observationSha256: hex(32), ...override,
   };
-  return { text: envelope(DEVICE_PROOF_SCHEMA, payload, key), payload };
+  return { text: envelope(DEVICE_PROOF_SCHEMA, payload, key.deploy || key), payload };
 }
 
 // ── npm tarballs and the npm content cache (written without the guard's reader) ─────────────────
@@ -123,7 +130,7 @@ export function functionsFiles({ indexMutator = s => s } = {}) {
 // Main's controller and workspace files, byte-identical to this checkout (the runner compares them).
 export function controllerFiles() {
   const out = {};
-  for (const f of [...P.CONTROLLER_FILES, P.TRUST_ANCHOR_PATH, 'firebase.json', '.firebaserc', RUNNER_PATH, 'scripts/release-preflight/waitlist-deploy-guard.mjs',
+  for (const f of [...P.CONTROLLER_FILES, P.TRUST_ANCHOR_PATH, P.DEPLOY_ANCHOR_PATH, 'firebase.json', '.firebaserc', RUNNER_PATH, 'scripts/release-preflight/waitlist-deploy-guard.mjs',
     'scripts/ci/functions-deploy-session-guard.mjs', 'scripts/ci/functions-deploy-artifact.mjs']) out[f] = readRepo(f);
   return out;
 }
@@ -518,7 +525,7 @@ export function simDeps({ repo, cloud, key, clock, github, launch, stateDir = tm
   return {
     environment: 'simulation', env: {}, stateDir, canonicalUrl: repo.canonical, clock,
     github: github || fakeGithub(repo, clock), toolchain: async () => ({ nodePath: process.execPath, nodeDir: dirname(process.execPath) }),
-    principalSha256: 'f'.repeat(64), simulationAnchor: makeAnchor(key),
+    principalSha256: 'f'.repeat(64), simulationAnchor: makeAnchor(key), simulationDeployAnchor: makeDeployAnchor(key),
     live: { ...liveFor(cloud) }, controllerBytes: f => readRepo(f),
     install: async (functionsDir) => {
       mkdirSync(join(functionsDir, 'node_modules'), { recursive: true });

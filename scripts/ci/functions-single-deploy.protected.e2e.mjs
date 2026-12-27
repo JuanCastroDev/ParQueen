@@ -1,48 +1,73 @@
-// The shared journal (FD-G2) against a disposable local repository, and the runner using it.
-// Every "machine" is a separate directory that starts from the published branch. No network.
+// The shared journal (FD-G2) against a disposable private store, and the runner using it. Every
+// "machine" is a separate directory that starts from what the store holds. No network.
 import { describe, it, expect, beforeAll, vi } from 'vitest';
-import { writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { writeFileSync, readFileSync, readdirSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import * as R from './functions-single-deploy.mjs';
-import { openSharedJournal, initializeSharedJournal } from './functions-deploy-journal-remote.mjs';
+import * as P from './functions-deploy-policy.mjs';
+import { openSharedJournal, initializeSharedJournal, commitName, genesisRecord } from './functions-deploy-journal-remote.mjs';
+import { mailbox } from './functions-deploy-journal-gcs.mjs';
 import {
-  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, tmp, g,
+  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, tmp,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
-const BRANCH = 'refs/heads/deploy-journal';
 const key = makeKey();
 const t0 = Date.now();
 const clock = () => t0;
 let repo;
 beforeAll(() => { repo = buildCanonical({ key, now: t0 }); }, 120000);
 
-function remote() {
-  const url = tmp('pqj-remote-'); g(url, ['init', '-q', '--bare']);
-  initializeSharedJournal({ remoteUrl: url, scratchDir: tmp('pqj-init-') });
-  return url;
+// The bucket's contract on a directory: objects are created once and never overwritten by anyone
+// using this interface. `refuse` makes creates of one stage fail, as a lost connection would.
+function bucket() {
+  const root = tmp('pqj-bucket-');
+  const at = name => join(root, ...name.split('/'));
+  const names = (dir = '') => (existsSync(join(root, dir)) ? readdirSync(join(root, dir), { withFileTypes: true }) : [])
+    .flatMap(e => (e.isDirectory() ? names(`${dir}${e.name}/`) : [`${dir}${e.name}`]));
+  const store = {
+    root, at, refuse: null,
+    list: prefix => names().filter(n => n.startsWith(prefix)),
+    read: name => readFileSync(at(name), 'utf8'),
+    create(name, text) {
+      if (store.refuse && name.startsWith('journal/') && JSON.parse(text).message.startsWith(`${store.refuse} `)) throw new Error('store-unreachable');
+      mkdirSync(dirname(at(name)), { recursive: true });
+      try { writeFileSync(at(name), text, { flag: 'wx' }); } catch { return false; }
+      return true;
+    },
+  };
+  return store;
 }
-const machine = (url) => openSharedJournal(join(tmp('pqj-machine-'), 'journal'), { environment: 'simulation', remoteUrl: url });
+function remote() {
+  const store = bucket();
+  initializeSharedJournal({ store, environment: 'simulation' });
+  return store;
+}
+const machine = store => openSharedJournal(join(tmp('pqj-machine-'), 'journal'), { environment: 'simulation', store });
 const intent = { decisionSha256: 'a'.repeat(64), beforeSha256: 'b'.repeat(64) };
 const reserve = (j, decisionId = 'decision-0001') => j.reserve({ decisionId, operation: 'A', intent });
-const tipOf = url => g(url, ['rev-parse', BRANCH]);
-// Refuses every push whose new commit message starts with `word`.
-function refuseStage(url, word) {
-  const hook = join(url, 'hooks', 'pre-receive');
-  writeFileSync(hook, `#!/bin/sh\nwhile read old new ref; do git log -1 --format=%s "$new" | grep -q "^${word} " && exit 1; done\nexit 0\n`);
-  chmodSync(hook, 0o755);
-}
+const head = store => store.list('journal/').sort().at(-1);
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
+const edit = (store, n, change) => {
+  const c = JSON.parse(store.read(commitName(n))); change(c);
+  writeFileSync(store.at(commitName(n)), JSON.stringify(c));
+};
 
 describe('shared journal', () => {
-  it('is never created implicitly, and a deleted branch is refused', () => {
-    const url = tmp('pqj-remote-'); g(url, ['init', '-q', '--bare']);
-    expect(code(() => machine(url))).toBe('journal-remote-missing');
-    initializeSharedJournal({ remoteUrl: url, scratchDir: tmp() });
-    expect(machine(url).attempts()).toEqual([]);
-    expect(code(() => initializeSharedJournal({ remoteUrl: url, scratchDir: tmp() }))).toBe('journal-remote-exists');
-    g(url, ['update-ref', '-d', BRANCH]);
-    expect(code(() => machine(url))).toBe('journal-remote-missing');
+  it('is never created implicitly, and a journal without its first commit is refused', () => {
+    const store = bucket();
+    expect(code(() => machine(store))).toBe('journal-remote-missing');
+    initializeSharedJournal({ store, environment: 'simulation' });
+    expect(machine(store).attempts()).toEqual([]);
+    expect(code(() => initializeSharedJournal({ store, environment: 'simulation' }))).toBe('journal-remote-exists');
+    unlinkSync(store.at(commitName(0)));
+    expect(code(() => machine(store))).toBe('journal-remote-missing');
+  });
+  it('never mixes environments, and the founder genesis file is the first commit', () => {
+    const store = bucket();
+    expect(store.create(commitName(0), genesisRecord('production'))).toBe(true);
+    expect(code(() => machine(store))).toBe('journal-remote-rewritten');
+    expect(openSharedJournal(join(tmp(), 'journal'), { environment: 'production', store }).attempts()).toEqual([]);
   });
   it('lets exactly one of two runs that start from the same state reserve', () => {
     const url = remote(); const first = machine(url); const second = machine(url);
@@ -68,9 +93,9 @@ describe('shared journal', () => {
     const url = remote(); const j = machine(url);
     const { attemptId, token } = reserve(j);
     j.append(attemptId, 'launch', { argsSha256: 'c'.repeat(64) }, token);
-    const before = tipOf(url);
+    const before = head(url);
     j.append(attemptId, 'session-consumed', { argsSha256: 'c'.repeat(64) }, token);
-    expect(tipOf(url)).toBe(before); // stays local: the predeploy hook does not wait for a push
+    expect(head(url)).toBe(before); // stays local: the predeploy hook does not wait for a push
     const next = machine(url);
     expect(next.status(attemptId).status).toBe('unresolved');
     expect(next.records(attemptId).map(r => r.stage)).toEqual(['intent', 'launch']);
@@ -81,7 +106,7 @@ describe('shared journal', () => {
   it('closes the attempt as not applied when the launch record cannot be published', () => {
     const url = remote(); const j = machine(url);
     const { attemptId, token } = reserve(j);
-    refuseStage(url, 'launch');
+    url.refuse = 'launch';
     expect(code(() => j.append(attemptId, 'launch', { argsSha256: 'c'.repeat(64) }, token))).toBe('journal-push');
     const next = machine(url);
     expect(next.status(attemptId).status).toBe('not-applied');
@@ -90,22 +115,41 @@ describe('shared journal', () => {
   it('says so when a finished attempt cannot be published, and others still see it unfinished', () => {
     const url = remote(); const j = machine(url);
     const { attemptId, token } = reserve(j);
-    refuseStage(url, 'not-applied');
+    url.refuse = 'not-applied';
     expect(code(() => j.finish(attemptId, 'not-applied', { reason: 'test', launched: false }, token))).toBe('journal-publish');
     expect(machine(url).status(attemptId).status).toBe('unresolved');
   });
-  it('refuses a history that rewrote or removed a record', () => {
-    const url = remote(); const j = machine(url);
+  it('keeps a create that reached the store although it reported failure', () => {
+    const store = remote(); const create = store.create;
+    store.create = (name, text) => { create(name, text); throw new Error('store-unreachable'); };
+    const j = machine(store);
     const { attemptId } = reserve(j);
-    const work = tmp('pqj-edit-'); g(work, ['clone', '-q', '--branch', 'deploy-journal', url, 'c']);
-    const clone = join(work, 'c');
-    const file = join(clone, 'attempts', attemptId, '000-intent.json');
-    writeFileSync(file, readFileSync(file, 'utf8').replace('"A"', '"B"'));
-    g(clone, ['commit', '-q', '-am', 'rewrite']); g(clone, ['push', '-q', 'origin', 'deploy-journal']);
-    expect(code(() => machine(url))).toBe('journal-remote-rewritten');
-    g(clone, ['reset', '-q', '--hard', 'HEAD~1']); rmSync(file); g(clone, ['commit', '-q', '-am', 'remove']);
-    g(clone, ['push', '-q', '--force', 'origin', 'deploy-journal']);
-    expect(code(() => machine(url))).toBe('journal-remote-rewritten');
+    expect(machine(store).status(attemptId).status).toBe('unresolved');
+  });
+  it('refuses a chain that rewrote, removed or lost a record', () => {
+    const fresh = () => { const store = remote(); const j = machine(store); const { attemptId, token } = reserve(j);
+      j.append(attemptId, 'launch', { argsSha256: 'c'.repeat(64) }, token); return { store, attemptId }; };
+    let { store, attemptId } = fresh();
+    // An edited commit no longer matches the digest its successor carries.
+    edit(store, 1, (c) => { c.message = 'edited'; });
+    expect(code(() => machine(store))).toBe('journal-remote-rewritten');
+    ({ store, attemptId } = fresh());
+    edit(store, 2, (c) => { c.files[`attempts/${attemptId}/000-intent.json`] = '{}'; });
+    expect(code(() => machine(store))).toBe('journal-remote-rewritten');
+    for (const change of [(c) => { c.removed = [`attempts/${attemptId}/000-intent.json`]; }, (c) => { c.files['../outside'] = 'x'; }, (c) => { c.n = 7; }]) {
+      ({ store, attemptId } = fresh()); edit(store, 2, change);
+      expect(code(() => machine(store))).toBe('journal-remote-rewritten');
+    }
+    ({ store } = fresh()); unlinkSync(store.at(commitName(1)));
+    expect(code(() => machine(store))).toBe('journal-remote-rewritten');
+    // The stated limit: the newest commit can be deleted unnoticed. Retention is what prevents it.
+    ({ store } = fresh()); unlinkSync(store.at(commitName(2)));
+    expect(code(() => machine(store))).toBeNull();
+  });
+  it('refuses a store that cannot be listed', () => {
+    const store = remote();
+    store.list = () => { throw new Error('store-list'); };
+    expect(code(() => machine(store))).toBe('journal-remote-unreadable');
   });
 });
 
@@ -117,7 +161,7 @@ describe('the runner on the shared journal', () => {
     const stateDir = tmp('pqj-state-');
     const cli = launch || fakeCli(cloud);
     const deps = simDeps({ repo, cloud, key, clock, launch: cli, stateDir,
-      overrides: { openJournal: (dir, o) => (shared ||= openSharedJournal(dir, { ...o, remoteUrl: url })), ...(environment ? { environment } : {}) } });
+      overrides: { openJournal: (dir, o) => (shared ||= openSharedJournal(dir, { ...o, store: url })), ...(environment ? { environment } : {}) } });
     return { cloud, deps, cli };
   }
   async function execute(s) {
@@ -148,7 +192,7 @@ describe('the runner on the shared journal', () => {
   it('does not launch when the launch record cannot be published', async () => {
     const url = remote(); const s = run(url);
     const { expected } = await R.inspect(input(), s.deps);
-    refuseStage(url, 'launch');
+    url.refuse = 'launch';
     await expect(R.execute({ ...input(), decision: signDecision(expected, key, { now: t0 }).text }, s.deps)).rejects.toThrow('journal-push');
     expect(s.cli.calls).toEqual([]);
     expect(s.cloud.state.mutations).toBe(0);
@@ -158,5 +202,47 @@ describe('the runner on the shared journal', () => {
     const src = readFileSync(join(R.REPO_ROOT, 'scripts/ci/functions-single-deploy.mjs'), 'utf8');
     expect(src).toContain("deps.environment === 'production' && typeof deps.openJournal !== 'function'");
     expect(existsSync(join(R.REPO_ROOT, '.github/workflows/backend-deploy.yml'))).toBe(true);
+  });
+});
+
+describe('the protected runner keeps documents and results out of its public log', () => {
+  const proofText = () => signDeviceProof(key, { now: t0 }).text;
+  function hosted({ launch } = {}) {
+    const store = bucket(); const cloud = fakeCloud(); const cli = launch || fakeCli(cloud);
+    const deps = simDeps({ repo, cloud, key, clock, launch: cli, overrides: { mailbox: mailbox(store) } });
+    const lines = []; const files = { 'plan.json': repo.planA };
+    const run = argv => R.main(argv, { deps, readText: f => files[f], print: s => lines.push(s) });
+    const put = (name, text) => store.create(`inbox/${name}`, text);
+    return { store, deps, cli, run, lines, put };
+  }
+  const flags = ['--operation', 'A', '--plan-pr', '11'];
+  const reportOf = (s, line) => JSON.parse(s.store.read(JSON.parse(line).report));
+
+  it('reads signed documents by name from the inbox and logs only the outcome and the report name', async () => {
+    const s = hosted();
+    s.put('plan.json', repo.planA); s.put('proof.json', proofText());
+    const argv = [...flags, '--plan', repo.planA, '--device-proof', 'inbox:proof.json'];
+    expect(await s.run(['inspect', ...argv])).toBe(0);
+    expect(Object.keys(JSON.parse(s.lines[0])).sort()).toEqual(['mode', 'report', 'status']);
+    const report = reportOf(s, s.lines[0]);
+    s.put('go.json', signDecision(report.expected, key, { now: t0 }).text);
+    expect(await s.run(['execute', ...argv, '--decision', 'inbox:go.json'])).toBe(0);
+    expect(Object.keys(JSON.parse(s.lines[1])).sort()).toEqual(['attemptId', 'mode', 'report', 'status']);
+    expect(reportOf(s, s.lines[1]).receipt).toBeTruthy();
+    for (const line of s.lines) expect(line).not.toMatch(/[0-9a-f]{40}|sha256|GEMINI|serviceAccount/i);
+  });
+  it('logs only the code of a refusal and keeps the detail in the store', async () => {
+    const s = hosted();
+    expect(await s.run(['inspect', ...flags, '--plan', repo.planA, '--device-proof', 'inbox:absent.json'])).toBe(1);
+    expect(s.lines[0]).toMatch(/^REFUSED \S+ \(report: reports\/[0-9TZ]+-inspect-[0-9a-f]{8}\.json\)$/);
+    expect(await s.run(['inspect', ...flags, '--plan', repo.planA, '--device-proof', 'inbox:../journal/x'])).toBe(1);
+    expect(s.lines[1]).toContain('REFUSED store-name');
+  });
+  it('has no inbox outside the protected runner', async () => {
+    const lines = [];
+    const deps = simDeps({ repo, cloud: fakeCloud(), key, clock });
+    expect(await R.main(['inspect', ...flags, '--plan', repo.planA, '--device-proof', 'inbox:proof.json'], { deps, print: s => lines.push(s) })).toBe(1);
+    expect(lines[0]).toMatch(/^REFUSED inbox-unavailable/);
+    expect(P.JOURNAL_STORE.inbox).toBe('inbox/');
   });
 });

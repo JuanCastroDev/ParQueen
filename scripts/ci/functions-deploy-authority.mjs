@@ -1,13 +1,14 @@
 // Founder authority for a Functions deployment: verification only.
 //
-// Two founder-signed documents, both verified against the trust anchor on verified main (the same
-// anchor and key the provenance evidence uses; no new signing authority):
+// Two founder-signed documents, both verified against the DEPLOY trust anchor on verified main:
 //   - a deployment decision: one operation's GO plus its explicit backend HOLD exception, bound to
 //     every identity the runner computed, valid for at most two hours, usable once;
 //   - a device proof (Operation A only): physical iPhone TestFlight App Check evidence.
-// Signatures cover `<schema>\n<canonical payload>`, so neither document can be confused with
-// provenance evidence or with each other. This module never signs anything. How the founder signs
-// a decision is founder decision FD-G1 (docs/FUNCTIONS_SINGLE_DEPLOY.md).
+// The deploy key has this one purpose (founder decision FD-G1): it is not the provenance evidence
+// key, and an anchor that lists a provenance key is refused. Signatures cover
+// `<schema>\n<canonical payload>`, so neither document can be confused with provenance evidence or
+// with each other. This module never signs anything (functions-deploy-sign.mjs does, at the
+// founder's terminal).
 import { createPublicKey, verify } from 'node:crypto';
 import { canonicalize, parseStrictJson, REPOSITORY } from './provenance-evidence.mjs';
 import { sha256 } from './functions-deploy-artifact.mjs';
@@ -18,6 +19,9 @@ export const DEVICE_PROOF_SCHEMA = 'parqueen-founder-device-proof/v1';
 export const DECISION_PURPOSE = 'functions-deploy-go';
 export const DEVICE_PROOF_PURPOSE = 'ios-app-check-physical-proof';
 export const AUDIENCE = 'parqueen-functions-single-deploy';
+export const DEPLOY_ANCHOR_SCHEMA = 'parqueen-deploy-trust-anchor/v1';
+export const DEPLOY_ANCHOR_PURPOSE = 'functions-deploy';
+const KEY_ID = /^[a-z0-9][a-z0-9-]{3,63}$/;
 const MAX_BYTES = 32768;
 
 export class AuthorityError extends Error {
@@ -35,6 +39,28 @@ const exact = (obj, keys, where) => {
   if (got.length !== want.length || got.some((k, i) => k !== want[i])) fail('authority-shape', `${where}: ${got.join(',')}`);
 };
 
+// The deploy trust anchor. `provenance` is the loaded provenance anchor: none of its ids or keys may
+// appear here, so one private key never serves both purposes.
+export function loadDeployAnchor(text, { provenance }) {
+  let a; try { a = parseStrictJson(String(text)); } catch { fail('deploy-anchor', 'json'); }
+  exact(a, ['schema', 'repository', 'purpose', 'keys'], 'deploy anchor');
+  if (a.schema !== DEPLOY_ANCHOR_SCHEMA || a.repository !== REPOSITORY || a.purpose !== DEPLOY_ANCHOR_PURPOSE || !Array.isArray(a.keys)) fail('deploy-anchor', 'identity');
+  const der = (pem) => { let k; try { k = createPublicKey(pem); } catch { fail('deploy-anchor', 'public key'); } if (k.asymmetricKeyType !== 'ed25519') fail('deploy-anchor', 'key type'); return k.export({ type: 'spki', format: 'der' }).toString('base64'); };
+  if (!provenance || !Array.isArray(provenance.keys)) fail('deploy-anchor', 'no provenance anchor to compare with');
+  const taken = new Set(provenance.keys.flatMap(k => [k.id, der(k.publicKey)]));
+  const seen = new Set();
+  const keys = a.keys.map((k) => {
+    exact(k, ['id', 'publicKey', 'status'], 'deploy anchor key');
+    if (typeof k.id !== 'string' || !KEY_ID.test(k.id) || seen.has(k.id)) fail('deploy-anchor', 'key id');
+    if (typeof k.publicKey !== 'string' || !k.publicKey.includes('BEGIN PUBLIC KEY') || k.publicKey.includes('PRIVATE KEY')) fail('deploy-anchor', 'public key');
+    if (k.status !== 'active' && k.status !== 'revoked') fail('deploy-anchor', 'key status');
+    seen.add(k.id);
+    if (taken.has(k.id) || taken.has(der(k.publicKey))) fail('authority-key-reused', k.id);
+    return Object.freeze({ id: k.id, publicKey: k.publicKey, status: k.status });
+  });
+  return Object.freeze({ repository: a.repository, purpose: a.purpose, keys: Object.freeze(keys) });
+}
+
 // Common envelope: { schema, keyId, payload, signature }, strict JSON, signature by an active key.
 function verifyEnvelope(text, { schema, anchor }) {
   const raw = String(text ?? '');
@@ -42,7 +68,7 @@ function verifyEnvelope(text, { schema, anchor }) {
   let doc; try { doc = parseStrictJson(raw); } catch (e) { fail('authority-malformed', e?.reason || 'json'); }
   exact(doc, ['keyId', 'payload', 'schema', 'signature'], 'envelope');
   if (doc.schema !== schema) fail('authority-schema', String(doc.schema));
-  if (!anchor || anchor.repository !== REPOSITORY || !Array.isArray(anchor.keys)) fail('authority-anchor');
+  if (!anchor || anchor.repository !== REPOSITORY || anchor.purpose !== DEPLOY_ANCHOR_PURPOSE || !Array.isArray(anchor.keys)) fail('authority-anchor');
   const key = anchor.keys.find(k => k.id === doc.keyId);
   if (!key) fail('authority-unknown-key');
   if (key.status !== 'active') fail('authority-revoked-key');
@@ -133,7 +159,7 @@ export function verifyDeviceProof(text, { anchor, environment, now }) {
   return Object.freeze({ ...p, sha256: docSha256 });
 }
 
-// The unsigned decision payload the founder reviews and signs (by the FD-G1 procedure).
+// The unsigned decision payload the founder reviews and signs (functions-deploy-sign.mjs).
 export function decisionTemplate(expected, { environment, decisionId, issuedAt, expiresAt, holdException, resolves = [] }) {
   return {
     schema: DECISION_SCHEMA, purpose: DECISION_PURPOSE, audience: AUDIENCE, environment, decisionId,

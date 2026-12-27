@@ -1,12 +1,13 @@
 # Guarded Cloud Functions deployment
 
-Status: **remediation candidate, not approved.** Production execution is disabled in code
-(`PRODUCTION_EXECUTION_ENABLED = false` in `scripts/ci/functions-deploy-policy.mjs`) until the
-founder decides FD-G1 to FD-G5 below. While it is disabled `execute` in production refuses before
+Status: **built for review, not approved for production.** The founder approved the design of
+FD-G1 to FD-G5 and FD-R2-1 on 2026-12-27 (below). That approves no activation. Production execution
+is disabled in code (`PRODUCTION_EXECUTION_ENABLED = false` in
+`scripts/ci/functions-deploy-policy.mjs`). While it is disabled `execute` in production refuses before
 it reads anything, the launcher (`functions-deploy-launcher.mjs`) refuses to be built, and the
 predeploy hook refuses every production session. The launcher and the protected runner exist but
 have never run against production. Activation is a reviewed change to both switches, made after the
-founder decisions and a read-only dry run. Nothing here lifts the backend deployment HOLD.
+setup below, a read-only dry run and the founder's separate authorization. Nothing here lifts the backend deployment HOLD.
 
 Two single-function operations run first, in this order only, then the release stages R1 to R9 (below):
 
@@ -77,7 +78,9 @@ the stages inside that window, or publish a new attestation for the same head fi
 | `scripts/ci/functions-deploy-fleet.json` | The reviewed fleet baseline: every Cloud Function and every Cloud Run service, in every region, by canonical name. Read from verified main. |
 | `scripts/ci/functions-deploy-policy.mjs` | The reviewed A/B policy: project and number, region, denied hashes and revisions, source invariants, runtime, required tests, toolchain digests, environment allowlist and refused variables, and limits. |
 | `scripts/ci/functions-deploy-artifact.mjs` | Sealed manifest from main's Git blobs, the disposable workspace, the dependency check (every installed file byte-compared with the lockfile's own tarball, read from npm's content-addressed cache by the lockfile's sha512 and re-hashed), the CLI source hash and the upload-zip comparison. |
-| `scripts/ci/functions-deploy-authority.mjs` | **Verification only.** It checks founder deployment decisions and device proofs against the existing trust anchor. It never signs. |
+| `scripts/ci/functions-deploy-authority.mjs` | **Verification only.** It checks founder deployment decisions and device proofs against the **deploy** trust anchor (`functions-deploy-trust-anchor.json`), which may not list a provenance key. It never signs. |
+| `scripts/ci/functions-deploy-sign.mjs` | The founder's tool: makes the deploy key (encrypted, outside every repository) and signs one decision or device proof. Interactive terminals only. The guard never imports it. |
+| `scripts/ci/functions-test-evidence.mjs` | PR-gate per-test evidence (FD-R2-1). |
 | `scripts/ci/functions-deploy-journal.mjs` | Durable journal: single-use decisions, project-wide lock with fencing, a monotonic attempt sequence, hash-chained records anchored in the decision file, a stage grammar with terminal/evidence agreement, an append-only hash-chained ledger of intents and terminals, and unresolved attempts that block. **Local tamper detection only** (see below). |
 | `scripts/ci/functions-deploy-live.mjs` | Read-only GET adapters: a strict, fully qualified, stable production inventory, the names of every Cloud Run service in every region, Cloud Functions operations on the target, plus upload linkage through build and storage. |
 | `scripts/ci/functions-deploy-discover.cjs` | Offline discovery of the endpoints the sealed workspace declares, with raw region and options. |
@@ -85,8 +88,8 @@ the stages inside that window, or publish a new attestation for the same head fi
 | `scripts/ci/deploy-surface-check.mjs` | PR-gate pin check for every tracked file that can register or scope a deploy. Any tracked JSON-like file that is not strict JSON is refused. |
 | `scripts/ci/functions-deploy-scenarios.mjs` + `.json` | PR-gate required-scenario check over the guard suite's JSON report. |
 
-The legacy Stage A handoff runner and its manifest are unchanged. They name neither function, and
-a policy test keeps it that way.
+The legacy Stage A handoff route is prohibited (FD-G5): its `executeStage` refuses. Its manifest is
+unchanged and names neither function; policy tests keep both that way.
 
 ## How an operation runs
 
@@ -100,7 +103,8 @@ a policy test keeps it that way.
    - Behaviour evidence: for the source head and the plan head, the newest run of `pr-gate.yml` (event `pull_request`) and of `provenance-change-guard.yml` (event `pull_request_target`) on that exact SHA succeeded, and the named steps (Functions integration and isolated suites, DEPLOY GUARD, DEPLOY SURFACE) ran and succeeded. A skipped step is not evidence.
    - Seals the functions workspace from main's blobs into a fresh directory, installs exactly the lockfile with scripts disabled, runs offline discovery, and checks the source invariants and required test files.
    - Reads the production inventory until it is stable, checks the exact start state and the prerequisites, then requires the function and Cloud Run service names, in every region, to equal the reviewed fleet baseline on main. It prints the readable delta and the decision fields to sign.
-2. **Decision** (outside the runner): the founder signs a `parqueen-founder-deploy-decision/v1` binding every identity printed by inspect, plus a HOLD exception clause for that operation. The runner cannot sign. Signing for this purpose is **FD-G1**.
+2. **Decision** (outside the runner): the founder signs a `parqueen-founder-deploy-decision/v1` binding every identity printed by inspect, plus a HOLD exception clause for that operation. The runner cannot sign. The founder signs with the separate deploy key (FD-G1):
+   `node scripts/ci/functions-deploy-sign.mjs sign <inspect report> <output file>`. The HOLD statement it writes names the functions, the window is two hours, and the guard's own verifier must accept the result before it is written.
 3. **Execute** (simulation only in this build): `execute` with `--decision decision.json`. It redoes every inspect check and verifies the decision, then reserves the attempt: lock first; then, under the lock, the blockers and the predecessor's **latest** attempt and receipt; then the decision is consumed and the intent written. Inside the reservation it runs one bounded dispatch phase (Stage 5). The phase starts a timeline (monotonic and wall clock) BEFORE its first trusted-time request, so everything after GitHub sampled its Date is charged: main and its rules; the decision and HOLD expiry; the device proof; the founder evidence of both PRs; the toolchain bytes; the inventory; the workspace with its dependencies; a second trusted read (main unchanged, GitHub's clock neither behind the first read nor ahead of the measured elapsed time); and, as the last remote check, the required workflow results of both heads, which must be the very evidence preparation verified (same run id, run attempt and job id): a newer run of any outcome refuses (`workflow-superseded`, or `workflow-not-successful` for a failed, cancelled, queued or running one), and a run that cannot be ordered refuses (`workflow-ambiguous`) (S4-03). Every deadline (decision, HOLD exception, device proof, both founder evidences) must stay valid for the dispatch margin (`LIMITS.dispatchMarginMs`, 2 minutes) past the latest instant the first Date could stand for (`LIMITS.trustedDateResolutionMs`); time already spent is charged, an elapsed time equal to the budget is spent, and a non-finite or backward reading, or monotonic and wall clocks that disagree by more than `LIMITS.clockAgreementMs`, refuses (S4-02). Then it launches the CLI with `deploy --project <id> --only functions:<id> --non-interactive` (plus `--parqueen-simulation-only`, which the real CLI rejects), an allowlisted environment whose per-user directories are empty runner-owned ones, and a one-time session the hook must consume. The session server is the write boundary: the pinned CLI runs the predeploy hook before any step that can write (only permission reads come before it), and the server samples the timeline (refusing a spent budget or an untrustworthy reading), counts the attempt, records a `session-consumed` journal record, samples the timeline again (charging the write; a refusal now leaves the written record, so the attempt stays fenced), and only then lets the hook continue. The gate's result (closed, consumption attempts, admissions) goes into the exit record. The window between the last workflow query and the gate (CLI start-up and its permission reads) is a residual that only a protected execution boundary can close (FD-G3); repeated GitHub queries give no atomic coordination with Google Cloud.
 4. **Outcome**: a stable after-read, the Cloud Functions operations and the journal decide (S4-01). Empty or stale reads, elapsed time and a process exit are never evidence that nothing was submitted.
    - An operation on the target still running, an operation listed without a target or time (it could be this attempt), or a read that cannot complete: `unresolved` (blocks; run `reconcile` later).
@@ -141,33 +145,83 @@ manual only, from `main` only, behind the `production-backend` environment. Pass
 | Place | The workflow, event, branch, repository and a GitHub-hosted Windows runner, or it refuses. These variables are a consistency check; the boundary is the credential. |
 | Identity | A federated `external_account` file for the reviewed pool and `parqueen-deployer` only. A key file, a user login, another account or another token source is refused, and so is a stored CLI login. |
 | Toolchain | The pinned Node and npm, and the Firebase CLI installed by `npm ci` from `scripts/ci/deploy-toolchain` (its tree has its own pin). |
-| Journal | The `deploy-journal` branch. A missing branch is refused. Of two runs from one state only one can publish its reservation. The launch record is published before the launch, or nothing is launched. History may only add records. |
+| Journal | A private Cloud Storage bucket (below). A journal without its first commit is refused. Each publish creates the next numbered commit only if it does not exist, so of two runs from one state only one can publish its reservation. The launch record is published before the launch, or nothing is launched. Commits may only add records. |
+| Public log | The repository is public, and so are its workflow logs. Signed documents are read by name from the bucket's `inbox/`. Full results, refusal details and the CLI's output go to `reports/`. The log carries the mode, the outcome, the attempt id and the report's name. |
 | Launcher | The sealed arguments, directory and environment of the attempt, plus the credential path. It accepts only a scoped `--only functions:` deploy of this project, never a simulation argument. |
 | Receipt | Per function: build id, source generation, upload digest, serving revision and image digest. A serving image the build did not produce fails the attempt. If the build lists no images the receipt says `not-reported`. |
 
-Set up once, by the founder, before the first dry run:
+### Why the journal is a bucket and not a private GitHub repository
 
-1. Create the journal branch: `node scripts/ci/functions-deploy-journal-remote.mjs init <empty directory>`.
-2. Add a ruleset on `deploy-journal` that blocks force pushes and deletion. Without it, removing the
-   newest records by force push cannot be detected.
-3. Create the `production-backend` environment (required reviewer, `main` only).
-4. Create the workload identity pool `parqueen-deploy`, provider `github`, limited to this
-   repository, this environment and `main`, and the `parqueen-deployer` service account.
+A private repository can only block history rewriting with rulesets, which GitHub Free does not
+offer for private repositories: it needs GitHub Pro (GitHub's 2020 announcement gives $4 a month;
+check the current price in your billing settings). The workflow's own token also cannot reach a
+second repository, so it would need a long-lived GitHub key stored as a secret. The bucket needs
+neither: the same short-lived identity reaches it, the service refuses a second create of a name,
+and the deploy account holds no permission to overwrite or delete. A journal of this size is within
+Cloud Storage's free allowance in `us-central1`, on the project's existing billing account.
 
-The repository is public, so the journal branch is public. It holds function, revision, service
-account and secret **names**, environment variable names with a digest of their values, digests,
-operation ids and times. It holds no secret value and no credential.
+Limits. A principal that may delete objects, or create them, in that bucket can still damage the
+journal: deleting the newest commit is not detectable from the chain. The retention policy prevents
+deletion (locking it makes that permanent), and the access list must hold only the deploy account
+and the founder.
+
+### Set up once, by the founder, before the first dry run
+
+Each step changes production infrastructure or keys and needs the founder's own authorization.
+
+1. **Deploy key.** `node scripts/ci/functions-deploy-sign.mjs keygen <file outside every repository>`,
+   then commit the printed public entry to `scripts/ci/functions-deploy-trust-anchor.json` in a
+   reviewed pull request. Keep the file and passphrase apart. The provenance key is not used.
+2. **Bucket** (private, versionless, with retention):
+
+```powershell
+gcloud storage buckets create gs://parqueen-46475363-ccf36-deploy-journal --project=parkqueen-46475363-ccf36 --location=us-central1 --uniform-bucket-level-access --public-access-prevention --retention-period=365d
+```
+
+   Then remove the project-wide convenience bindings on it (`projectEditor`, `projectViewer`) so that
+   no other workload can write there, and grant the deploy account `roles/storage.objectCreator` and
+   `roles/storage.objectViewer` **on this bucket only**. Lock the retention policy only after the
+   first verified deployment: a lock cannot be undone.
+3. **First journal commit.**
+   `node scripts/ci/functions-deploy-journal-gcs.mjs genesis <new file>`, then the `gcloud storage cp`
+   command it prints.
+4. **Environment** `production-backend` in the repository: the founder as required reviewer,
+   deployment branches limited to `main`. (GitHub offers required reviewers on Free only for public
+   repositories; making this repository private would remove the control.)
+5. **Federation:** the workload identity pool `parqueen-deploy`, provider `github`, and the service
+   account `parqueen-deployer`, with no key. The provider's condition:
+   `assertion.repository_id=='1138687459' && assertion.ref=='refs/heads/main' && assertion.environment=='production-backend'`.
+6. **Least-privilege roles** for that account, to be confirmed by a read-only dry run and adjusted
+   only by review: Cloud Functions Admin; Service Account User on each runtime account the deployed
+   functions use, and on no other; read-only viewers for Cloud Run, Cloud Build and Artifact
+   Registry; the two bucket roles above. Scheduled and event-triggered functions may also need Cloud
+   Scheduler, Eventarc or Cloud Run Admin; that is **not verified**.
+7. **Bypass and audit:** an alert on function deployments and on changes to this bucket's policy and
+   retention made by any principal other than the deploy account.
 
 Not verified until the first dry run: that the hosted image sets no variable the guard refuses (the
-refusal names it), and whether real Cloud Build records list their images.
+refusal report names it), the roles in step 6, and whether real Cloud Build records list their images.
 
-## Founder decisions this candidate cannot make (production stays disabled)
+## Founder decisions (design approved 2026-12-27; activation not authorized)
 
-- **FD-G1 · Deployment signing.** Whether the existing founder key may sign `functions-deploy-go` decisions and device proofs, or another approval channel is used. No new signer and no trust-anchor change were made.
-- **FD-G2 · Shared durable store.** On the founder's machine the journal is a local store under `%LOCALAPPDATA%/ParQueen/functions-deploy`. The protected runner shares it on the `deploy-journal` branch (above). Whether that public branch, with its ruleset, is acceptable is the founder's decision.
-- **FD-G3 · Independent runner trust.** The runner checks its own files against main. The protected runner above is written and reviewable, but its environment and approval rule do not exist yet. Same-user mutation between the hook's check and the CLI's packaging is detected only after launch (upload comparison) until then.
-- **FD-G4 · IAM.** Today any principal with deploy rights can bypass the runner, and who may bypass main's rules is not visible to it. Restricting the deploy identity (which also makes any ancillary CLI action fail) and adding audit alerting are IAM and cloud changes.
-- **FD-G5 · Legacy route.** Keep, retire, or bring the Stage A handoff route under the same journal.
+| Decision | Approved design | State |
+|---|---|---|
+| FD-G1 signing | A separate deploy key; the provenance key and past evidence unchanged. | Built. No key exists or is committed. |
+| FD-G2 journal | A private, protected durable journal. | Built on a private bucket. Not created. |
+| FD-G3 runner | GitHub-hosted Windows, founder approval, `main` only. | Workflow written. Environment not created. |
+| FD-G4 identity | Short-lived federated identity, reviewed least privilege, no credential files. | Code accepts only that identity. No IAM change made. |
+| FD-G5 legacy route | Retire after the first verified deployment through the guard; prohibited until then. | `executeStage` refuses. Removal is a later reviewed change. |
+| FD-R2-1 test evidence | Machine-readable, from the existing test infrastructure. | Built (below). |
+
+### Per-test evidence (FD-R2-1)
+
+The two Functions steps of the PR gate are unchanged; the scripts they call also write vitest's JSON
+report on GitHub Actions. The step **FUNCTIONS — Verify required test evidence** adds the two
+emulator-free suites, then fails unless every file in the policy's `requiredTests` ran with every
+test passed. It writes `summary.json` (head, report digests, counts) and the reports are kept as the
+`functions-test-evidence` artifact. The deploy runner requires that step to have run and succeeded
+on the source head. So the source head must be a reviewed head whose gate has this step: the plans
+name this tooling's pull request, not an earlier one.
 
 ## Tests
 
@@ -183,10 +237,11 @@ Regenerate that manifest for a reviewed change with `--print <report>`. The conf
 - `functions-deploy-artifact.test.mjs`: T01 and T02.
 - `functions-deploy-authority.test.mjs`: T05 and T06.
 - `functions-deploy-journal.test.mjs`: T12, including a multi-process race.
+- `functions-deploy-sign.test.mjs` and `functions-deploy-test-evidence.test.mjs`: the signing tool (throwaway keys) and the per-test evidence gate.
 - `functions-deploy-live.test.mjs`: T10.
 - `deploy-surface-check.test.mjs` and `functions-deploy-scenarios.test.mjs`: T14.
 - `functions-deploy-protected.test.mjs`: where the protected runner may run, its identity, the launcher, the locked toolchain and the workflow.
-- `functions-single-deploy.protected.e2e.mjs`: the shared journal between machines, and the runner publishing to it.
+- `functions-single-deploy.protected.e2e.mjs`: the private journal between machines, the runner publishing to it, and what reaches the public log.
 - the waitlist guard tests.
 
 `node scripts/ci/deploy-surface-check.mjs --print` regenerates the pins for a reviewed change.

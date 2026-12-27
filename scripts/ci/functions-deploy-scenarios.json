@@ -170,6 +170,26 @@
       "title": "T06 physical device proof > refuses stale, simulator, wrong app, build, project, provider or callable"
     },
     {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > does not accept a decision or device proof signed with the provenance key"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > does not accept the provenance anchor in place of the deploy anchor"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > refuses a deploy anchor that reuses a provenance key or key id"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > refuses a malformed, private or foreign deploy anchor"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > ships with no deploy key: nothing can be authorized until the founder commits one"
+    },
+    {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed"
     },
@@ -407,6 +427,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "captured launcher output > sends the CLI output to the record and nowhere else"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "command line > takes the credential and toolchain together or not at all"
     },
     {
@@ -439,6 +463,22 @@
     },
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > creates only if absent: a precondition failure is a refusal, not an error"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > exchanges the workflow token and impersonates only the reviewed account"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > lists every page, reads an object and refuses a name outside its three folders"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > runs each request in a child and never passes the child error text on"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "protected environment > accepts only the reviewed workflow on main, on a GitHub-hosted Windows runner"
     },
     {
@@ -456,6 +496,38 @@
     {
       "file": "scripts/ci/functions-deploy-scenarios.test.mjs",
       "title": "G14 round 2 required-scenario gate > the committed manifest names scenarios only from the guard suites, including every Stage 3 reproduction"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > keeps keys out of repositories and refuses to run unattended"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > makes an encrypted private key and a public anchor entry the guard accepts"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > refuses a wrong passphrase, a key the anchor does not list, and other documents"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > signs a device proof payload"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > turns an inspect report into a decision the verifier accepts, and only for two hours"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails on a missing or failed report, a skipped or absent required test, and no head"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > is fed by both CI runners and required by the deploy runner as a step that ran"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > passes when every report passed and every required file ran in full"
     },
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
@@ -623,7 +695,11 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
-      "title": "shared journal > is never created implicitly, and a deleted branch is refused"
+      "title": "shared journal > is never created implicitly, and a journal without its first commit is refused"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > keeps a create that reached the store although it reported failure"
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
@@ -635,11 +711,31 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
-      "title": "shared journal > refuses a history that rewrote or removed a record"
+      "title": "shared journal > never mixes environments, and the founder genesis file is the first commit"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > refuses a chain that rewrote, removed or lost a record"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > refuses a store that cannot be listed"
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
       "title": "shared journal > says so when a finished attempt cannot be published, and others still see it unfinished"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > has no inbox outside the protected runner"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > logs only the code of a refusal and keeps the detail in the store"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > reads signed documents by name from the inbox and logs only the outcome and the report name"
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",

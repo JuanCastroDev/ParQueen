@@ -28,11 +28,11 @@ export const PLAN_SCHEMA = 'parqueen-functions-single-deploy-plan/v2';
 // the founder decisions and a read-only dry run.
 export const PRODUCTION_EXECUTION_ENABLED = false;
 export const PRODUCTION_EXECUTION_BLOCKERS = Object.freeze([
-  'FD-G1: founder approval of how deployment decisions and device evidence are signed and verified',
-  'FD-G2: a cross-machine journal with conditional creation and an external ledger anchor (or an approved single-controller policy)',
-  'FD-G3: a protected execution environment for the controller, with the launcher approved by review',
-  'FD-G4: a constrained deploy identity, bypass denial and audit reconciliation',
-  'FD-G5: the legacy Stage A deploy route retired or brought under this journal',
+  'FD-G1 (design approved): no deploy signing key is committed to the deploy trust anchor',
+  'FD-G2 (design approved): the private journal store is not set up',
+  'FD-G3 (design approved): the protected environment is not set up and the launcher is not reviewed',
+  'FD-G4 (design approved): the federated deploy identity, bypass denial and audit alerting are not set up',
+  'FD-G5 (design approved): the legacy Stage A route stays prohibited until it is retired after the first verified deployment',
 ]);
 // Appended to the CLI arguments in simulation. The pinned Firebase CLI rejects unknown options
 // before it reads any configuration ("unknown option"), so a simulation can never drive a real CLI.
@@ -177,7 +177,8 @@ const GATE = '.github/workflows/pr-gate.yml'; const PROVENANCE = '.github/workfl
 export const REQUIRED_WORKFLOWS = Object.freeze({
   source: Object.freeze([
     Object.freeze({ path: GATE, event: 'pull_request', job: 'gate', steps: Object.freeze([
-      'FUNCTIONS — Run Functions integration tests (Linux)', 'FUNCTIONS — Run isolated parking fence tests (Linux)', 'DEPLOY GUARD — Functions deploy guard tests']) }),
+      'FUNCTIONS — Run Functions integration tests (Linux)', 'FUNCTIONS — Run isolated parking fence tests (Linux)', 'FUNCTIONS — Verify required test evidence',
+      'DEPLOY GUARD — Functions deploy guard tests']) }),
     Object.freeze({ path: PROVENANCE, event: 'pull_request_target', job: 'private provenance required', steps: Object.freeze([]) }),
   ]),
   plan: Object.freeze([
@@ -208,6 +209,7 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/ci/functions-deploy-authority.mjs',
   'scripts/ci/functions-deploy-journal.mjs',
   'scripts/ci/functions-deploy-journal-remote.mjs',
+  'scripts/ci/functions-deploy-journal-gcs.mjs',
   'scripts/ci/functions-deploy-credentials.mjs',
   'scripts/ci/functions-deploy-launcher.mjs',
   'scripts/ci/deploy-toolchain/package.json',
@@ -223,6 +225,8 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/release-preflight/waitlist-deploy-guard.mjs',
 ]);
 export const TRUST_ANCHOR_PATH = 'scripts/ci/provenance-trust-anchor.json';
+// The deploy key's public half. Separate from the provenance anchor on purpose (FD-G1).
+export const DEPLOY_ANCHOR_PATH = 'scripts/ci/functions-deploy-trust-anchor.json';
 
 // The deploy workspace: exact blobs from verified main, nothing else. Functions dependencies are
 // the only accounted-for addition, installed from the lockfile.
@@ -267,8 +271,10 @@ export const REFUSED_ENV_PATTERNS = Object.freeze([
 export const ambientProblems = (env, { hosted = false } = {}) => Object.keys(env || {})
   .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)).sort();
 
-// FD-G2: the branch that holds the journal shared between runs.
-export const JOURNAL_BRANCH = 'refs/heads/deploy-journal';
+// The private journal store (FD-G2): one bucket the deploy identity may only create and read in.
+export const JOURNAL_STORE = Object.freeze({
+  bucket: 'parqueen-46475363-ccf36-deploy-journal', journal: 'journal/', inbox: 'inbox/', reports: 'reports/',
+});
 // FD-G3: the only workflow and environment a protected run comes from.
 export const DEPLOY_WORKFLOW = '.github/workflows/backend-deploy.yml';
 export const DEPLOY_ENVIRONMENT = 'production-backend';

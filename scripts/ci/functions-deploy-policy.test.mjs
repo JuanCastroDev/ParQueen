@@ -147,6 +147,12 @@ describe('PR gate wiring', () => {
 });
 
 describe('T13 legacy route and execution switch', () => {
+  it('the legacy route refuses to start a deploy (FD-G5)', async () => {
+    const legacy = await import('./parqueen-handoff-runner.mjs');
+    expect(legacy.LEGACY_ROUTE_PROHIBITED).toBe(true);
+    await expect(legacy.executeStage({ stage: 'callable', project: P.PROJECT.id }, `FOUNDER GO ${P.PROJECT.id} callable functions:completeHandoffSuccess`))
+      .rejects.toThrow('prohibited (FD-G5)');
+  });
   it('the legacy handoff manifest offers no A/B path', () => {
     const manifest = JSON.parse(read('scripts/ci/parqueen-handoff-release.json'));
     expect(P.legacyRouteProblems(manifest)).toEqual([]);

@@ -115,7 +115,9 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
   it('never lets a simulation receipt satisfy production', async () => {
     const s = setup();
     await runA(s);
-    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined };
+    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, simulationDeployAnchor: undefined };
+    // Neither simulation anchor can stand in for the ones on main.
+    expect(await refusal(R.inspect(inputB(), { ...prod, simulationDeployAnchor: s.deps.simulationDeployAnchor }))).toBe('anchor-override');
     // Production verifies evidence against the anchor on main; the simulation key is not in it.
     expect(await refusal(R.inspect(inputB(), prod))).toBe('founder-evidence');
     expect(openJournal(join(s.deps.stateDir, 'journal-production'), { environment: 'production' }).attempts()).toEqual([]);

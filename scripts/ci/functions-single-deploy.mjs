@@ -55,7 +55,8 @@ import {
 import * as R from './functions-deploy-release.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
-import { verifyDecision, verifyDeviceProof, decisionTemplate } from './functions-deploy-authority.mjs';
+import { gcsStore, mailbox } from './functions-deploy-journal-gcs.mjs';
+import { verifyDecision, verifyDeviceProof, decisionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
 import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
 import { verifyFounderEvidence, loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from './provenance-evidence.mjs';
 import { decisionForPath, pathsFromNameStatus } from './provenance-change-guard.mjs';
@@ -446,7 +447,7 @@ export async function mainRuleProblems(deps) {
   return p;
 }
 export function verifyController(deps, cache, main) {
-  const files = [...P.CONTROLLER_FILES, P.TRUST_ANCHOR_PATH].sort();
+  const files = [...P.CONTROLLER_FILES, P.TRUST_ANCHOR_PATH, P.DEPLOY_ANCHOR_PATH].sort();
   const onMain = cache.blobs(main.commit, files);
   const rows = files.map((f) => {
     const blob = onMain.get(f);
@@ -464,6 +465,15 @@ function anchorFor(deps, cache, main) {
   }
   if (deps.simulationAnchor) refuse('anchor-override', 'production uses the anchor on verified main only');
   return loadTrustAnchor(cache.blob(main.commit, P.TRUST_ANCHOR_PATH).toString('utf8'));
+}
+// The key that may authorize a deployment (FD-G1). Never the provenance key.
+function deployAnchorFor(deps, cache, main, provenance) {
+  if (deps.environment === 'simulation') {
+    if (!deps.simulationDeployAnchor) refuse('simulation-anchor');
+    return deps.simulationDeployAnchor;
+  }
+  if (deps.simulationDeployAnchor) refuse('anchor-override', 'production uses the anchor on verified main only');
+  return loadDeployAnchor(cache.blob(main.commit, P.DEPLOY_ANCHOR_PATH).toString('utf8'), { provenance });
 }
 function readEvidence(cache, head) {
   const ref = `${EVIDENCE_REF_PREFIX}${head}`;
@@ -687,6 +697,7 @@ export async function prepare(input, deps) {
   const controller = verifyController(deps, cache, main);
   problemsOr('main-rules', await mainRuleProblems(deps));
   const anchor = anchorFor(deps, cache, main);
+  const deployAnchor = deployAnchorFor(deps, cache, main, anchor);
   const fleet = readFleet(cache, main);
   const plan = readPlan(cache, main, input.plan);
   if (plan.plan.operation !== op.id) refuse('plan-operation', 'plan is for another operation');
@@ -732,7 +743,7 @@ export async function prepare(input, deps) {
   const change = await assess(op, deps, { journal, before, predecessorReceipt, fleet: R.effectiveFleet(fleet, journal.attempts()), ws, toolchain, discovered });
 
   let deviceProof = null;
-  if (op.requiresDeviceProof && input.deviceProof != null) deviceProof = verifyDeviceProof(input.deviceProof, { anchor, environment: deps.environment, now: main.now });
+  if (op.requiresDeviceProof && input.deviceProof != null) deviceProof = verifyDeviceProof(input.deviceProof, { anchor: deployAnchor, environment: deps.environment, now: main.now });
   if (!op.requiresDeviceProof && input.deviceProof != null) refuse('device-proof-unexpected', `Operation ${op.id} takes no device proof`);
   const { delta, predictedHash } = change;
   const expected = Object.freeze({
@@ -753,7 +764,7 @@ export async function prepare(input, deps) {
   // Only for a stage that creates a retried event function: see needsForce in the release module.
   if (change.force) args.push('--force');
   if (deps.environment === 'simulation') args.push(P.SIMULATION_ONLY_ARG);
-  return Object.freeze({ op, toolchain, cache, main, controller, anchor, fleet: change.fleet, plan, planPr, source, ws, only, journal, before, beforeSha256,
+  return Object.freeze({ op, toolchain, cache, main, controller, anchor, deployAnchor, fleet: change.fleet, plan, planPr, source, ws, only, journal, before, beforeSha256,
     predictedHash, change, delta, expected, deviceProof, deviceProofText: input.deviceProof, predecessorReceipt, workflowEvidence, args: Object.freeze(args) });
 }
 
@@ -767,7 +778,7 @@ export async function inspect(input, deps) {
     main: c.main.commit, delta: c.delta, expected: c.expected, predictedHash: c.predictedHash,
     blocking: c.journal.blocking().map(a => `${a.id} ${a.status}`), pending,
     // The unsigned decision body: the founder fills decisionId, times and the HOLD exception and
-    // signs it by the FD-G1 procedure. This runner never signs.
+    // signs it with the deploy key (functions-deploy-sign.mjs). This runner never signs.
     decisionTemplate: decisionTemplate(c.expected, { environment: deps.environment, decisionId: '<uuid v4>', issuedAt: '<ISO time>', expiresAt: '<ISO time, at most 2 h later>',
       holdException: { id: 'HOLD-EX-<ID>', operation: c.op.id, function: c.op.function, statement: '<explicit backend HOLD exception naming the function>', expiresAt: '<ISO time>' } }),
   };
@@ -1026,7 +1037,7 @@ export async function execute(input, deps) {
   if (op.requiresDeviceProof && input.deviceProof == null) refuse('device-proof-missing', `Operation ${op.id} needs the physical iPhone App Check proof`);
   const { decision: decisionText, ...prepInput } = input;
   const c = await prepare(prepInput, deps);
-  const decision = verifyDecision(decisionText, { anchor: c.anchor, environment: deps.environment, now: c.main.now, expected: c.expected });
+  const decision = verifyDecision(decisionText, { anchor: c.deployAnchor, environment: deps.environment, now: c.main.now, expected: c.expected });
   for (const id of decision.resolves) if (c.journal.status(id).status !== 'failed') refuse('decision-resolves', `${id} is not a failed attempt`);
 
   const intent = {
@@ -1057,7 +1068,7 @@ export async function execute(input, deps) {
     if (start.now >= Date.parse(decision.expiresAt) || start.now >= Date.parse(decision.holdException.expiresAt)) refuse('authority-expired');
     let proof = null;
     if (op.requiresDeviceProof) {
-      proof = verifyDeviceProof(c.deviceProofText, { anchor: c.anchor, environment: deps.environment, now: start.now });
+      proof = verifyDeviceProof(c.deviceProofText, { anchor: c.deployAnchor, environment: deps.environment, now: start.now });
       if (proof.sha256 !== c.expected.prerequisites.deviceProofSha256) refuse('device-proof-changed');
     }
     const planEvidence = await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: start, pinned: [c.plan.path] });
@@ -1194,8 +1205,9 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
   const stateDir = join(env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'ParQueen', 'functions-deploy');
   mkdirSync(stateDir, { recursive: true });
   let shared = null;
+  const store = hosted ? gcsStore({ credentialsFile, env }) : null;
   return Object.freeze({
-    ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, remoteUrl: P.CANONICAL_GIT_URL, env })) } : {}),
+    ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, store })), mailbox: mailbox(store) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
     toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain({ toolsDir }); return toolchain; },
     principalSha256, live: liveAdapters({ get }), npmCacheDir: join(stateDir, 'npm-cache'), monotonic: () => performance.now(),
@@ -1255,15 +1267,25 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
     print(`REFUSED production-execution-disabled: ${P.PRODUCTION_EXECUTION_BLOCKERS.join('; ')}`);
     return 1;
   }
+  // The protected runner's log is public. There, the full result and any refusal detail go to the
+  // private store and the log carries only the outcome and the report's name.
+  let deps = null;
+  const keep = (text) => { try { return deps.mailbox.put(a.mode, text); } catch { return 'not-stored'; } };
   try {
     const where = { credentialsFile: a.credentialsFile ?? null, toolsDir: a.toolsDir ?? null };
-    let deps = injected || await productionReadDeps(process.env, where);
+    deps = injected || await productionReadDeps(process.env, where);
     if (!injected && a.mode === 'execute') {
       // Reached only when production execution is enabled (refused above otherwise).
       const { productionLauncher } = await import('./functions-deploy-launcher.mjs');
-      deps = { ...deps, launch: productionLauncher({ toolchain: await deps.toolchain(), credentialsFile: where.credentialsFile }) };
+      deps = { ...deps, launch: productionLauncher({ toolchain: await deps.toolchain(), credentialsFile: where.credentialsFile,
+        record: deps.mailbox ? output => deps.mailbox.put('cli', output) : null }) };
     }
-    const text = f => (f === undefined ? null : readText(f));
+    const text = (f) => {
+      if (f === undefined) return null;
+      if (!f.startsWith('inbox:')) return readText(f);
+      if (!deps.mailbox) refuse('inbox-unavailable', 'only the protected runner has an inbox');
+      return deps.mailbox.get(f.slice('inbox:'.length));
+    };
     let result;
     if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof) }, deps);
     else if (a.mode === 'execute') result = await execute({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof), decision: text(a.decision) }, deps);
@@ -1271,10 +1293,13 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
     else if (a.mode === 'revoke') result = revoke({ decisionId: a.decisionId }, deps);
     else if (a.mode === 'fleet') result = await fleet(deps);
     else result = status(deps);
-    print(JSON.stringify(result, null, 2));
+    print(JSON.stringify(deps.mailbox ? { mode: a.mode, status: result.status ?? 'ok', ...(result.attemptId ? { attemptId: result.attemptId } : {}),
+      report: keep(JSON.stringify(result, null, 2)) } : result, null, 2));
     return result.status === 'verified' || ['inspect', 'status', 'fleet', 'revoke'].includes(a.mode) || result.status === 'not-applied' || result.status === 'lock-cleared' ? 0 : 1;
   } catch (e) {
-    print(`REFUSED ${e.code || 'error'}: ${e.message}`);
+    const detail = `REFUSED ${e.code || 'error'}: ${e.message}`;
+    if (deps?.mailbox) print(`REFUSED ${e.code || 'error'} (report: ${keep(JSON.stringify({ refused: detail }))})`);
+    else print(a.credentialsFile ? `REFUSED ${e.code || 'error'}` : detail);
     return 1;
   }
 }

@@ -1,0 +1,127 @@
+// The founder's signing tool for deployment authority (FD-G1). Run by the founder, at an interactive
+// terminal, outside CI and outside any coding agent. The guard never imports it.
+//
+//   node scripts/ci/functions-deploy-sign.mjs keygen <new private key file>
+//   node scripts/ci/functions-deploy-sign.mjs sign <inspect report or device proof payload> <output file>
+//
+// The private key is written encrypted with a passphrase, outside every repository. Only the public
+// half is printed, to be committed to functions-deploy-trust-anchor.json in a reviewed pull request.
+import { createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { parseStrictJson, loadTrustAnchor } from './provenance-evidence.mjs';
+import { signedBytes, verifyDecision, verifyDeviceProof, loadDeployAnchor, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA } from './functions-deploy-authority.mjs';
+import { LIMITS, DEPLOY_ANCHOR_PATH, TRUST_ANCHOR_PATH } from './functions-deploy-policy.mjs';
+
+export class SignError extends Error {
+  constructor(code, detail = '') { super(`${code}${detail ? `: ${detail}` : ''}`); this.code = code; }
+}
+const fail = (code, detail) => { throw new SignError(code, detail); };
+const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+export const MIN_PASSPHRASE = 12;
+
+// A key or a signed document never lives where it could be committed.
+export function outsideRepositories(path) {
+  if (!isAbsolute(path)) fail('sign-path', 'give an absolute path');
+  for (let dir = dirname(resolve(path)); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) fail('sign-path', 'the key file must be outside every repository');
+    if (dirname(dir) === dir) return resolve(path);
+  }
+}
+
+export function createDeployKey(passphrase, { now = new Date() } = {}) {
+  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE) fail('sign-passphrase', `use at least ${MIN_PASSPHRASE} characters`);
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  return {
+    privatePem: privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase }),
+    anchorEntry: { id: `parqueen-deploy-${now.toISOString().slice(0, 10).replace(/-/g, '')}`, publicKey: publicKey.export({ type: 'spki', format: 'pem' }), status: 'active' },
+  };
+}
+
+// The envelope for `payload`, signed with a key the deploy anchor lists as active.
+export function signDocument(payload, { privatePem, passphrase, anchor }) {
+  let key; try { key = createPrivateKey({ key: privatePem, passphrase }); } catch { fail('sign-key', 'the key file or passphrase is wrong'); }
+  const own = createPublicKey(key).export({ type: 'spki', format: 'der' });
+  const entry = anchor.keys.find(k => k.status === 'active' && createPublicKey(k.publicKey).export({ type: 'spki', format: 'der' }).equals(own));
+  if (!entry) fail('sign-key', 'this key is not an active key of the deploy trust anchor');
+  const schema = payload.schema;
+  if (schema !== DECISION_SCHEMA && schema !== DEVICE_PROOF_SCHEMA) fail('sign-payload', 'not a deployment decision or device proof');
+  return JSON.stringify({ schema, keyId: entry.id, payload, signature: sign(null, signedBytes(schema, payload), key).toString('base64') });
+}
+
+// The decision for one inspect report: fresh id, the longest allowed window, and the HOLD exception.
+export function decisionFromInspect(report, { now }) {
+  const t = report?.decisionTemplate;
+  if (!t || t.schema !== DECISION_SCHEMA || !report.expected) fail('sign-payload', 'not an inspect report');
+  const issuedAt = new Date(now).toISOString(); const expiresAt = new Date(now + LIMITS.decisionLifetimeMs).toISOString();
+  return { ...t, decisionId: randomUUID(), issuedAt, notBefore: issuedAt, expiresAt,
+    holdException: { id: `HOLD-EX-${t.operation}-${issuedAt.slice(0, 10).replace(/-/g, '')}`, operation: t.operation, function: t.function,
+      statement: `Founder lifts backend HOLD for ${t.function} only, for this one operation.`, expiresAt } };
+}
+
+export function summary(payload) {
+  if (payload.schema === DEVICE_PROOF_SCHEMA) {
+    return [`device proof for ${payload.app?.bundleId} build ${payload.app?.build} on ${payload.device?.model}`, `observed ${payload.observedAt}, expires ${payload.expiresAt}`];
+  }
+  return [`operation ${payload.operation} in ${payload.environment}`, `functions: ${payload.function}`, `main commit ${payload.main?.commit}`,
+    `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement];
+}
+
+function anchors() {
+  const read = p => readFileSync(join(REPO_ROOT, ...p.split('/')), 'utf8');
+  return loadDeployAnchor(read(DEPLOY_ANCHOR_PATH), { provenance: loadTrustAnchor(read(TRUST_ANCHOR_PATH)) });
+}
+
+function terminal() {
+  let muted = false;
+  const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
+  const rl = createInterface({ input: process.stdin, output, terminal: true });
+  const ask = (text, hidden = false) => new Promise((done) => {
+    process.stdout.write(text); muted = hidden;
+    rl.question('', (answer) => { muted = false; if (hidden) process.stdout.write('\n'); done(answer); });
+  });
+  return { ask, close: () => rl.close() };
+}
+
+async function main([mode, first, second]) {
+  if (process.env.GITHUB_ACTIONS || process.env.CI || !process.stdin.isTTY || !process.stdout.isTTY) fail('sign-interactive', 'run this yourself at a terminal');
+  const t = terminal();
+  try {
+    if (mode === 'keygen' && first && !second) {
+      const file = outsideRepositories(first);
+      if (existsSync(file)) fail('sign-path', 'the file already exists; keys are never overwritten');
+      const passphrase = await t.ask('New passphrase (hidden): ', true);
+      if (passphrase !== await t.ask('Repeat it: ', true)) fail('sign-passphrase', 'the two entries differ');
+      const { privatePem, anchorEntry } = createDeployKey(passphrase);
+      writeFileSync(file, privatePem, { flag: 'wx', mode: 0o600 });
+      console.log(`Encrypted private key written. Add this PUBLIC entry to the "keys" list of ${DEPLOY_ANCHOR_PATH}:\n${JSON.stringify(anchorEntry, null, 2)}`);
+      return;
+    }
+    if (mode === 'sign' && first && second) {
+      const out = outsideRepositories(second);
+      const anchor = anchors();
+      if (!anchor.keys.some(k => k.status === 'active')) fail('sign-key', 'the deploy trust anchor has no active key yet');
+      const input = parseStrictJson(readFileSync(first, 'utf8'));
+      const payload = input.schema === DEVICE_PROOF_SCHEMA ? input : decisionFromInspect(input, { now: Date.now() });
+      console.log(summary(payload).join('\n'));
+      const phrase = payload.schema === DEVICE_PROOF_SCHEMA ? 'SIGN PROOF' : `LIFT HOLD ${payload.operation}`;
+      if (await t.ask(`Type ${phrase} to sign: `) !== phrase) fail('sign-declined');
+      const keyFile = await t.ask('Deploy key file path: ');
+      const passphrase = await t.ask('Passphrase (hidden): ', true);
+      const text = signDocument(payload, { privatePem: readFileSync(outsideRepositories(keyFile.replace(/^"|"$/g, '')), 'utf8'), passphrase, anchor });
+      // The guard's own verifier must accept it before it is written.
+      if (payload.schema === DEVICE_PROOF_SCHEMA) verifyDeviceProof(text, { anchor, environment: payload.environment, now: Date.now() });
+      else verifyDecision(text, { anchor, environment: payload.environment, now: Date.now(), expected: input.expected });
+      writeFileSync(out, text, { flag: 'wx' });
+      console.log(`Signed and verified: ${out}`);
+      return;
+    }
+    fail('usage', 'keygen <new private key file> | sign <inspect report or proof payload> <output file>');
+  } finally { t.close(); }
+}
+
+const invokedDirectly = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+if (invokedDirectly) main(process.argv.slice(2)).catch((e) => { console.error(`REFUSED ${e.code || 'error'}: ${e.message}`); process.exitCode = 1; });

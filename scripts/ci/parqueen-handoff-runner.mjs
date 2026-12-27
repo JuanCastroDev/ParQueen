@@ -109,9 +109,14 @@ export async function runControlled(input,launch,{lifetimeMs=120000}={}) {
   }
 }
 
+// Founder decision FD-G5: this route is prohibited. It is removed after the first independently
+// verified deployment through the guard; until then it refuses to start a CLI.
+export const LEGACY_ROUTE_PROHIBITED = true;
+
 // External founder authorization must precede calling this entry point.
 // No shell, custom CLI path, extra flags, or force option is accepted.
 export async function executeStage(input,approval) {
+  if(LEGACY_ROUTE_PROHIBITED) throw Error('Legacy Stage A deploy route is prohibited (FD-G5)');
   const {stage,project,only}=plan(input);
   if(approval!==`FOUNDER GO ${project} ${stage} ${only}`) throw Error('Exact stage authorization required');
   const toolsRoot=join(process.env.LOCALAPPDATA,'Author Software/nvm/installs/v22.23.3/node_modules/firebase-tools');

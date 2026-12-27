@@ -60,7 +60,7 @@ describe('T11 entry point and launch environment', () => {
   it('refuses production execute before any read, and ambient credentials before any work', async () => {
     const s = setup();
     const gh = fakeGithub(repo, clock);
-    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, github: gh };
+    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, simulationDeployAnchor: undefined, github: gh };
     expect(await R.main(['execute', '--operation', 'A', '--plan', repo.planA, '--plan-pr', '11', '--decision', 'd.json'], { deps: prod, readText: () => '{}', print: () => {} })).toBe(1);
     expect(gh.calls).toEqual([]);
     for (const k of ['FIREBASE_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS', 'NODE_OPTIONS', 'HTTPS_PROXY', 'FIREBASE_FUNCTIONS_V2_URL', 'PARQUEEN_FUNCTIONS_DEPLOY_SESSION', 'XDG_CONFIG_HOME']) {

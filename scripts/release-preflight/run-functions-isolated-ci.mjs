@@ -98,10 +98,15 @@ function firebaseLaunch() {
 // Functions host. The pagination pass runs last so the onCreate trigger
 // backlog of its large seeds cannot overlap the timing-sensitive suites.
 // && keeps every pass fatal.
+// On GitHub Actions each vitest pass also writes its JSON report, the input of the required-evidence
+// step (scripts/ci/functions-test-evidence.mjs). The workflow step that runs this is unchanged.
+const reportFlags = name => (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_TEMP
+  ? ` --reporter=default --reporter=json --outputFile="${process.env.RUNNER_TEMP}/parqueen-test-evidence/${name}.json"`
+  : '');
 const vitestCommand = [
-  'node node_modules/vitest/vitest.mjs run --config vite.functions.isolated.config.ts --exclude functions/deleteAccount.integration.test.js',
-  'node node_modules/vitest/vitest.mjs run functions/deleteAccount.integration.test.js --config vite.functions.isolated.config.ts',
-  'node node_modules/vitest/vitest.mjs run --config vite.functions.isolated.pagination.config.ts',
+  `node node_modules/vitest/vitest.mjs run --config vite.functions.isolated.config.ts --exclude functions/deleteAccount.integration.test.js${reportFlags('isolated')}`,
+  `node node_modules/vitest/vitest.mjs run functions/deleteAccount.integration.test.js --config vite.functions.isolated.config.ts${reportFlags('isolated-account-deletion')}`,
+  `node node_modules/vitest/vitest.mjs run --config vite.functions.isolated.pagination.config.ts${reportFlags('isolated-pagination')}`,
 ].join(' && ');
 const script = process.platform === 'win32'
   ? vitestCommand

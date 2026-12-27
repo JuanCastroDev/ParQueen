@@ -3,7 +3,8 @@
 // It is the only code in the guard that can start a CLI against production, and it refuses to be
 // built while PRODUCTION_EXECUTION_ENABLED is false. The runner asks for it only on the protected
 // runner, after every other refusal. Its arguments, directory and environment are the ones the
-// runner sealed for this attempt; it adds one variable, the path of the federated credential.
+// runner sealed for this attempt; it adds one variable, the path of the federated credential. On the
+// protected runner the CLI's output goes to the private store: the workflow log is public.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { PRODUCTION_EXECUTION_ENABLED, PRODUCTION_EXECUTION_BLOCKERS, SIMULATION_ONLY_ARG, PROJECT } from './functions-deploy-policy.mjs';
@@ -25,24 +26,35 @@ export function launchArgumentProblems(args) {
 }
 
 // Runs `node <script> <args>` once and reports what is known about the exit. Nothing is retried.
-export function processRun(nodePath, script, args, { cwd, env, timeoutMs }) {
+// With `record`, the output (its last megabyte) goes there and not to this process's log.
+const OUTPUT_LIMIT = 1 << 20;
+export function processRun(nodePath, script, args, { cwd, env, timeoutMs, record = null }) {
   return new Promise((done) => {
     let settled = false; let timedOut = false;
-    const finish = (result) => { if (!settled) { settled = true; clearTimeout(timer); done(result); } };
-    const child = spawn(nodePath, [script, ...args], { cwd, env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, shell: false });
+    let output = Buffer.alloc(0);
+    const finish = (result) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      // A lost log never changes what is known about the exit.
+      if (record) try { record(output.toString('utf8')); } catch { /* the outcome is read from production */ }
+      done(result);
+    };
+    const sink = record ? 'pipe' : 'inherit';
+    const child = spawn(nodePath, [script, ...args], { cwd, env, stdio: ['ignore', sink, sink], windowsHide: true, shell: false });
+    for (const stream of [child.stdout, child.stderr]) stream?.on('data', (chunk) => { output = Buffer.concat([output, chunk]).subarray(-OUTPUT_LIMIT); });
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
     child.once('error', e => finish({ code: null, signal: null, timedOut: false, error: String(e.code || 'spawn-error') }));
     child.once('close', (code, signal) => finish({ code, signal, timedOut, error: null }));
   });
 }
 
-export function productionLauncher({ toolchain, credentialsFile }) {
+export function productionLauncher({ toolchain, credentialsFile, record = null }) {
   if (!PRODUCTION_EXECUTION_ENABLED) fail('production-execution-disabled', PRODUCTION_EXECUTION_BLOCKERS.join('; '));
   if (!credentialsFile) fail('launcher-credentials', 'no federated credential');
   const script = join(toolchain.cliRoot, 'lib', 'bin', 'firebase.js');
   return async (args, { cwd, env, timeoutMs }) => {
     const problems = launchArgumentProblems(args);
     if (problems.length) fail('launcher-arguments', problems.join('; '));
-    return processRun(toolchain.nodePath, script, args, { cwd, env: { ...env, GOOGLE_APPLICATION_CREDENTIALS: credentialsFile }, timeoutMs });
+    return processRun(toolchain.nodePath, script, args, { cwd, env: { ...env, GOOGLE_APPLICATION_CREDENTIALS: credentialsFile }, timeoutMs, record });
   };
 }
