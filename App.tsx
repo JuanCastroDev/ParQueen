@@ -1123,17 +1123,22 @@ export default function App() {
     if (reauthVerifyingRef.current) return;
     const originalUid = originalUidRef.current;
     if (!originalUid) { setDeletePhase('failed'); return; }
-    const sessionGen = reauthSessionGenRef.current;
+    let sessionGen = reauthSessionGenRef.current;
     const activeSession = confirmationResult;
     reauthVerifyingRef.current = true;
     setDeletePhase('deleting');
+    let codeAccepted = false;
     let deletionRequested = false;
     try {
       await activeSession.confirm(reauthOtp);
       if (sessionGen !== reauthSessionGenRef.current) return;
       // UID preservation check — abort if a different account was signed in during OTP
       verifyUidUnchanged(auth.currentUser?.uid, originalUid);
+      codeAccepted = true;
       clearReauthState();
+      // That clear is this attempt's own, so a later failure must still be shown.
+      // Only a clear from elsewhere (the session ending) makes the attempt stale.
+      sessionGen = reauthSessionGenRef.current;
       await unlinkFcmTokenBeforeDeletion();
       deletionRequested = true;
       await deleteUser();
@@ -1142,7 +1147,7 @@ export default function App() {
       setDeletePhase('idle');
     } catch (e: any) {
       if (sessionGen !== reauthSessionGenRef.current) return;
-      reportIosPhoneAuthConfirmFailure(e, 'deletion_reauth_confirm');
+      if (!codeAccepted) reportIosPhoneAuthConfirmFailure(e, 'deletion_reauth_confirm');
       if (e?.code === 'auth/account-switched' || e?.code === 'ios_phone_auth_uid_mismatch') {
         try { await signOut(auth); } catch {}
       }
