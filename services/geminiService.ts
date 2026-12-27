@@ -1,13 +1,14 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
 import { AI_PHOTO_CONSENT_VERSION, hasAiPhotoConsent, signedInAccountId } from "../utils/aiPhotoConsent";
+import { getLang, type Lang } from "../i18n";
 
 // All Gemini calls are proxied through Cloud Functions.
 // The API key lives in Secret Manager and never reaches the browser bundle.
 
 const getFns = () => getFunctions(getApp());
 
-/** The analyzeSign v1 response. The model writes its text in English. */
+/** The analyzeSign v1 response. The model writes its text in the language the call asks for, else English. */
 export interface SignAnalysisResult {
   status: "YES" | "NO" | "CONDITIONAL" | "ERROR";
   explanation: string;
@@ -54,8 +55,8 @@ export const analyzeParkingSign = async (imageBase64: string): Promise<SignReadi
   if (!uid) return { ok: false, reason: "account" };
   if (!hasAiPhotoConsent(uid)) return { ok: false, reason: "consent" };
   try {
-    const fn = httpsCallable<{ imageBase64: string; aiConsent: string }, SignAnalysisResult>(getFns(), "analyzeSign");
-    const { data } = await fn({ imageBase64, aiConsent: AI_PHOTO_CONSENT_VERSION });
+    const fn = httpsCallable<{ imageBase64: string; aiConsent: string; lang: Lang }, SignAnalysisResult>(getFns(), "analyzeSign");
+    const { data } = await fn({ imageBase64, aiConsent: AI_PHOTO_CONSENT_VERSION, lang: getLang() });
     const status = data?.status;
     if ((status !== "YES" && status !== "NO" && status !== "CONDITIONAL") || typeof data.explanation !== "string") {
       return { ok: false, reason: "invalid" };

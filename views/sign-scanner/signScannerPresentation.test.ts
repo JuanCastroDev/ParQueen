@@ -22,6 +22,13 @@ describe('parseSignTime', () => {
 });
 
 describe('readFacts', () => {
+  it('recognises street cleaning in a Spanish answer', () => {
+    for (const explanation of ['Limpieza de calles los martes.', 'Rige el estacionamiento alterno.', 'La barredora pasa de 8 a 9.']) {
+      expect(readFacts({ status: 'CONDITIONAL', explanation }, NOW).rule, explanation).toBe('street-cleaning');
+    }
+    expect(readFacts({ status: 'NO', explanation: 'Prohibido estacionar en todo momento.' }, NOW).rule).toBe('posted-restriction');
+  });
+
   it('spots street cleaning and drops a window that ends before it starts', () => {
     const read = readFacts({ status: 'CONDITIONAL', explanation: 'Alternate side applies.', restrictionStartsAt: '2026-11-24T11:00:00', restrictionEndsAt: '2026-11-24T10:00:00' }, NOW);
     expect(read).toEqual({ status: 'CONDITIONAL', rule: 'street-cleaning', startsAt: null, endsAt: null });

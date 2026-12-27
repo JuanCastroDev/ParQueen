@@ -67,7 +67,7 @@ describe('analyzeParkingSign response shape', () => {
   it('passes imageBase64 to the callable', async () => {
     mockCallable.mockResolvedValue({ data: { status: 'NO', explanation: 'No parking 7-9am.' } });
     await analyzeParkingSign('abc123==');
-    expect(mockCallable).toHaveBeenCalledWith({ imageBase64: 'abc123==', aiConsent: 'google-ai-photo-v1' });
+    expect(mockCallable).toHaveBeenCalledWith({ imageBase64: 'abc123==', aiConsent: 'google-ai-photo-v1', lang: 'en' });
   });
 
   it('returns the data object from the callable result', async () => {

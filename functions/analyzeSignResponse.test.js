@@ -234,6 +234,16 @@ describe('signAnalysisPrompt — the model is told when "now" is', () => {
     expect(_signAnalysisPrompt(new Date('2026-07-03T03:15:00Z'))).toMatch(/Thursday, July 2, 2026 at 11:15\sPM EDT/);
   });
 
+  it('asks for Spanish text only when the app is in Spanish, without touching the reading rules', () => {
+    const now = new Date('2026-12-25T13:30:00Z');
+    const english = _signAnalysisPrompt(now);
+    expect(_signAnalysisPrompt(now, 'en')).toBe(english);
+    expect(_signAnalysisPrompt(now, 'fr')).toBe(english);
+    const spanish = _signAnalysisPrompt(now, 'es');
+    expect(spanish.startsWith(english)).toBe(true);
+    expect(spanish).toContain('Write explanation and actionableAdvice in U.S. Spanish');
+  });
+
   it('never lets an unknown holiday or suspension become a YES', () => {
     const prompt = _signAnalysisPrompt(new Date('2026-12-25T13:30:00Z'));
     expect(prompt).toContain('You are not told which holidays or emergency suspensions apply');

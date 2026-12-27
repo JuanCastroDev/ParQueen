@@ -37,7 +37,8 @@ export function parseSignTime(value: string | null | undefined, now: number): nu
   }
 }
 
-const CLEANING = /\b(street[\s-]?(cleaning|sweeping)|clean(ing|ed)?|sweep(ing|er)?|broom|alternate[\s-]side|ASP)\b/i;
+// English, and the Spanish words the answer uses when the app is in Spanish.
+const CLEANING = /\b(street[\s-]?(cleaning|sweeping)|clean(ing|ed)?|sweep(ing|er)?|broom|alternate[\s-]side|ASP|limpieza|limpian?|barrido|barren|barredora|estacionamiento alterno|lados? alternos?)\b/i;
 
 /** The six New York City major legal holidays, when many posted rules are not in effect. */
 export function majorLegalHoliday(dateKey: string): string | null {
