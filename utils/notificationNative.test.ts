@@ -293,6 +293,16 @@ describe('native Android notification registration', () => {
     expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
   });
 
+  it('unregisters on Android, where that is what deletes a leftover token', async () => {
+    const plugin = makePlugin();
+    const { deps, local } = dependencies(plugin, { discardToken: vi.fn(async () => false) });
+    local.set(FCM_OWNER_UID_KEY, 'user-old');
+
+    await createNativeNotificationRegistrationService(deps).releaseForeignToken('user-new');
+    expect(plugin.unregister).toHaveBeenCalledTimes(1);
+    expect(plugin.register).not.toHaveBeenCalled();
+  });
+
   it('never logs the native FCM token', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   doc: vi.fn(() => ({ path: 'users/user-a/private/preferences' })),
   updateDoc: vi.fn(),
   deleteField: vi.fn(() => ({ delete: true })),
+  deleteDoc: vi.fn(),
   signOut: vi.fn(),
 }));
 
@@ -17,6 +18,7 @@ vi.mock('firebase/firestore', () => ({
   doc: mocks.doc,
   updateDoc: mocks.updateDoc,
   deleteField: mocks.deleteField,
+  deleteDoc: mocks.deleteDoc,
 }));
 vi.mock('firebase/functions', () => ({ getFunctions: vi.fn(), httpsCallable: vi.fn() }));
 
@@ -42,6 +44,7 @@ describe('FCM token logout and deletion cleanup', () => {
     mocks.doc.mockClear();
     mocks.updateDoc.mockReset().mockResolvedValue(undefined);
     mocks.deleteField.mockClear();
+    mocks.deleteDoc.mockReset().mockResolvedValue(undefined);
     mocks.signOut.mockReset().mockResolvedValue(undefined);
   });
 
@@ -69,6 +72,16 @@ describe('FCM token logout and deletion cleanup', () => {
 
     expect(values.get('parqueen_fcm_owner_uid')).toBe('user-a');
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the owner marker when this phone could not be taken off the device list', async () => {
+    values.set('parqueen_push_device_id_v1', 'phone-1');
+    mocks.deleteDoc.mockRejectedValue(new Error('offline'));
+
+    await logoutUser();
+
+    expect(mocks.deleteDoc).toHaveBeenCalledTimes(1);
+    expect(values.get('parqueen_fcm_owner_uid')).toBe('user-a');
   });
 
   it('does not attempt a token write when already signed out', async () => {

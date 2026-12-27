@@ -40,9 +40,10 @@ export const logoutUser = async () => {
         doc(db, 'users', uid, 'private', 'preferences'),
         { fcmToken: deleteField() }
       )); // best-effort: offline must never block logout
-      await deviceRemoved;
+      const removed = await deviceRemoved;
 
-      if (!cleaned && fcmOwnerUid !== null) {
+      // Both lists deliver pushes, so either one left behind keeps this phone reachable.
+      if ((!cleaned || removed === false) && fcmOwnerUid !== null) {
         // Cleanup failed — restore marker so account-switch detection still works.
         localStorage.setItem(FCM_OWNER_UID_KEY, fcmOwnerUid);
       }

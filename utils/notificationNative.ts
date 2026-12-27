@@ -161,6 +161,9 @@ export function createNativeNotificationRegistrationService(
         const owner = deps.getLocal(FCM_OWNER_UID_KEY);
         if (owner === null || owner === uid) return;
         if (await deps.discardToken?.() === true) deps.setLocal(FCM_OWNER_UID_KEY, uid);
+        // Android: unregister() is what deletes the token there. It reports no result, so the old owner
+        // stays on record and every start repeats it until this driver registers.
+        else await deps.plugin.unregister();
       } catch {
         // The old owner stays on record, so the next start tries again.
       }
