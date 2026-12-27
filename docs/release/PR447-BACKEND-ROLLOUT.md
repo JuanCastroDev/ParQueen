@@ -101,6 +101,10 @@ messages when its Ping completes or ends (their generic send error); a direct re
 share; a claimer can no longer push their own hold past the drive window or the
 promised time.
 
+The new app never shows the context line of a two-person chat, stored or saved offline; it shows the line only
+on a per-Ping conversation, which the server writes. Installed builds still show it until they are retired. See
+"Chat context lines in installed builds" in `LAUNCH-CONFIGURATION.md`.
+
 Handoff notices: a client can now write only the leaving-now notice, in the wording installed builds
 send. Cancellation and success notices are written by the server. The delay notice is removed: no
 distributed build has a button for it. The cancel and success writes of older builds were checked in

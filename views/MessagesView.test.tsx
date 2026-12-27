@@ -197,6 +197,7 @@ function tsAt(ms: number) {
 
 function chatDoc(id: string, participants: string[], opts: {
     lastMessage?: string; lastMessageTimestampMs?: number; relatedSpotTitle?: string; lastSenderId?: string;
+    kind?: 'ping';
 } = {}) {
     return {
         id,
@@ -206,6 +207,7 @@ function chatDoc(id: string, participants: string[], opts: {
             lastMessageTimestamp: tsAt(opts.lastMessageTimestampMs ?? T0),
             relatedSpotTitle: opts.relatedSpotTitle ?? '',
             lastSenderId: opts.lastSenderId ?? 'other',
+            ...(opts.kind ? { kind: opts.kind, pingId: `ping-of-${id}` } : {}),
         }),
     };
 }
@@ -1063,7 +1065,7 @@ describe('MessagesView — partner profile hydration', () => {
         const renderer = await renderMessages();
         emitChats([
             chatDoc('me_alice', ['me', 'alice'], { lastMessageTimestampMs: T0 - 2000 }),
-            chatDoc('me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 - 1000, relatedSpotTitle: 'W 34th St' }),
+            chatDoc('me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 - 1000, relatedSpotTitle: 'W 34th St', kind: 'ping' }),
         ]);
         await act(async () => {
             userDocCalls.forEach(c => c.resolve(true, { displayName: c.uid === 'alice' ? 'Alice' : 'Bob', avatarUrl: null }));
@@ -1073,6 +1075,48 @@ describe('MessagesView — partner profile hydration', () => {
         const spotBadges = renderer.root.findAll(n => n.type === 'span' && String(n.props.children) === 'W 34th St');
         expect(spotBadges.length).toBe(1);
         act(() => renderer.unmount());
+    });
+
+    // Only the server writes a per-Ping chat. In a two-person chat the subtitle is whatever the
+    // other app wrote when it created the chat, so it is never shown.
+    it('shows the server-written subtitle of a per-Ping chat, never one a client wrote', async () => {
+        const renderer = await renderMessages();
+        emitChats([
+            chatDoc('me_alice', ['me', 'alice'], { lastMessageTimestampMs: T0 - 1000, relatedSpotTitle: 'CLIENT WRITTEN TEXT' }),
+            chatDoc('ping_me_bob', ['me', 'bob'], { lastMessageTimestampMs: T0 - 2000, relatedSpotTitle: 'W 34th St', kind: 'ping' }),
+        ]);
+        await act(async () => { await flush(); });
+        expect(JSON.stringify(renderer.toJSON())).toContain('W 34th St');
+        expect(JSON.stringify(renderer.toJSON())).not.toContain('CLIENT WRITTEN TEXT');
+
+        openFirstConversation(renderer);
+        await act(async () => { await flush(); });
+        expect(JSON.stringify(renderer.toJSON())).not.toContain('CLIENT WRITTEN TEXT');
+        act(() => renderer.unmount());
+    });
+
+    it('drops a client-written subtitle from the offline copy an earlier build saved', async () => {
+        const saved = (id: string, extra: Record<string, unknown>) => ({
+            id, participants: ['me', 'alice'], otherUserId: 'alice', lastMessage: 'hey', at: T0, ...extra,
+        });
+        localStorage.setItem('pq_messages_v1_me', JSON.stringify({
+            savedAt: T0,
+            list: [
+                saved('me_alice', { relatedSpotTitle: 'CLIENT WRITTEN TEXT' }),
+                saved('ping_me_alice', { kind: 'ping', pingId: 'p1', relatedSpotTitle: 'W 34th St' }),
+            ],
+        }));
+        vi.stubGlobal('navigator', { onLine: false });
+        try {
+            const renderer = await renderMessages();
+            await act(async () => { await flush(); });
+            expect(JSON.stringify(renderer.toJSON())).toContain('W 34th St');
+            expect(JSON.stringify(renderer.toJSON())).not.toContain('CLIENT WRITTEN TEXT');
+            act(() => renderer.unmount());
+        } finally {
+            vi.unstubAllGlobals();
+            localStorage.removeItem('pq_messages_v1_me');
+        }
     });
 
     it('source contract: profile hydration issues concurrent (Promise.all) getDoc calls, not a sequential for-await loop', () => {

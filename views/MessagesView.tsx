@@ -66,6 +66,10 @@ const newMessageId = () => (typeof crypto !== 'undefined' && crypto.randomUUID
   ? crypto.randomUUID()
   : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
+// Only the server writes a per-Ping chat (Rules refuse `kind` from a client), so only its
+// subtitle is shown. In a two-person chat it is free text from whichever app created the chat.
+const trustedSubtitle = (conv: any): string => (conv.kind === 'ping' && conv.relatedSpotTitle) || '';
+
 // Firestore documents come back with Timestamps; the offline copy keeps millis.
 const cacheConversation = (conv: any) => ({
   id: conv.id, kind: conv.kind, participants: conv.participants, members: conv.members,
@@ -77,6 +81,8 @@ const cacheConversation = (conv: any) => ({
 });
 const cachedConversation = ({ otherUserId, at, ...conv }: any) => ({
   ...conv, otherUser: { id: otherUserId }, lastMessageTimestamp: new Date(at), unreadCount: 0,
+  // A copy saved by an earlier build can still hold client-written text.
+  relatedSpotTitle: trustedSubtitle(conv),
 });
 
 const conversationDraftKey = (userId: string, conversationId: string) =>
@@ -583,7 +589,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
           lastMessage: data.lastMessage || '',
           lastMessageTimestamp: timestampDate,
           unreadCount: 0,
-          relatedSpotTitle: data.relatedSpotTitle || ''
+          relatedSpotTitle: trustedSubtitle(data)
         };
       });
       // Sort desc by last message timestamp

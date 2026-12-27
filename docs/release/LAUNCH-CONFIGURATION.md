@@ -35,11 +35,34 @@ Not closed by this: the scan consent field is still the app's own assertion, and
 `analyzeSign`, `generateListingDescription` and `generateSmartReplies` do not
 enforce App Check.
 
+## Chat context lines in installed builds
+
+A two-person chat carries a context line (`relatedSpotTitle`) written by whichever app created the chat: up to 200
+characters, not moderated. The new app does not show it. Builds made before this release do, so for them:
+
+- a line can be read before `screenClientChat` clears it, and until that function is deployed nothing clears it
+  (the rules step comes before the function steps);
+- lines on chats created before the function exists stay. Nothing removes them; a cleanup would write live data
+  and needs its own approval;
+- `main`'s rules already allow all of this today.
+
+This ends only when those builds are retired. The launch rules stop a client creating such a chat, but remove no
+stored text.
+
+## Retiring installed builds
+
+Do this before the launch rules, using the table below:
+
+1. App Store Connect → TestFlight: expire builds 1 to 14 of version 1.0 once the new build is installed.
+2. Replace the sideloaded `app.parqueen` on the founder's S20, and confirm that no other APK was shared.
+3. Confirm the live web version is the new one, and reload any tab left open.
+4. Set `minIosBuild` and `minAndroidBuild` (below). Old builds do not read them, so this does not replace steps 1 to 3.
+
 ## Switching to launch
 
 1. All backend steps in `PR447-BACKEND-ROLLOUT.md` are done, including both
    backfills and `discoverPings`.
-2. The new apps are available to every tester who must keep working.
+2. The new apps are available to every tester who must keep working, and installed builds are retired (above).
 3. `node scripts/release/launch-config.mjs --config`, then
    `firebase deploy --config firebase.launch.json --only firestore:rules`
 4. Add the line in `launch/functions.launch.env` to the project's functions env
