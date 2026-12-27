@@ -1,6 +1,7 @@
 import React from 'react';
 import TestRenderer from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
+import { setLang } from '../i18n';
 import { PrivacyPolicyView } from './PrivacyPolicyView';
 import { TermsOfUseView } from './TermsOfUseView';
 
@@ -32,6 +33,25 @@ describe('public legal copy', () => {
     expect(privacy).toContain('geohash');
     expect(privacy).toContain('update timestamp');
     expect(privacy).toContain('nearby parking alerts');
+  });
+
+  it('shows the Spanish Terms with the same sections, the age rule and the review notice', () => {
+    const english = TestRenderer.create(<TermsOfUseView onBack={vi.fn()} />);
+    const sections = english.root.findAllByType('h2').map((heading) => heading.props.id);
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
+    setLang('es');
+    try {
+      const spanish = TestRenderer.create(<TermsOfUseView onBack={vi.fn()} />);
+      const text = JSON.stringify(spanish.toJSON());
+      expect(spanish.root.findAllByType('h2').map((heading) => heading.props.id)).toEqual(sections);
+      expect(text).toContain('al menos 18 años');
+      expect(text).toContain('pendiente de revisión legal');
+      expect(text).toContain('Nueva York');
+      expect(text).not.toContain('Effective Date');
+    } finally {
+      setLang('en');
+      vi.unstubAllGlobals();
+    }
   });
 
   it('names New York and the United States as the governing jurisdiction', () => {

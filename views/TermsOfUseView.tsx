@@ -1,15 +1,21 @@
 import React from 'react';
 import { ChevronLeft } from 'lucide-react';
+import { getLang, t, useLang } from '../i18n';
+import { TermsOfUseArticleEs } from './TermsOfUseArticleEs';
 
-export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
+export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => {
+  useLang();
+  const spanish = getLang() === 'es';
+  return (
   <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)] mobile-safe-top md:pt-4 pb-20 px-4 max-w-2xl mx-auto">
     <header className="flex items-center gap-4 mb-6">
-      <button onClick={onBack} aria-label="Back to ParQueen" className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
+      <button onClick={onBack} aria-label={spanish ? 'Volver a ParQueen' : 'Back to ParQueen'} className="w-11 h-11 rounded-full flex items-center justify-center bg-white/5 border border-[var(--color-border)] text-[var(--color-text)] hover:bg-white/10 transition-all shrink-0">
         <ChevronLeft size={20} aria-hidden="true" />
       </button>
-      <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">Terms of Use</h1>
+      <h1 className="text-xl font-bold text-[var(--color-text)] tracking-wide">{spanish ? t('legal.terms') : 'Terms of Use'}</h1>
     </header>
 
+    {spanish ? <TermsOfUseArticleEs /> : (
     <article className="bg-[var(--color-card)] border border-[var(--color-border)] backdrop-blur-md rounded-3xl p-5 shadow-xl text-[var(--color-text-secondary)] text-sm leading-relaxed space-y-4">
       <p>
         <strong>Effective Date:</strong> May 11, 2026<br />
@@ -87,5 +93,7 @@ export const TermsOfUseView = ({ onBack }: { onBack: () => void }) => (
         <p>Questions about these Terms can be sent to <a href="mailto:support@parqueen.app" className="text-[var(--color-info)] hover:underline">support@parqueen.app</a>.</p>
       </section>
     </article>
+    )}
   </div>
-);
+  );
+};
