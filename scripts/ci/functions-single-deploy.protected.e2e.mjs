@@ -7,8 +7,10 @@ import * as R from './functions-single-deploy.mjs';
 import * as P from './functions-deploy-policy.mjs';
 import { openSharedJournal, initializeSharedJournal, commitName, genesisRecord } from './functions-deploy-journal-remote.mjs';
 import { mailbox } from './functions-deploy-journal-gcs.mjs';
+import { decisionFromInspect, signDocument } from './functions-deploy-sign.mjs';
+import { parseStrictJson } from './provenance-evidence.mjs';
 import {
-  makeKey, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, tmp,
+  makeKey, makeDeployAnchor, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, tmp,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -224,8 +226,12 @@ describe('the protected runner keeps documents and results out of its public log
     const argv = [...flags, '--plan', repo.planA, '--device-proof', 'inbox:proof.json'];
     expect(await s.run(['inspect', ...argv])).toBe(0);
     expect(Object.keys(JSON.parse(s.lines[0])).sort()).toEqual(['mode', 'report', 'status']);
-    const report = reportOf(s, s.lines[0]);
-    s.put('go.json', signDecision(report.expected, key, { now: t0 }).text);
+    // Signed by the founder's tool from the stored report, exactly as downloaded.
+    const report = parseStrictJson(s.store.read(JSON.parse(s.lines[0]).report));
+    const passphrase = 'a long throwaway passphrase';
+    s.put('go.json', signDocument(decisionFromInspect(report, { now: t0 }), {
+      privatePem: key.deploy.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase }),
+      passphrase, anchor: makeDeployAnchor(key) }));
     expect(await s.run(['execute', ...argv, '--decision', 'inbox:go.json'])).toBe(0);
     expect(Object.keys(JSON.parse(s.lines[1])).sort()).toEqual(['attemptId', 'mode', 'report', 'status']);
     expect(reportOf(s, s.lines[1]).receipt).toBeTruthy();
