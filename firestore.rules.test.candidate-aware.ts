@@ -931,7 +931,7 @@ describe('spotFeedback', () => {
         expect(spot.data()?.claimState).toBeUndefined();
     });
 
-    it('F18: retry repairs a legacy success missing its finder notification without updating feedback', async () => {
+    it('F18: retry of a legacy success completes without a client-written notice or a feedback update', async () => {
         const spotId = 'legacy-partial-success-spot';
         const feedbackId = `${spotId}_${OTHER_UID}`;
         await seed('spots', spotId, { ...interestedSpot, status: 'occupied' });
@@ -955,11 +955,11 @@ describe('spotFeedback', () => {
             failureReason: null,
         })).resolves.toBe('already_completed');
 
-        const notification = await getDoc(doc(ownerDb(), 'spotNotifications', `handoff_success_${feedbackId}`));
-        expect(notification.data()).toMatchObject({
-            senderId: OTHER_UID,
-            targetUserId: OWNER_UID,
-            type: 'handoff_success',
+        // Success notices are the server's: a client retry completes without writing one.
+        await testEnv.withSecurityRulesDisabled(async (ctx) => {
+            const fs = ctx.firestore();
+            expect((await getDoc(doc(fs, 'spotNotifications', `handoff_success_${feedbackId}`))).exists()).toBe(false);
+            expect((await getDoc(doc(fs, 'spotFeedback', feedbackId))).data()?.outcome).toBe('success');
         });
     });
 
@@ -2130,7 +2130,7 @@ describe('cancelClaimTransaction — transaction read/write ordering and behavio
 describe('spotNotifications — participant-bound creation', () => {
     beforeEach(async () => { await seedParticipantProfiles(OWNER_UID, OTHER_UID, THIRD_UID); });
     beforeEach(async () => {
-        await seed('spots', 'notification-spot', interestedSpot);
+        await seed('spots', 'notification-spot', { ...interestedSpot, ownerLeavingNow: true });
     });
 
     it('N1: finder can notify the active claimer', async () => {
@@ -2139,15 +2139,15 @@ describe('spotNotifications — participant-bound creation', () => {
                 spotId: 'notification-spot',
                 senderId: OWNER_UID,
                 targetUserId: OTHER_UID,
-                type: 'delayed',
-                message: 'Driver needs a few more minutes',
+                type: 'owner_leaving_now',
+                message: 'The driver is leaving now — time to head over',
                 createdAt: Timestamp.now(),
             })
         );
     });
 
-    it('N2: claimer can notify the finder', async () => {
-        await assertSucceeds(
+    it('N2: the claimer cancellation notice is written by the server, not the claimer', async () => {
+        await assertFails(
             addDoc(collection(otherDb(), 'spotNotifications'), {
                 spotId: 'notification-spot',
                 senderId: OTHER_UID,
@@ -2165,8 +2165,8 @@ describe('spotNotifications — participant-bound creation', () => {
                 spotId: 'notification-spot',
                 senderId: THIRD_UID,
                 targetUserId: OWNER_UID,
-                type: 'handoff_success',
-                message: 'spoofed',
+                type: 'owner_leaving_now',
+                message: 'The driver is leaving now — time to head over',
                 createdAt: Timestamp.now(),
             })
         );
@@ -2178,8 +2178,8 @@ describe('spotNotifications — participant-bound creation', () => {
                 spotId: 'notification-spot',
                 senderId: OTHER_UID,
                 targetUserId: OTHER_UID,
-                type: 'delayed',
-                message: 'spoofed',
+                type: 'owner_leaving_now',
+                message: 'The driver is leaving now — time to head over',
                 createdAt: Timestamp.now(),
             })
         );
@@ -2191,8 +2191,8 @@ describe('spotNotifications — participant-bound creation', () => {
                 spotId: 'notification-spot',
                 senderId: OWNER_UID,
                 targetUserId: OTHER_UID,
-                type: 'delayed',
-                message: 'This message is stale',
+                type: 'owner_leaving_now',
+                message: 'The driver is leaving now — time to head over',
                 createdAt: PAST, // 1 hour ago — outside the 5-minute window
             })
         );
@@ -2204,8 +2204,8 @@ describe('spotNotifications — participant-bound creation', () => {
                 spotId: 'notification-spot',
                 senderId: OWNER_UID,
                 targetUserId: THIRD_UID, // not the interestedUserId of this spot (OTHER_UID is)
-                type: 'delayed',
-                message: 'Wrong target',
+                type: 'owner_leaving_now',
+                message: 'The driver is leaving now — time to head over',
                 createdAt: Timestamp.now(),
             })
         );
@@ -2246,9 +2246,9 @@ describe('spotNotifications — participant-bound creation', () => {
         await assertSucceeds(getDoc(doc(ownerDb(), 'spotNotifications', 'claimer_cancelled_notification-spot_456')));
     });
 
-    it('REPRO-1: claimer of a committed scheduled claim CAN send claimer_cancelled (happy path)', async () => {
+    it('REPRO-1: claimer of a committed scheduled claim cannot write claimer_cancelled; the callable does', async () => {
         await seed('spots', 'scheduled-committed-spot', committedScheduledSpot);
-        await assertSucceeds(
+        await assertFails(
             addDoc(collection(otherDb(), 'spotNotifications'), {
                 spotId: 'scheduled-committed-spot',
                 senderId: OTHER_UID,
@@ -6523,8 +6523,13 @@ describe('t743u — final rules: deletion fence and missing-profile denials', ()
         await assertSucceeds(getDoc(doc(c, 'spots', 'act')));
         await assertSucceeds(getDoc(activeIncomingClaimRef(c, CLM)));
         await assertSucceeds(updateDoc(doc(c, 'spots', 'act'), { etaMinutes: 5 }));
-        await assertSucceeds(setDoc(doc(c, 'spotNotifications', 'act-n'), notice('act', CLM, FIN, 'delayed')));
-        await assertSucceeds(getDoc(doc(db(FIN), 'spotNotifications', 'act-n')));
+        await testEnv.withSecurityRulesDisabled(async (ctx) => {
+            await updateDoc(doc(ctx.firestore(), 'spots', 'act'), { ownerLeavingNow: true });
+        });
+        await assertSucceeds(setDoc(doc(db(FIN), 'spotNotifications', 'act-n'), {
+            ...notice('act', FIN, CLM, 'owner_leaving_now'), message: 'The driver is leaving now — time to head over',
+        }));
+        await assertSucceeds(getDoc(doc(c, 'spotNotifications', 'act-n')));
         await assertSucceeds(updateDoc(doc(c, 'users', CLM), { vehicleColor: 'red' }));
         await assertSucceeds(setDoc(doc(c, 'users', CLM, 'private', 'preferences'), { lang: 'en' }));
         await seed('usernames', 'taken743', { uid: FIN });
@@ -6748,6 +6753,7 @@ describe('t743u — final rules: document-access headroom', () => {
             const claim = { status: 'interested', claimState: 'heading', interestedUserId: CLM, claimGenerationId: GEN, claimStartedAt: STARTED, interestExpiresAt: FUTURE };
             await setDoc(doc(fs, 'spots', 'eta'), available('eta', claim));
             await setDoc(doc(fs, 'spots', 'arr'), available('arr', claim));
+            await setDoc(doc(fs, 'spots', 'lvg'), available('lvg', { ...claim, ownerLeavingNow: true }));
             await setDoc(doc(fs, 'spots', 'fb'), available('fb', {
                 status: 'occupied', claimState: 'arrived_pending_outcome', interestedUserId: CLM,
                 claimGenerationId: GEN, claimStartedAt: STARTED, arrivedAt: Timestamp.fromMillis(Date.now() - 30_000),
@@ -6766,8 +6772,8 @@ describe('t743u — final rules: document-access headroom', () => {
             run: () => markClaimArrived(db(CLM), 'arr', CLM) },
         { id: 'H-3 claimant ETA (single write)', limit: 10,
             run: () => updateDoc(doc(db(CLM), 'spots', 'eta'), { etaMinutes: 4 }) },
-        { id: 'H-4 claimant notice to finder (single write)', limit: 10,
-            run: () => setDoc(doc(db(CLM), 'spotNotifications', 'n1'), { spotId: 'eta', senderId: CLM, targetUserId: FIN, type: 'delayed', message: 'm', createdAt: Timestamp.fromMillis(Date.now() - 1000) }) },
+        { id: 'H-4 owner leaving notice to claimant (single write)', limit: 10,
+            run: () => setDoc(doc(db(FIN), 'spotNotifications', 'n1'), { spotId: 'lvg', senderId: FIN, targetUserId: CLM, type: 'owner_leaving_now', message: 'finderb is leaving now — time to head over', createdAt: Timestamp.fromMillis(Date.now() - 1000) }) },
         { id: 'H-5 claimant success attestation (single write)', limit: 10,
             run: () => setDoc(doc(db(CLM), 'spotFeedback', `fb_${CLM}`), { spotId: 'fb', userId: CLM, finderId: FIN, outcome: 'participant_success', role: 'claimer', claimGenerationId: GEN, failureReason: null, address: 'fb', createdAt: Timestamp.now() }) },
         { id: 'H-6 finder unclaimed-orphan delete (single write)', limit: 10,

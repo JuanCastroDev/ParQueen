@@ -113,14 +113,13 @@ describe('handoff notices are checked against the server state', () => {
       ['handoff_success', p.finder, p.claimer],
       ['owner_leaving_now', p.finder, p.claimer], // the owner has not said so on the Ping
       ['owner_leaving_now', p.claimer, p.finder],
-      ['delayed', p.claimer, p.finder],
       ['cancelled', p.finder, p.claimer], // the claim is still held
       ['scheduled_claim_auto_released', null, p.claimer],
     ]) {
       expect(await push(h, p.notice(type, from, to)), type).toEqual({ status: 'skipped', reason: 'unverified' });
     }
     await db.doc(`spots/${p.spotId}`).delete();
-    for (const type of ['claimer_cancelled', 'owner_leaving_now', 'delayed']) {
+    for (const type of ['claimer_cancelled', 'owner_leaving_now']) {
       expect((await push(h, p.notice(type, p.finder, p.claimer))).status, type).toBe('skipped');
     }
     expect(h.sent).toEqual([]);
@@ -153,15 +152,26 @@ describe('handoff notices are checked against the server state', () => {
     expect(h.sent.map((m) => m.token)).toEqual([`token_${p.finder}`]);
   });
 
-  it('pushes a delay only from the owner to the driver holding the Ping, and nothing to a blocked pair', async () => {
-    const p = await pair();
+  it('pushes a departure only from the owner to the driver holding the Ping, and nothing to a blocked pair', async () => {
+    const p = await pair({ ownerLeavingNow: true });
     const h = harness();
-    expect((await push(h, p.notice('delayed', p.finder, p.claimer))).status).toBe('sent');
-    const blocked = await pair();
+    expect((await push(h, p.notice('owner_leaving_now', p.claimer, p.finder))).status).toBe('skipped');
+    expect((await push(h, p.notice('owner_leaving_now', p.finder, p.claimer))).status).toBe('sent');
+    const blocked = await pair({ ownerLeavingNow: true });
     await db.doc(`users/${blocked.claimer}/private/social`).set({ blockedUsers: [blocked.finder] });
-    expect(await push(h, blocked.notice('delayed', blocked.finder, blocked.claimer)))
+    expect(await push(h, blocked.notice('owner_leaving_now', blocked.finder, blocked.claimer)))
       .toEqual({ status: 'skipped', reason: 'blocked' });
     expect(h.sent).toHaveLength(1);
+  });
+
+  // Nothing records that a delay happened, so a delay document proves nothing.
+  it('never pushes a delay notice, however well it matches the Ping', async () => {
+    const p = await pair();
+    const h = harness();
+    for (const [from, to] of [[p.finder, p.claimer], [p.claimer, p.finder]]) {
+      expect(await push(h, p.notice('delayed', from, to))).toEqual({ status: 'skipped', reason: 'event' });
+    }
+    expect(h.sent).toEqual([]);
   });
 });
 

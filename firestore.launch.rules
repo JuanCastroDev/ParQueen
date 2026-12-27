@@ -1108,6 +1108,24 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Handoff notices reach the other driver, so a client chooses no words:
+    // only the fixed sentence, under the name on its own account.
+    function leavingNowWording(message) {
+      let me = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return message == 'The driver is leaving now — time to head over'
+        || (me.get('username', null) is string
+          && message == me.username + ' is leaving now — time to head over')
+        || (me.get('fullName', null) is string
+          && message == me.fullName + ' is leaving now — time to head over');
+    }
+
+    // The owner has said so on the Ping, to the driver who holds it.
+    function ownerDeclaredLeaving(spot) {
+      return spot.finderId == request.auth.uid
+        && spot.get('interestedUserId', null) == request.resource.data.targetUserId
+        && spot.get('ownerLeavingNow', false) == true;
+    }
+
     match /spotNotifications/{notifId} {
       allow read: if actorMayUseProduct()
         && (resource.data.targetUserId == request.auth.uid
@@ -1119,28 +1137,18 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(
              ['spotId', 'senderId', 'targetUserId', 'type', 'message', 'createdAt'])
         && request.resource.data.senderId == request.auth.uid
-        // type 'cancelled' is a server notice. The current web client writes
-        // claimer_cancelled, delayed, handoff_success, and owner_leaving_now.
-        && request.resource.data.type in [
-             'claimer_cancelled', 'delayed',
-             'handoff_success', 'owner_leaving_now']
-        && request.resource.data.message is string
-        && request.resource.data.message.size() > 0
-        && request.resource.data.message.size() <= 500
+        // The one notice a client writes. Cancellation, success and release
+        // notices are written by the server with the transition they report,
+        // and no client records a delay that could back a delay notice.
+        && request.resource.data.type == 'owner_leaving_now'
         && request.resource.data.createdAt is timestamp
         && request.resource.data.createdAt <= request.time
         && request.resource.data.createdAt >= request.time - duration.value(5, 'm')
         && exists(/databases/$(database)/documents/spots/$(request.resource.data.spotId))
-        && (
-          (get(/databases/$(database)/documents/spots/$(request.resource.data.spotId)).data.finderId
-               == request.auth.uid
-            && get(/databases/$(database)/documents/spots/$(request.resource.data.spotId)).data
-                 .get('interestedUserId', null) == request.resource.data.targetUserId)
-          || (get(/databases/$(database)/documents/spots/$(request.resource.data.spotId)).data
-                 .get('interestedUserId', null) == request.auth.uid
-            && get(/databases/$(database)/documents/spots/$(request.resource.data.spotId)).data.finderId
-                 == request.resource.data.targetUserId)
-        );
+        && ownerDeclaredLeaving(
+             get(/databases/$(database)/documents/spots/$(request.resource.data.spotId)).data)
+        && leavingNowWording(request.resource.data.message)
+        && !directChatIsBlocked([request.auth.uid, request.resource.data.targetUserId]);
       allow delete: if actorMayUseProduct() && resource.data.targetUserId == request.auth.uid;
     }
 

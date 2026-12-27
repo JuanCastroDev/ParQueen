@@ -20,6 +20,8 @@ export default defineConfig({
             'firestore.rules.backend-contracts.test.ts',
             // Generated launch configuration: every installed-client allowance off.
             'firestore.rules.launch.test.ts',
+            // Client-written handoff notices: fixed wording, real transition, both rules files.
+            'firestore.rules.handoff-notices.test.ts',
             // S7 mixed-version (t674u): Oct 16 client writes vs the deployed ruleset snapshot and head.
             'firestore.rules.test.mixed-version-deployed.ts',
             // S7 interim (t680u): NONDEPLOYABLE legacy-hardened candidate proof.

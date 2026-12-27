@@ -15,7 +15,6 @@ const { createHash } = require('crypto');
 const { finishDelivery, reserveDelivery, sendToUser } = require('./pushDelivery');
 
 const MAX_EVENT_AGE_MS = 10 * 60 * 1000;
-const DELAY_WINDOW_MS = 3 * 60 * 1000;
 
 // spotNotifications type -> copy. nearby_spot and scheduled_claim_reminder
 // are pushed by the function that writes them.
@@ -25,7 +24,6 @@ const NOTICE_COPY = Object.freeze({
   scheduled_claim_auto_released: 'released_claimer',
   scheduled_claim_released_owner: 'released_owner',
   owner_leaving_now: 'leaving_now',
-  delayed: 'delayed',
   handoff_success: 'handoff_success',
 });
 
@@ -128,15 +126,10 @@ async function verifyNotice(db, notice, actor, eventMs) {
   if (type === 'claimer_cancelled') {
     return spot.finderId === target && spot.interestedUserId !== actor ? [every(MAX_EVENT_AGE_MS)] : null;
   }
-  // delayed and owner_leaving_now: only the owner, only to the driver holding the Ping.
+  // owner_leaving_now: only the owner, only to the driver holding the Ping.
   if (spot.finderId !== actor || spot.interestedUserId !== target) return null;
   if (type === 'owner_leaving_now') {
     return spot.status === 'interested' && spot.ownerLeavingNow === true ? [claim()] : null;
-  }
-  if (type === 'delayed') {
-    const live = ['interested', 'occupied'].includes(spot.status)
-      && !['completed_success', 'unconfirmed'].includes(spot.claimState);
-    return live ? [claim(), every(DELAY_WINDOW_MS)] : null;
   }
   return null;
 }
