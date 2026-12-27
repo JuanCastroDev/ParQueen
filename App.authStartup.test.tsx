@@ -42,6 +42,7 @@ const harness = vi.hoisted(() => {
   const unlinkBeforeDeletion = vi.fn();
   const checkAccountDeletion = vi.fn();
   const startReauth = vi.fn();
+  const finishAccountDeletion = vi.fn(async () => {});
   const settingsProps: any[] = [];
   const renderedUsers: any[] = [];
   const renderedMapProps: any[] = [];
@@ -94,6 +95,7 @@ const harness = vi.hoisted(() => {
     unlinkBeforeDeletion,
     checkAccountDeletion,
     startReauth,
+    finishAccountDeletion,
     settingsProps,
     foregroundUnsubscribers,
     renderedUsers,
@@ -183,6 +185,7 @@ vi.mock('./database', async (importOriginal) => ({
   deleteUser: harness.deleteUser,
   unlinkFcmTokenBeforeDeletion: harness.unlinkBeforeDeletion,
   checkAccountDeletion: harness.checkAccountDeletion,
+  finishAccountDeletion: harness.finishAccountDeletion,
 }));
 vi.mock('./utils/phoneReauth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -1111,6 +1114,8 @@ describe('account deletion after the phone code', () => {
     harness.signOut.mockClear();
     harness.settingsProps.length = 0;
     harness.renderedMapProps.length = 0;
+    harness.finishAccountDeletion.mockClear();
+    harness.localStorage.clear.mockClear();
     harness.deleteUser.mockReset();
     harness.unlinkBeforeDeletion.mockReset().mockResolvedValue(undefined);
     harness.checkAccountDeletion.mockReset().mockResolvedValue('not_started');
@@ -1148,6 +1153,37 @@ describe('account deletion after the phone code', () => {
     expect(harness.deleteUser).toHaveBeenCalledTimes(1);
     expect(treeText(renderer)).toContain(t('settings.delete_failed'));
     expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('finishes on Retry after a deletion that stopped partway', async () => {
+    const renderer = await openCodeEntry();
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/internal' });
+    harness.checkAccountDeletion.mockResolvedValue('partial');
+    await click(renderer, t('settings.delete_reauth_verify'));
+
+    harness.deleteUser.mockResolvedValueOnce(undefined);
+    await click(renderer, t('settings.delete_retry'));
+
+    expect(harness.deleteUser).toHaveBeenCalledTimes(3);
+    expect(renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t('settings.delete_confirm_title') })).toHaveLength(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  // The connection dropped mid-request: nothing is claimed until the server answers.
+  it('finishes on Check again when the lost request turns out to have completed', async () => {
+    const renderer = await openCodeEntry();
+    harness.deleteUser.mockRejectedValueOnce({ code: 'functions/unavailable' });
+    harness.checkAccountDeletion.mockResolvedValueOnce('unknown').mockResolvedValueOnce('complete');
+    await click(renderer, t('settings.delete_reauth_verify'));
+    expect(treeText(renderer)).toContain(t('settings.delete_unknown'));
+    harness.store.set('pq_messages_v1_user-a', '{}');
+
+    await click(renderer, t('settings.delete_check_again'));
+
+    expect(harness.finishAccountDeletion).toHaveBeenCalledTimes(1);
+    expect(harness.localStorage.clear).toHaveBeenCalled();
+    expect(renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t('settings.delete_confirm_title') })).toHaveLength(0);
     await act(async () => { renderer.unmount(); });
   });
 
