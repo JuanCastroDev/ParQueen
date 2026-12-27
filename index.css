@@ -2026,6 +2026,19 @@ html, body, #root {
   background: var(--color-card);
   border: 1px solid var(--color-border);
 }
+/* Scrolled rows would otherwise run under the status bar clock. Height is zero where there is no inset. */
+.pq-settings::after {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--color-bg);
+  z-index: 5;
+  pointer-events: none;
+}
+
 .pq-settings-row {
   position: relative;
   min-height: 56px;
