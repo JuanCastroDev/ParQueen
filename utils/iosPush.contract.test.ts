@@ -34,7 +34,7 @@ describe('iOS push wiring', () => {
         expect(plugin).toContain('CAPPluginMethod(name: "resetPushToken"');
         expect(plugin).toContain('Messaging.messaging().deleteToken');
         expect(read('utils/nativeBridge.ts')).toContain('DeviceSettings.resetPushToken()');
-        expect(read('utils/notificationRegistration.ts')).toContain('discardToken: resetIosPushToken');
+        expect(read('utils/notificationRegistration.ts')).toContain('discardToken: resetNativePushToken');
     });
 
     it('clears the icon badge when the app is opened', () => {

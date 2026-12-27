@@ -20,6 +20,7 @@ interface DeviceSettingsPlugin {
   openAppSettings(): Promise<void>;
   getMapApps(): Promise<MapApps>;
   resetPushToken(): Promise<void>;
+  setPushMuted(options: { muted: boolean }): Promise<void>;
 }
 const DeviceSettings = registerPlugin<DeviceSettingsPlugin>('DeviceSettings');
 
@@ -53,13 +54,19 @@ export const getAppInfo = () => ask(async (): Promise<AppInfo> => {
 });
 
 /**
- * iPhone only: deletes the Firebase push token, as unregister() already does on Android.
- * Unlike the questions above, this rejects when it fails.
+ * Deletes this phone's Firebase push token. Unlike the questions above, this rejects when it fails.
+ * false where there is no native app.
  */
-export const resetIosPushToken = async (): Promise<boolean> => {
-  if (Capacitor.getPlatform() !== 'ios') return false;
+export const resetNativePushToken = async (): Promise<boolean> => {
+  if (!isNativeApp()) return false;
   await DeviceSettings.resetPushToken();
   return true;
+};
+
+/** Android only: stops or resumes showing pushes on this phone, with no network. */
+export const setAndroidPushMuted = async (muted: boolean): Promise<void> => {
+  if (Capacitor.getPlatform() !== 'android') return;
+  await DeviceSettings.setPushMuted({ muted });
 };
 
 /** Which known maps apps are installed, for the "Open in…" choices. */

@@ -49,6 +49,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   // Removed here and put back by logoutUser only when the server token could not be removed.
   { key: 'parqueen_fcm_owner_uid', store: 'local', keepOn: NEVER, why: 'account that owns the push registration' },
   { key: 'parqueen_fcm_owner_version', store: 'local', keepOn: NEVER, why: 'push registration version' },
+  { key: 'parqueen_push_release_pending_v1', store: 'local', keepOn: LOGOUT_ONLY, why: 'one bit: this phone still owes the deletion of its push token' },
   { key: PUSH_DEVICE_ID_KEY, store: 'local', keepOn: NEVER, why: 'id of this phone in the account push list' },
   { key: PUSH_PAUSED_KEY, store: 'local', keepOn: NEVER, why: 'push pause chosen by this account' },
   { key: 'pendingUpdatesCount', store: 'local', keepOn: NEVER, why: 'unread count' },

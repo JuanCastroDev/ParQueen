@@ -730,6 +730,7 @@ export default function App() {
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
+      void notificationRegistration.finishRelease?.();
       const { uid, preferenceStatus } = notificationAccountRef.current;
       if (!uid || !preferenceStatus) return;
       void (async () => {

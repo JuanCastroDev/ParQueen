@@ -293,14 +293,24 @@ describe('native Android notification registration', () => {
     expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
   });
 
-  it('unregisters on Android, where that is what deletes a leftover token', async () => {
-    const plugin = makePlugin();
-    const { deps, local } = dependencies(plugin, { discardToken: vi.fn(async () => false) });
+  it('goes quiet on Android until a leftover token is deleted, and stays quiet when it cannot be', async () => {
+    const muted: boolean[] = [];
+    let online = false;
+    const { deps, local } = dependencies(makePlugin(), {
+      discardToken: vi.fn(async () => { if (!online) throw new Error('offline'); return true; }),
+      setMuted: async (value: boolean) => { muted.push(value); },
+    });
     local.set(FCM_OWNER_UID_KEY, 'user-old');
+    const service = createNativeNotificationRegistrationService(deps);
 
-    await createNativeNotificationRegistrationService(deps).releaseForeignToken('user-new');
-    expect(plugin.unregister).toHaveBeenCalledTimes(1);
-    expect(plugin.register).not.toHaveBeenCalled();
+    await service.releaseForeignToken('user-new');
+    expect(muted.every(Boolean)).toBe(true);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-old');
+
+    online = true;
+    await service.releaseForeignToken('user-new');
+    expect(muted.at(-1)).toBe(false);
+    expect(local.get(FCM_OWNER_UID_KEY)).toBe('user-new');
   });
 
   it('never logs the native FCM token', async () => {

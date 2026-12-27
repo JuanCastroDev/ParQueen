@@ -31,7 +31,8 @@ function phone(platform: 'ios' | 'android') {
   };
   const service = createNativeNotificationRegistrationService({
     plugin,
-    discardToken: async () => { if (platform !== 'ios') return false; deleteToken(); return true; },
+    // The app's own delete: the Firebase token on either platform.
+    discardToken: async () => { deleteToken(); return true; },
     writePreferences: async (uid, { fcmToken }) => {
       serverList.set(uid, (serverList.get(uid) ?? new Set()).add(fcmToken));
     },

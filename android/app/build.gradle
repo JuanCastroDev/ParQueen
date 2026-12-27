@@ -164,6 +164,8 @@ dependencies {
     implementation project(':capacitor-android')
     implementation platform('com.google.firebase:firebase-bom:33.16.0')
     implementation 'com.google.firebase:firebase-auth'
+    // DeviceSettingsPlugin deletes the push token itself; same version the push plugin pins.
+    implementation "com.google.firebase:firebase-messaging:$rootProject.ext.firebaseMessagingVersion"
     // Phase 2E App Check. BoM 33.16.0 maps these to 18.0.0. Leave unversioned
     // so they stay aligned with firebase-auth on the same BoM. Do not bump the
     // BoM: capacitor-push-notifications pins firebase-messaging 25.0.1 via

@@ -46,6 +46,7 @@ describe('device state keep-list', () => {
       'hasSeenOnboarding',
       'parqueen_analytics_pending_optout_v1_driver-a',
       'parqueen_lang',
+      'parqueen_push_release_pending_v1',
       'parqueen_vehicle_hint_done_v1',
       'theme',
     ]);
