@@ -1295,7 +1295,7 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
     else result = status(deps);
     print(JSON.stringify(deps.mailbox ? { mode: a.mode, status: result.status ?? 'ok', ...(result.attemptId ? { attemptId: result.attemptId } : {}),
       report: keep(JSON.stringify(result, null, 2)) } : result, null, 2));
-    return result.status === 'verified' || ['inspect', 'status', 'fleet', 'revoke'].includes(a.mode) || result.status === 'not-applied' || result.status === 'lock-cleared' ? 0 : 1;
+    return P.exitCode(a.mode, result.status);
   } catch (e) {
     const detail = `REFUSED ${e.code || 'error'}: ${e.message}`;
     if (deps?.mailbox) print(`REFUSED ${e.code || 'error'} (report: ${keep(JSON.stringify({ refused: detail }))})`);

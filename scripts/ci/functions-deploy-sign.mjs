@@ -3,6 +3,7 @@
 //
 //   node scripts/ci/functions-deploy-sign.mjs keygen <new private key file>
 //   node scripts/ci/functions-deploy-sign.mjs sign <inspect report or device proof payload> <output file>
+//                                              [--resolves <failed attempt id>[,<id>]]
 //
 // The private key is written encrypted with a passphrase, outside every repository. Only the public
 // half is printed, to be committed to functions-deploy-trust-anchor.json in a reviewed pull request.
@@ -53,21 +54,26 @@ export function signDocument(payload, { privatePem, passphrase, anchor }) {
 }
 
 // The decision for one inspect report: fresh id, the longest allowed window, and the HOLD exception.
-export function decisionFromInspect(report, { now }) {
+// `resolves` comes only from the founder's command line, never from the report's template.
+export function decisionFromInspect(report, { now, resolves = [] }) {
   const t = report?.decisionTemplate;
   if (!t || t.schema !== DECISION_SCHEMA || !report.expected) fail('sign-payload', 'not an inspect report');
+  for (const id of resolves) if (!failedAttempts(report).includes(id)) fail('sign-resolves', `${id} is not a failed attempt in this report`);
   const issuedAt = new Date(now).toISOString(); const expiresAt = new Date(now + LIMITS.decisionLifetimeMs).toISOString();
-  return { ...t, decisionId: randomUUID(), issuedAt, notBefore: issuedAt, expiresAt,
+  return { ...t, decisionId: randomUUID(), issuedAt, notBefore: issuedAt, expiresAt, resolves: [...new Set(resolves)],
     holdException: { id: `HOLD-EX-${t.operation}-${issuedAt.slice(0, 10).replace(/-/g, '')}`, operation: t.operation, function: t.function,
       statement: `Founder lifts backend HOLD for ${t.function} only, for this one operation.`, expiresAt } };
 }
+
+const failedAttempts = report => (report.blocking || []).filter(b => b.endsWith(' failed')).map(b => b.split(' ')[0]);
 
 export function summary(payload) {
   if (payload.schema === DEVICE_PROOF_SCHEMA) {
     return [`device proof for ${payload.app?.bundleId} build ${payload.app?.build} on ${payload.device?.model}`, `observed ${payload.observedAt}, expires ${payload.expiresAt}`];
   }
   return [`operation ${payload.operation} in ${payload.environment}`, `functions: ${payload.function}`, `main commit ${payload.main?.commit}`,
-    `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement];
+    `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement,
+    `resolves failed attempts: ${payload.resolves?.length ? payload.resolves.join(', ') : 'none'}`];
 }
 
 function anchors() {
@@ -86,7 +92,9 @@ function terminal() {
   return { ask, close: () => rl.close() };
 }
 
-async function main([mode, first, second]) {
+async function main([mode, first, second, ...rest]) {
+  const resolves = rest.length === 2 && rest[0] === '--resolves' ? rest[1].split(',').filter(Boolean) : [];
+  if (rest.length && (mode !== 'sign' || !resolves.length)) fail('usage', 'the only option is sign ... --resolves <id>[,<id>]');
   if (process.env.GITHUB_ACTIONS || process.env.CI || !process.stdin.isTTY || !process.stdout.isTTY) fail('sign-interactive', 'run this yourself at a terminal');
   const t = terminal();
   try {
@@ -105,8 +113,11 @@ async function main([mode, first, second]) {
       const anchor = anchors();
       if (!anchor.keys.some(k => k.status === 'active')) fail('sign-key', 'the deploy trust anchor has no active key yet');
       const input = parseStrictJson(readFileSync(first, 'utf8'));
-      const payload = input.schema === DEVICE_PROOF_SCHEMA ? input : decisionFromInspect(input, { now: Date.now() });
+      const payload = input.schema === DEVICE_PROOF_SCHEMA ? input : decisionFromInspect(input, { now: Date.now(), resolves });
       console.log(summary(payload).join('\n'));
+      if (input.schema !== DEVICE_PROOF_SCHEMA) {
+        for (const id of failedAttempts(input).filter(i => !resolves.includes(i))) console.log(`NOTE: failed attempt ${id} blocks until a decision names it: add --resolves ${id}`);
+      }
       const phrase = payload.schema === DEVICE_PROOF_SCHEMA ? 'SIGN PROOF' : `LIFT HOLD ${payload.operation}`;
       if (await t.ask(`Type ${phrase} to sign: `) !== phrase) fail('sign-declined');
       const keyFile = await t.ask('Deploy key file path: ');
@@ -119,7 +130,7 @@ async function main([mode, first, second]) {
       console.log(`Signed and verified: ${out}`);
       return;
     }
-    fail('usage', 'keygen <new private key file> | sign <inspect report or proof payload> <output file>');
+    fail('usage', 'keygen <new private key file> | sign <inspect report or proof payload> <output file> [--resolves <id>[,<id>]]');
   } finally { t.close(); }
 }
 

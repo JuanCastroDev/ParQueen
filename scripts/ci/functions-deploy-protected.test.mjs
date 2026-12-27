@@ -184,6 +184,13 @@ describe('captured launcher output', () => {
 });
 
 describe('command line', () => {
+  it('reports success for an execute only when the deployment was verified', () => {
+    expect(P.exitCode('execute', 'verified')).toBe(0);
+    for (const status of ['not-applied', 'failed', 'unresolved', 'lock-cleared', undefined]) expect(P.exitCode('execute', status)).toBe(1);
+    for (const status of ['verified', 'not-applied', 'lock-cleared']) expect(P.exitCode('reconcile', status)).toBe(0);
+    for (const status of ['failed', 'unresolved']) expect(P.exitCode('reconcile', status)).toBe(1);
+    for (const mode of ['inspect', 'status', 'fleet', 'revoke']) expect(P.exitCode(mode, undefined)).toBe(0);
+  });
   it('takes the credential and toolchain together or not at all', () => {
     const flags = ['--credentials-file', 'c.json', '--toolchain-dir', 'd'];
     expect(parseArgs(['status', ...flags])).toEqual({ mode: 'status', credentialsFile: 'c.json', toolsDir: 'd' });

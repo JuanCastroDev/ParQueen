@@ -447,6 +447,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "command line > reports success for an execute only when the deployment was verified"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "command line > takes the credential and toolchain together or not at all"
     },
     {
@@ -520,6 +524,10 @@
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",
       "title": "deploy signing tool > makes an encrypted private key and a public anchor entry the guard accepts"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > names a failed attempt only from the command line, and shows it before signing"
     },
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",

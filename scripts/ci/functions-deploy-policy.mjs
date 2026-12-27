@@ -288,6 +288,14 @@ export function protectedEnvironmentProblems(env) {
   return Object.entries(want).filter(([k, v]) => env?.[k] !== v).map(([k, v]) => `${k} is not ${v}`);
 }
 
+// The run's colour. An execute is green only when the deployment was verified: `not-applied` is a safe
+// end, but nothing was deployed. For reconcile it is a successful resolution.
+export function exitCode(mode, status) {
+  if (['inspect', 'status', 'fleet', 'revoke'].includes(mode)) return 0;
+  const good = mode === 'execute' ? ['verified'] : ['verified', 'not-applied', 'lock-cleared'];
+  return good.includes(status) ? 0 : 1;
+}
+
 // Decision and proof freshness, by the trusted clock (GitHub's Date header).
 export const LIMITS = Object.freeze({
   decisionLifetimeMs: 2 * 60 * 60 * 1000,

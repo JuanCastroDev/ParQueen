@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createDeployKey, signDocument, decisionFromInspect, outsideRepositories } from './functions-deploy-sign.mjs';
+import { createDeployKey, signDocument, decisionFromInspect, outsideRepositories, summary } from './functions-deploy-sign.mjs';
 import { verifyDecision, verifyDeviceProof, decisionTemplate, loadDeployAnchor, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
 import { makeKey, makeAnchor, signDeviceProof } from './functions-deploy-fixtures.mjs';
 
@@ -40,6 +40,22 @@ describe('deploy signing tool', () => {
     expect(ok.holdException.statement).toBe('Founder lifts backend HOLD for sendMessage only, for this one operation.');
     expect(code(() => verifyDecision(text, { anchor, environment: 'production', now: now + 2 * 3600_000, expected }))).toBe('authority-expired');
     expect(code(() => decisionFromInspect({ expected }, { now }))).toBe('sign-payload');
+  });
+  it('names a failed attempt only from the command line, and shows it before signing', () => {
+    const failed = '20261227T120000-A-0123456789ab';
+    const blocked = { ...report, blocking: [`${failed} failed`, '20261227T130000-A-ba9876543210 unresolved'] };
+    const payload = decisionFromInspect(blocked, { now, resolves: [failed] });
+    expect(payload.resolves).toEqual([failed]);
+    expect(summary(payload)).toContain(`resolves failed attempts: ${failed}`);
+    const text = signDocument(payload, { privatePem: made.privatePem, passphrase, anchor });
+    expect(verifyDecision(text, { anchor, environment: 'production', now, expected }).resolves).toEqual([failed]);
+    // The report cannot put an attempt into the decision by itself.
+    const smuggled = { ...blocked, decisionTemplate: { ...report.decisionTemplate, resolves: [failed] } };
+    expect(decisionFromInspect(smuggled, { now }).resolves).toEqual([]);
+    expect(summary(decisionFromInspect(smuggled, { now }))).toContain('resolves failed attempts: none');
+    for (const id of ['20261227T130000-A-ba9876543210', 'another-attempt']) {
+      expect(code(() => decisionFromInspect(blocked, { now, resolves: [id] }))).toBe('sign-resolves');
+    }
   });
   it('signs a device proof payload', () => {
     const { payload } = signDeviceProof(makeKey(), { now, environment: 'production' });

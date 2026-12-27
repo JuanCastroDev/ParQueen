@@ -113,13 +113,20 @@ unchanged and names neither function; policy tests keep both that way.
    - No **launch record** when `reconcile` runs: always `unresolved`, whatever production shows and with or without `--process-gone` (S6-R1). The launch record itself may be what was lost, so its absence is no proof that nothing launched. A refusal before the launch is `not-applied` only because `execute` records it itself, as the attempt's terminal, while it still owns the attempt; the journal rejects a `not-applied` without a launch record that a reconcile concluded. A crash between the reservation and the launch therefore stays blocked until the FD-G2 disposition, even when nothing was launched.
    - No change and no operation after the gate opened: `unresolved`, whatever the exit code and however long ago. It blocks and is never relaunched; only a correlated outcome (production changes, or a finished operation on the target appears) ends it, by `reconcile`. An attempt that never surfaces anything stays blocked until an authoritative reconciliation outside this runner (FD-G2).
    - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
-   - Anything else: `failed`. A failed attempt blocks the next operation until a later founder decision names it in `resolves`.
+   - Anything else: `failed`. A failed attempt blocks the next operation until a later founder decision names it in `resolves`: sign that decision with `functions-deploy-sign.mjs sign <report> <output> --resolves <attempt id>`. The confirmation screen lists what it resolves.
    - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
 5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the runner and the CLI are no longer running) is required before reconcile reads anything; it never replaces the exit record, so such an attempt ends only with a correlated outcome, or stays unresolved until the FD-G2 disposition. Reconcile never synthesizes an exit and applies the same outcome rules.
 
 `status` prints the journal: attempts in sequence, what blocks, the lock holder and the ledger head (for external anchoring).
 `fleet` prints the observed fleet in baseline form, read-only, for a separately reviewed baseline-update PR.
-`revoke --decision-id <uuid>` burns a decision in this machine's journal before it is used.
+`revoke --decision-id <uuid>` burns a decision in the journal before it is used (the shared journal on the protected runner,
+otherwise this machine's). On the protected runner it waits for a run that is already in progress.
+The protected run is green only when the requested work succeeded: an `execute` that ends `not-applied` is a failed run.
+
+**No disposition procedure exists yet (open, FD-G2).** An attempt that stays `unresolved` (a crash between the reservation and
+the launch, or an exit record that never arrived with production unchanged) blocks every later deployment, and nothing in the
+guard can close it. Today the only way out is a new journal bucket named in `functions-deploy-policy.mjs` through a reviewed,
+founder-signed pull request, which also drops the earlier receipts. Decide this before the first production operation.
 
 ### What the journal can and cannot prove
 
@@ -191,7 +198,8 @@ gcloud storage buckets create gs://parqueen-46475363-ccf36-deploy-journal --proj
    repositories; making this repository private would remove the control.)
 5. **Federation:** the workload identity pool `parqueen-deploy`, provider `github`, and the service
    account `parqueen-deployer`, with no key. The provider's condition:
-   `assertion.repository_id=='1138687459' && assertion.ref=='refs/heads/main' && assertion.environment=='production-backend'`.
+   `assertion.repository_id=='1138687459' && assertion.ref=='refs/heads/main' && assertion.environment=='production-backend' && assertion.workflow_ref=='JuanCastroDev/ParQueen/.github/workflows/backend-deploy.yml@refs/heads/main'`.
+   The last clause keeps any other workflow on `main` from using the identity.
 6. **Least-privilege roles** for that account, to be confirmed by a read-only dry run and adjusted
    only by review: Cloud Functions Admin; Service Account User on each runtime account the deployed
    functions use, and on no other; read-only viewers for Cloud Run, Cloud Build, Cloud Scheduler,
