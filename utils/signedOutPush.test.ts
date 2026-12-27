@@ -1,5 +1,6 @@
 // A signed-out phone must not keep receiving the previous account's alerts. The real log out, registration services,
 // lifecycle, native bridge and server targeting run here; the phone, the push service and Firestore are fakes.
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -295,5 +296,16 @@ describe.each<Platform>(['android', 'ios', 'web'])('%s: signed out after the ser
     await settle();
 
     expect(reaches('driver-a')).toBe(false);
+  });
+});
+
+describe('native halves the fakes stand in for', () => {
+  // The delivery effect of the disabled receiver was checked on an Android emulator; this keeps the names in step.
+  it('Android deletes the token and mutes the receiver that shows pushes', () => {
+    const java = readFileSync('android/app/src/main/java/app/parqueen/DeviceSettingsPlugin.java', 'utf8');
+    expect(java).toContain('public void resetPushToken(PluginCall call)');
+    expect(java).toContain('public void setPushMuted(PluginCall call)');
+    expect(java).toContain('com.google.firebase.iid.FirebaseInstanceIdReceiver');
+    expect(java).toContain('setNotificationDelegationEnabled(!muted)');
   });
 });

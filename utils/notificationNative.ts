@@ -213,7 +213,7 @@ export function createNativeNotificationRegistrationService(
         if (released) deps.setLocal(PUSH_RELEASE_PENDING_KEY, '');
       }
 
-      await deps.setMuted?.(false);
+      await deps.setMuted?.(false).catch(() => undefined);
       await ensureAlertChannel(deps.plugin);
       const token = await obtainNativeToken(deps.plugin);
       if (!token) return stateFor('granted', 'failed');

@@ -33,8 +33,11 @@ export function createPushRelease(deps: PushReleaseDependencies) {
   const settle = (): Promise<boolean> => {
     const attempt = running.then(async () => {
       if (!owed()) return true;
+      const began = requests;
       await quietly();
       if (!await inTime(Promise.resolve().then(deps.invalidate))) return false;
+      // Asked again meanwhile: a newer token may exist, so the attempt queued behind this one deletes again.
+      if (requests !== began) return false;
       deps.setLocal(PUSH_RELEASE_PENDING_KEY, '');
       await deps.restore().catch(() => undefined);
       return true;
