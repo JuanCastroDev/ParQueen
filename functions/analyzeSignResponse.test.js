@@ -135,6 +135,10 @@ describe('PQ447-10 — a verdict that its own words contradict', () => {
       ['This is a tow-away zone.', null],
       ['Two hour parking.', 'Move the car by 4 PM.'],
       ['Metered parking.', 'Do not park here.'],
+      ['You can’t park here.', null],
+      ['Don’t park here.', null],
+      ['This is a tow zone.', null],
+      ['Parking here is illegal.', null],
     ]) {
       expect(read('YES', explanation, advice).status, explanation).toBe('CONDITIONAL');
     }
@@ -144,6 +148,7 @@ describe('PQ447-10 — a verdict that its own words contradict', () => {
     for (const explanation of [
       'The lower sign is partly obscured.', 'The arrow direction is unclear.',
       'The text is not legible.', 'It depends on the day of the week.',
+      'The sign isn’t readable.', 'Part of the sign is missing.', 'I am not sure about the hours.',
     ]) {
       expect(read('YES', explanation).status, explanation).toBe('CONDITIONAL');
     }
@@ -183,6 +188,15 @@ describe('PQ447-10 — the same check in Spanish', () => {
       ['No te puedes estacionar aquí.', null],
       ['No debería estacionar en esta cuadra.', null],
       ['Es una zona de remolque.', null],
+      ['No se admite estacionamiento.', null],
+      ['No hay estacionamiento permitido aquí.', null],
+      ['Nunca estacione aquí.', null],
+      ['No deje su vehículo aquí.', null],
+      ['Evite estacionar aquí.', null],
+      ['La grúa puede llevarse su carro.', null],
+      ['Recibirá una multa.', null],
+      ['Le pueden multar.', null],
+      ['No es seguro estacionar.', null],
       ['Los vehículos serán remolcados.', null],
       ['Estacionamiento de dos horas.', 'Mueva el carro antes de las 4 p. m.'],
       ['Estacionamiento con parquímetro.', 'No estacione aquí.'],
@@ -196,7 +210,8 @@ describe('PQ447-10 — the same check in Spanish', () => {
       'El letrero no se puede leer.', 'La señal es ilegible.', 'El texto está borroso.',
       'La flecha no está clara.', 'No es posible determinar el horario.',
       'La señal de abajo está parcialmente tapada.', 'Depende del día de la semana.',
-      'Podría haber una restricción.',
+      'Podría haber una restricción.', 'No se ve el letrero completo.', 'La foto está desenfocada.',
+      'Falta parte del letrero.', 'No estoy seguro del horario.',
     ]) {
       expect(read('YES', explanation).status, explanation).toBe('CONDITIONAL');
     }

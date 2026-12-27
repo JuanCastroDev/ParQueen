@@ -6607,28 +6607,29 @@ function assertScanConsent(data, legacyAllowed) {
 
 // The model's verdict and its own words can disagree. A "YES" whose sentence or
 // advice forbids parking, or says the sign could not be read, is not a yes.
-const SIGN_PROHIBITION = /\b(no (parking|standing|stopping)(?! (restrictions?|limits?)\b)|(not|isn'?t) (permitted|allowed|legal)|(cannot|can'?t|may not|do not|don'?t) park|prohibited|tow[- ]away|(will|may) be (towed|ticketed)|move (your |the )?(car|vehicle))\b/i;
-const SIGN_UNCERTAINTY = /\b(unclear|ambiguous|illegible|unreadable|partly|partially|obscured|blurry|cut off|cannot (be )?(read|determine[d]?|tell)|can'?t (read|determine|tell)|not (clear|clearly|visible|legible)|might|depends)\b/i;
+const SIGN_PROHIBITION = /\b(no (parking|standing|stopping)(?! (restrictions?|limits?)\b)|(not|isn'?t) (permitted|allowed|legal)|(cannot|can'?t|may not|do not|don'?t) park|prohibited|illegal|tow[- ](away|zone)|(will|may) be (towed|ticketed)|move (your |the )?(car|vehicle))\b/i;
+const SIGN_UNCERTAINTY = /\b(unclear|ambiguous|illegible|unreadable|partly|partially|obscured|blurry|cut off|cannot (be )?(read|determine[d]?|tell)|can'?t (read|determine|tell)|(not|isn'?t) (clear|clearly|visible|legible|readable)|not (sure|certain)|uncertain|missing|might|depends)\b/i;
 const SIGN_PERMISSION = /\b(you (can|may) park|parking is (allowed|permitted)|free to park|safe to park)\b/i;
 const SIGN_QUALIFIER = /\b(after|until|till|from|before|except|only|once|when|unless|outside|on (mon|tue|wed|thu|fri|sat|sun|week))/i;
 
 // The app asks for Spanish sentences when it is in Spanish, so each check reads
 // both. Accents are removed first: \b does not see an accented letter as part of a word.
-const SIGN_PROHIBITION_ES = /\b(no (se |te )?(puede[ns]?|podra[ns]?|debe[ns]?|deberia[ns]?) (estacionar|aparcar|parquear)(se|te)?|no es posible (estacionar|aparcar|parquear)(se|te)?|no (se )?(estaciona[nr]?|estacione[ns]?|aparcar|aparque|parquear|parquee|parar|detener)(se|te)?|(no|sin) estacionamiento|no (esta|es|estan|son) (permitid[oa]s?|legal(es)?)|no (se )?permiten?|no permitid[oa]s?|prohibid[oa]s?|prohibe|zona de (remolque|grua)|(sera[ns]?|ser|sea[ns]?) (remolcad|multad)[oa]s?|(mueva|mueve|mover|retire|retira|quite|quita) (su |el |tu )?(carro|coche|auto|automovil|vehiculo))\b/i;
-const SIGN_UNCERTAINTY_ES = /\b(poco clar[oa]|no (esta|es|estan|son|se ve|se ven|se lee|se leen) (muy |del todo )?(clar[oa]s?|claramente|visibles?|legibles?)|no (se |es posible )?(puede[ns]? |puedo |pudo |pude )?(leer|determinar|saber|distinguir)(se)?|ilegibles?|ambigu[oa]s?|parcialmente|en parte|borros[oa]s?|tapad[oa]s?|obstruid[oa]s?|ocult[oa]s?|cortad[oa]s?|depende[n]?|podria[n]?|tal vez|quizas?)\b/i;
+const SIGN_PROHIBITION_ES = /\b(no (se |te )?(puede[ns]?|podra[ns]?|debe[ns]?|deberia[ns]?) (estacionar|aparcar|parquear)(se|te)?|no es posible (estacionar|aparcar|parquear)(se|te)?|(no|nunca) (se )?(estaciona[nr]?|estacione[ns]?|aparcar|aparque|parquear|parquee|parar|detener)(se|te)?|no deje[ns]? (su |el |tu )?(carro|coche|auto|automovil|vehiculo)|evite (estacionar|aparcar|parquear)(se|te)?|no se admiten?|no hay (estacionamiento|donde estacionar)|(no|sin) estacionamiento|no (esta|es|estan|son) (permitid[oa]s?|legal(es)?)|no (se )?permiten?|no permitid[oa]s?|prohibid[oa]s?|prohibe|zona de remolque|grua|recibir(a|as|an)? (una )?multa|(puede|pueden) multar(lo|la|le|te)?|(sera[ns]?|ser|sea[ns]?) (remolcad|multad)[oa]s?|(mueva|mueve|mover|retire|retira|quite|quita) (su |el |tu )?(carro|coche|auto|automovil|vehiculo))\b/i;
+const SIGN_UNCERTAINTY_ES = /\b(poco clar[oa]|no (esta|es|estan|son|se ve|se ven|se lee|se leen) (muy |del todo )?(clar[oa]s?|claramente|visibles?|legibles?)|no (se |es posible )?(puede[ns]? |puedo |pudo |pude )?(leer|determinar|saber|distinguir)(se)?|no se (ve|ven|lee|leen) (bien|(el |la )?(letrero |senal |texto )?complet[oa])|no (estoy|esta|es) (muy )?segur[oa]|falta (una )?parte|desenfocad[oa]s?|ilegibles?|ambigu[oa]s?|parcialmente|en parte|borros[oa]s?|tapad[oa]s?|obstruid[oa]s?|ocult[oa]s?|cortad[oa]s?|depende[n]?|podria[n]?|tal vez|quizas?)\b/i;
 // "No puede estacionar" is not permission.
 const SIGN_PERMISSION_ES = /(?<!\bno (se |te |esta |es )?)\b((puede[ns]?|podra[ns]?) (estacionar|aparcar|parquear)(se|te)?|(permitid[oa]|se permite) (estacionar|aparcar|parquear)(se)?|estacionamiento (esta )?permitido|es seguro estacionar|libre para estacionar)\b/i;
 const SIGN_QUALIFIER_ES = /\b(despues|luego de|hasta|desde|a partir de|antes|entre|excepto|salvo|solo|solamente|unicamente|una vez|cuando|a menos que|fuera de|(el|los) (lunes|martes|miercoles|jueves|viernes|sabados?|domingos?|fines? de semana))\b/i;
 
-const withoutAccents = (text) => text.normalize("NFD").replace(/\p{M}/gu, "");
+// Curly apostrophes too: "can't park" must read the same however it was typed.
+const plainWords = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").replace(/[\u2018\u2019]/g, "'");
 
 function _reconcileSignVerdict(status, explanation, advice) {
-  const words = withoutAccents(`${explanation} ${advice ?? ""}`);
+  const words = plainWords(`${explanation} ${advice ?? ""}`);
   const doubtful = [SIGN_PROHIBITION, SIGN_UNCERTAINTY, SIGN_PROHIBITION_ES, SIGN_UNCERTAINTY_ES]
     .some((pattern) => pattern.test(words));
   const verdict = status === "YES" && doubtful ? "CONDITIONAL" : status;
   // Unqualified permission is never shown beside a verdict that is not a yes.
-  const said = withoutAccents(advice ?? "");
+  const said = plainWords(advice ?? "");
   const unqualified = verdict !== "YES"
     && (SIGN_PERMISSION.test(said) || SIGN_PERMISSION_ES.test(said))
     && !SIGN_QUALIFIER.test(said) && !SIGN_QUALIFIER_ES.test(said);
