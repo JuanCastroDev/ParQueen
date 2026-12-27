@@ -165,6 +165,76 @@ describe('PQ447-10 — a verdict that its own words contradict', () => {
   });
 });
 
+// The app asks for Spanish sentences when it is in Spanish, so the same check has to read them.
+describe('PQ447-10 — the same check in Spanish', () => {
+  const read = (status, explanation, actionableAdvice = null) =>
+    _parseSignAnalysis(JSON.stringify({ status, explanation, actionableAdvice }));
+
+  it('never leaves a YES beside a prohibition', () => {
+    for (const [explanation, advice] of [
+      ['Prohibido estacionar en todo momento.', null],
+      ['No estacionar de 8 a 9:30 los lunes.', null],
+      ['No se permite estacionar aquí.', null],
+      ['No está permitido estacionarse en esta cuadra.', null],
+      ['No puede estacionar en este lugar.', null],
+      ['NO SE PUEDE ESTACIONAR.', null],
+      ['Estacionamiento no permitido.', null],
+      ['No pararse ni estacionarse.', null],
+      ['No te puedes estacionar aquí.', null],
+      ['No debería estacionar en esta cuadra.', null],
+      ['Es una zona de remolque.', null],
+      ['Los vehículos serán remolcados.', null],
+      ['Estacionamiento de dos horas.', 'Mueva el carro antes de las 4 p. m.'],
+      ['Estacionamiento con parquímetro.', 'No estacione aquí.'],
+    ]) {
+      expect(read('YES', explanation, advice).status, explanation).toBe('CONDITIONAL');
+    }
+  });
+
+  it('never leaves a YES on a sign the model could not fully read', () => {
+    for (const explanation of [
+      'El letrero no se puede leer.', 'La señal es ilegible.', 'El texto está borroso.',
+      'La flecha no está clara.', 'No es posible determinar el horario.',
+      'La señal de abajo está parcialmente tapada.', 'Depende del día de la semana.',
+      'Podría haber una restricción.',
+    ]) {
+      expect(read('YES', explanation).status, explanation).toBe('CONDITIONAL');
+    }
+  });
+
+  it('reads accents typed as separate marks', () => {
+    expect(read('YES', 'El texto esta\u0301 borroso.'.normalize('NFD')).status).toBe('CONDITIONAL');
+    expect(read('YES', 'No esta\u0301 permitido estacionar.').status).toBe('CONDITIONAL');
+  });
+
+  it('keeps a plain YES, and never loosens a NO or a CONDITIONAL', () => {
+    expect(read('YES', 'Puede estacionar aquí.').status).toBe('YES');
+    expect(read('YES', 'No hay restricciones de estacionamiento en este momento.').status).toBe('YES');
+    expect(read('YES', 'Estacionamiento de dos horas con parquímetro.').status).toBe('YES');
+    expect(read('NO', 'La señal no está clara.').status).toBe('NO');
+    expect(read('NO', 'Puede estacionar aquí.').status).toBe('NO');
+  });
+
+  it('drops unqualified permission beside a verdict that is not a yes', () => {
+    for (const advice of [
+      'Puede estacionar aquí.', 'Puedes estacionarte.', 'Se puede aparcar.',
+      'Está permitido estacionar.', 'El estacionamiento está permitido.',
+    ]) {
+      expect(read('NO', 'Prohibido estacionar.', advice).actionableAdvice, advice).toBeNull();
+    }
+  });
+
+  it('keeps advice that forbids, or that says when', () => {
+    for (const advice of [
+      'No puede estacionar aquí.', 'No se puede estacionar aquí.', 'No te puedes estacionar.', 'No está permitido estacionar.',
+      'Puede estacionar después de las 9:30.', 'Puede estacionar a partir de las 6 p. m.',
+      'Solo puede estacionar los domingos.',
+    ]) {
+      expect(read('NO', 'Prohibido estacionar.', advice).actionableAdvice, advice).toBe(advice);
+    }
+  });
+});
+
 describe('analyzeSign generation config', () => {
   it('disables thinking and leaves the whole budget for the answer', () => {
     // The production failure was thinking eating a 300-token cap: 288 thought
