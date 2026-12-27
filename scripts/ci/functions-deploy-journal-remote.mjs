@@ -140,6 +140,8 @@ export function initializeSharedJournal({ remoteUrl, branch = JOURNAL_BRANCH, sc
   mkdirSync(workTree, { recursive: true });
   const git = gitRunner(gitDir, workTree, remoteUrl, env);
   git(['init', '--quiet']);
+  // Checked first: two identical first commits (same second) would push as "up to date".
+  if (git(['ls-remote', remoteUrl, branch])) fail('journal-remote-exists', `${branch} already exists`);
   const commit = git(['commit-tree', git(['mktree'], { input: '' })], { input: 'start the deploy journal\n' });
   try { git(['push', '--quiet', `--force-with-lease=${branch}:`, remoteUrl, `${commit}:${branch}`]); } catch { fail('journal-remote-exists', `${branch} already exists, or the push was refused`); }
   return commit;
