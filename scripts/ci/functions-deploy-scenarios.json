@@ -294,6 +294,18 @@
       "title": "T10 complete, strict inventory > records IAM drift and keeps env values out of rows"
     },
     {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > refuses a short or missing head and pull request number"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > writes eleven plans, each accepted by the runner's own plan check"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > writes nothing unless asked to"
+    },
+    {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
       "title": "G10 round 2: the committed production fleet baseline > parses as a canonical baseline for the pinned project and region, naming both operations, read from main only"
     },

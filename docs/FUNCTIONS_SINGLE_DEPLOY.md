@@ -186,21 +186,33 @@ gcloud storage buckets create gs://parqueen-46475363-ccf36-deploy-journal --proj
    `node scripts/ci/functions-deploy-journal-gcs.mjs genesis <new file>`, then the `gcloud storage cp`
    command it prints.
 4. **Environment** `production-backend` in the repository: the founder as required reviewer,
-   deployment branches limited to `main`. (GitHub offers required reviewers on Free only for public
+   deployment branches limited to `main`, "prevent self-review" off (the founder starts and approves
+   each run), administrator bypass off. (GitHub offers required reviewers on Free only for public
    repositories; making this repository private would remove the control.)
 5. **Federation:** the workload identity pool `parqueen-deploy`, provider `github`, and the service
    account `parqueen-deployer`, with no key. The provider's condition:
    `assertion.repository_id=='1138687459' && assertion.ref=='refs/heads/main' && assertion.environment=='production-backend'`.
 6. **Least-privilege roles** for that account, to be confirmed by a read-only dry run and adjusted
    only by review: Cloud Functions Admin; Service Account User on each runtime account the deployed
-   functions use, and on no other; read-only viewers for Cloud Run, Cloud Build and Artifact
-   Registry; the two bucket roles above. Scheduled and event-triggered functions may also need Cloud
-   Scheduler, Eventarc or Cloud Run Admin; that is **not verified**.
+   functions use, and on no other; read-only viewers for Cloud Run, Cloud Build, Cloud Scheduler,
+   Artifact Registry and Secret Manager; Storage Object Viewer on the bucket that holds the functions'
+   uploaded source (normally `gcf-v2-sources-768131391875-us-central1`), which the guard downloads to
+   compare; the two journal bucket roles above. Deploying scheduled and event-triggered functions may
+   also need Cloud Scheduler, Eventarc or Cloud Run Admin; that is **not verified**.
 7. **Bypass and audit:** an alert on function deployments and on changes to this bucket's policy and
    retention made by any principal other than the deploy account.
 
 Not verified until the first dry run: that the hosted image sets no variable the guard refuses (the
 refusal report names it), the roles in step 6, and whether real Cloud Build records list their images.
+
+### Deployment plans
+
+The runner reads its plan from `main`, and a plan names the reviewed source pull request and head.
+After the source is merged, write all eleven in one step, then review them in their own pull request:
+
+```powershell
+node scripts/ci/functions-deploy-plans.mjs --pr <number> --head <40-character head> --write
+```
 
 ## Founder decisions (design approved 2026-12-27; activation not authorized)
 
@@ -238,6 +250,7 @@ Regenerate that manifest for a reviewed change with `--print <report>`. The conf
 - `functions-deploy-authority.test.mjs`: T05 and T06.
 - `functions-deploy-journal.test.mjs`: T12, including a multi-process race.
 - `functions-deploy-sign.test.mjs` and `functions-deploy-test-evidence.test.mjs`: the signing tool (throwaway keys) and the per-test evidence gate.
+- `functions-deploy-plans.test.mjs`: the plan writer's output passes the runner's own plan check.
 - `functions-deploy-live.test.mjs`: T10.
 - `deploy-surface-check.test.mjs` and `functions-deploy-scenarios.test.mjs`: T14.
 - `functions-deploy-protected.test.mjs`: where the protected runner may run, its identity, the launcher, the locked toolchain and the workflow.
