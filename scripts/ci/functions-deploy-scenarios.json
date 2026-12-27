@@ -399,6 +399,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "T13 legacy route and execution switch > the legacy route refuses to start a deploy (FD-G5)"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
       "title": "T15 Hosting baselines and the narrow route > baseline 4b0fab57: three historical blob and digest pins match its commit, and current policy matches this tree"
     },
     {
