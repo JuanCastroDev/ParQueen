@@ -1040,6 +1040,8 @@ export async function execute(input, deps) {
   // Production launches only with the journal every run shares, never a machine-local one.
   if (deps.environment === 'production' && typeof deps.openJournal !== 'function') refuse('journal-local-only', 'production execute runs only on the protected runner');
   if (typeof deps.launch !== 'function' || typeof deps.monotonic !== 'function') refuse('simulation-transport');
+  // Named in the intent, so that a later disposition can ask GitHub whether that run is over.
+  if (deps.environment === 'production' && !namesRun(deps.runner)) refuse('runner-unidentified', 'the workflow run id and attempt are unknown');
   const earlyJournal = journalFor(deps);
   const unresolved = earlyJournal.blocking().filter(a => a.status === 'unresolved');
   if (unresolved.length) refuse('journal-unresolved', `${unresolved.map(a => a.id).join(', ')}: run reconcile first`);
@@ -1053,7 +1055,7 @@ export async function execute(input, deps) {
   const intent = {
     decisionSha256: decision.sha256, holdExceptionId: decision.holdException.id, expected: c.expected, predictedHash: c.predictedHash,
     before: c.before, beforeSha256: c.beforeSha256, manifest: c.ws.manifest, fleet: c.fleet, ...c.change.targets,
-    principalSha256: deps.principalSha256, args: c.args,
+    principalSha256: deps.principalSha256, args: c.args, runner: deps.runner ?? null,
   };
   const { attemptId, token } = c.journal.reserve({ decisionId: decision.decisionId, operation: op.id, resolves: decision.resolves, intent,
     underLock: ({ attempts }) => { if (op.predecessor) predecessorUnderLock(op, attempts, c.expected.prerequisites.predecessorReceiptSha256); } });
@@ -1169,10 +1171,25 @@ function launchFrom(recs, processGone) {
   };
 }
 
+const positive = n => Number.isSafeInteger(n) && n > 0;
+const namesRun = runner => positive(runner?.runId) && positive(runner?.runAttempt);
+// Waiting says nothing about whether the process that launched an attempt is gone. A completed
+// workflow run does: a GitHub-hosted runner is discarded when its job ends.
+async function endedRun(deps, runner) {
+  if (!namesRun(runner)) refuse('disposition-runner-unproven', 'the intent does not name the workflow run that executed the attempt');
+  const { runId, runAttempt } = runner;
+  const { body: run } = await github(deps, `/repos/${P.REPOSITORY}/actions/runs/${runId}/attempts/${runAttempt}`);
+  if (run.id !== runId || run.run_attempt !== runAttempt || run.path !== P.DEPLOY_WORKFLOW) refuse('disposition-runner-unproven', `GitHub did not return attempt ${runAttempt} of deploy run ${runId}`);
+  if (run.status !== 'completed') refuse('disposition-runner-active', `run ${runId} attempt ${runAttempt} is ${run.status}`);
+  return { runId, runAttempt, conclusion: run.conclusion ?? null };
+}
+
 // ── Disposition (FD-G2) ──────────────────────────────────────────────────────────────────────────
 // Closes an attempt that reconcile can never decide, as `abandoned`. It launches nothing and changes
 // nothing in production. It refuses while reconcile could still decide, while any operation that
-// could be the attempt's is running or unattributable, and before the quiet window has passed.
+// could be the attempt's is running or unattributable, while the workflow run that launched it is
+// not reported finished, and before the quiet window has passed. The window is only a minimum:
+// time alone never makes an attempt disposable.
 // Without a signed disposition it only reports what the founder would sign.
 export async function dispose(input, deps) {
   exactKeys(input, ['attempt', 'disposition'], 'input-shape');
@@ -1191,6 +1208,7 @@ export async function dispose(input, deps) {
   const activity = recs.filter(r => ['intent', 'launch', 'session-consumed', 'exit'].includes(r.stage)).map(r => Date.parse(r.at));
   const quietUntil = Math.max(...activity) + P.LIMITS.dispositionQuietMs;
   if (!(main.now >= quietUntil)) refuse('disposition-too-soon', `not before ${new Date(quietUntil).toISOString()}`);
+  const run = await endedRun(deps, intent.runner);
 
   let after, listed;
   try { after = await deps.live.stableSnapshot(); listed = await deps.live.operations(P.REGION); }
@@ -1207,7 +1225,7 @@ export async function dispose(input, deps) {
   const expected = {
     attempt: { id: st.id, operation: st.operation, intentSha256: digestOf(intent), recordsSha256: digestOf(recs[recs.length - 1]) },
     observed: { beforeSha256: intent.beforeSha256, afterSha256: after.sha256, operationsOnTarget: ops.map(o => o.name).sort(),
-      launchRecord: launch.launched, exitRecord: Boolean(launch.exitRecord) },
+      launchRecord: launch.launched, exitRecord: Boolean(launch.exitRecord), run },
   };
   if (input.disposition === null) {
     return { mode: 'dispose', status: 'disposable', attemptId: st.id, environment: deps.environment, ...expected,
@@ -1271,6 +1289,7 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
   const store = hosted ? gcsStore({ credentialsFile, env }) : null;
   return Object.freeze({
     hosted,
+    runner: hosted ? Object.freeze({ runId: Number(env.GITHUB_RUN_ID), runAttempt: Number(env.GITHUB_RUN_ATTEMPT) }) : null,
     ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, store })), mailbox: mailbox(store) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
     toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain({ toolsDir }); return toolchain; },

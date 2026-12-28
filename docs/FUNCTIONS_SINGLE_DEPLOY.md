@@ -129,10 +129,16 @@ The protected run is green only when the requested work succeeded: an `execute` 
 shows nothing. `dispose` closes such an attempt as `abandoned`. It launches nothing, changes nothing in production and
 never calls the attempt `verified` or `not-applied`.
 
-1. Try `reconcile` first. Confirm that the workflow run of the attempt has ended.
+**Waiting is never enough.** The 24 hours below are a minimum. Every `execute` records its workflow run and attempt in
+the intent, and `dispose` asks GitHub whether that exact run attempt is `completed` (a GitHub-hosted runner is
+discarded when its job ends). If the run is still queued or running, is not the deploy workflow, is not named in the
+intent, or GitHub cannot answer, the attempt stays unresolved. The finished run is part of what the founder signs.
+
+1. Try `reconcile` first.
 2. `dispose --attempt <id>` reports what would be signed: the exact journal history, whether production changed, and the
    operations on the target. It writes nothing. It refuses:
    - before 24 hours (`LIMITS.dispositionQuietMs`) after the attempt's last intent, launch, gate or exit record;
+   - unless GitHub reports the run attempt that launched it as completed;
    - while an operation that could be the attempt's is running or has no target or time, or while production cannot be read;
    - when `reconcile` can still decide the attempt (a launch record with a changed fleet, a finished operation, or proof
      that the gate stayed closed).

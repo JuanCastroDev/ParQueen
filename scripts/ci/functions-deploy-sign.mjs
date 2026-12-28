@@ -86,7 +86,8 @@ export function summary(payload) {
     return [`abandon attempt ${payload.attempt.id} (operation ${payload.attempt.operation}) in ${payload.environment}`,
       `production ${o.afterSha256 === o.beforeSha256 ? 'is unchanged since the attempt' : 'HAS CHANGED since the attempt: check the functions before signing'}`,
       `operations on the target since then: ${o.operationsOnTarget.length ? o.operationsOnTarget.join(', ') : 'none'}`,
-      `launch record: ${o.launchRecord ? 'yes' : 'no'}; exit record: ${o.exitRecord ? 'yes' : 'no'}`, `valid until ${payload.expiresAt}`, payload.statement];
+      `launch record: ${o.launchRecord ? 'yes' : 'no'}; exit record: ${o.exitRecord ? 'yes' : 'no'}`,
+      o.run ? `workflow run ${o.run.runId} attempt ${o.run.runAttempt} has finished (${o.run.conclusion})` : 'NO finished workflow run is named: do not sign', `valid until ${payload.expiresAt}`, payload.statement];
   }
   return [`operation ${payload.operation} in ${payload.environment}`, `functions: ${payload.function}`, `main commit ${payload.main?.commit}`,
     `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement,

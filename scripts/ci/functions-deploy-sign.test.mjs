@@ -63,11 +63,13 @@ describe('deploy signing tool', () => {
   });
   it('builds a disposition from a dispose report, with its own statement and a warning when production changed', () => {
     const attempt = { id: '20261227T120000-A-0123456789ab', operation: 'A', intentSha256: h('6'), recordsSha256: h('7') };
-    const observed = { beforeSha256: h('8'), afterSha256: h('9'), operationsOnTarget: [], launchRecord: false, exitRecord: false };
+    const observed = { beforeSha256: h('8'), afterSha256: h('9'), operationsOnTarget: [], launchRecord: false, exitRecord: false,
+      run: { runId: 9001, runAttempt: 1, conclusion: 'failure' } };
     const disposable = { attempt, observed, dispositionTemplate: { schema: 'parqueen-founder-attempt-disposition/v1', environment: 'production', statement: 'from the report' } };
     const payload = dispositionFromReport(disposable, { now });
     expect(payload.statement.startsWith(`ABANDON attempt ${attempt.id} `)).toBe(true);
     expect(summary(payload).join('\n')).toContain('production HAS CHANGED since the attempt');
+    expect(summary(payload).join('\n')).toContain('workflow run 9001 attempt 1 has finished (failure)');
     const text = signDocument(payload, { privatePem: made.privatePem, passphrase, anchor });
     expect(verifyDisposition(text, { anchor, environment: 'production', now, expected: { attempt, observed } }).attempt).toEqual(attempt);
     expect(code(() => dispositionFromReport(report, { now }))).toBe('sign-payload');

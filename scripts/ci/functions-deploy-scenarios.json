@@ -607,7 +607,15 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > never treats elapsed time as proof: the launching run must be reported finished"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
       "title": "FD-G2: abandoning an attempt that can never be resolved > production changed with no launch record: the signature must cover the state actually observed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > records the launching run with the intent, and the signature covers how it ended"
     },
     {
       "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",

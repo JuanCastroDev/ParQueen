@@ -197,7 +197,10 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
 export const releasePlanPath = id => `${P.PLAN_DIR}release-${id.toLowerCase()}.json`;
 
 // GitHub API stand-in over the canonical repository. Date comes from the shared fake clock.
-export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null } = {}) {
+// The workflow run a simulated execute is launched from.
+export const SIM_RUNNER = Object.freeze({ runId: 9001, runAttempt: 1 });
+
+export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null, deployRun = null } = {}) {
   const calls = [];
   // GitHub returns the same runs (same ids and attempts) for a head until a new run starts: the
   // default passing runs are created once per head, not on every query.
@@ -223,6 +226,11 @@ export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {},
     if (m) {
       const runs = workflows[m[1]] ? workflows[m[1]](m[1]) : (stable.get(m[1]) || stable.set(m[1], passingRuns(m[1])).get(m[1]));
       return { status: 200, date, body: { total_count: runs.length, workflow_runs: runs } };
+    }
+    m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
+    if (m) {
+      const run = { id: Number(m[1]), run_attempt: Number(m[2]), path: '.github/workflows/backend-deploy.yml', status: 'completed', conclusion: 'failure' };
+      return { status: 200, date, body: deployRun ? deployRun(run) : run };
     }
     m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/.exec(path);
     if (m) {
@@ -527,7 +535,7 @@ export function simDeps({ repo, cloud, key, clock, github, launch, stateDir = tm
   return {
     environment: 'simulation', env: {}, stateDir, canonicalUrl: repo.canonical, clock,
     github: github || fakeGithub(repo, clock), toolchain: async () => ({ nodePath: process.execPath, nodeDir: dirname(process.execPath) }),
-    principalSha256: 'f'.repeat(64), simulationAnchor: makeAnchor(key), simulationDeployAnchor: makeDeployAnchor(key),
+    principalSha256: 'f'.repeat(64), runner: SIM_RUNNER, simulationAnchor: makeAnchor(key), simulationDeployAnchor: makeDeployAnchor(key),
     live: { ...liveFor(cloud) }, controllerBytes: f => readRepo(f),
     install: async (functionsDir) => {
       mkdirSync(join(functionsDir, 'node_modules'), { recursive: true });

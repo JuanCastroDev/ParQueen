@@ -7,7 +7,7 @@ import * as P from './functions-deploy-policy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
 import { dispositionFromReport } from './functions-deploy-sign.mjs';
 import {
-  makeKey, envelope, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, fakeGithub,
+  makeKey, envelope, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, fakeGithub, SIM_RUNNER,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -24,7 +24,7 @@ function setup(o = {}) {
   t = t0;
   const cloud = o.cloud || fakeCloud();
   const launch = o.launch || fakeCli(cloud, o.behaviour);
-  const deps = simDeps({ repo, cloud, key, clock, launch, github: fakeGithub(repo, clock) });
+  const deps = simDeps({ repo, cloud, key, clock, launch, github: fakeGithub(repo, clock, o.github) });
   return { cloud, launch, deps };
 }
 const journalOf = s => openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' });
@@ -39,7 +39,7 @@ async function crashed(s, after = []) {
   const before = await s.deps.live.stableSnapshot();
   const target = before.snapshot.functions.find(f => f.id === 'sendMessage').name;
   const { attemptId, token } = j.reserve({ decisionId: `crash-${Math.random().toString(16).slice(2, 12)}`, operation: 'A',
-    intent: { before: before.snapshot, beforeSha256: before.sha256, targetName: target, expected: {}, predictedHash: 'x', manifest: { entries: [] } } });
+    intent: { runner: s.deps.runner, before: before.snapshot, beforeSha256: before.sha256, targetName: target, expected: {}, predictedHash: 'x', manifest: { entries: [] } } });
   if (after) {
     j.append(attemptId, 'launch', {}, token);
     for (const [stage, body] of after) j.append(attemptId, stage, body, token);
@@ -148,6 +148,45 @@ describe('FD-G2: abandoning an attempt that can never be resolved', () => {
     expect((await apply(s, attemptId, again)).status).toBe('abandoned');
     expect(await refusal(apply(s, attemptId, again))).toBe('disposition-closed');
     expect(token).toBeTruthy();
+  });
+
+  // Waiting is only a minimum. The run that launched the attempt has to be shown to be over.
+  it('never treats elapsed time as proof: the launching run must be reported finished', async () => {
+    const cases = [
+      ['disposition-runner-active', { github: { deployRun: run => ({ ...run, status: 'in_progress', conclusion: null }) } }],
+      ['disposition-runner-active', { github: { deployRun: run => ({ ...run, status: 'queued', conclusion: null }) } }],
+      ['disposition-runner-unproven', { github: { deployRun: run => ({ ...run, path: '.github/workflows/other.yml' }) } }],
+      ['disposition-runner-unproven', { github: { deployRun: run => ({ ...run, run_attempt: run.run_attempt + 1 }) } }],
+      ['disposition-runner-unproven', { github: { deployRun: run => ({ ...run, id: run.id + 1 }) } }],
+      ['github-unavailable', { github: { failing: new Set([`/repos/${P.REPOSITORY}/actions/runs/${SIM_RUNNER.runId}/attempts/1`]) } }],
+      ['disposition-runner-unproven', { runner: null }],
+      ['disposition-runner-unproven', { runner: { runId: '9001/../1', runAttempt: 1 } }],
+    ];
+    for (const [code, o] of cases) {
+      const s = setup(o);
+      if ('runner' in o) s.deps = { ...s.deps, runner: o.runner };
+      const { attemptId } = await crashed(s, null);
+      t = t0 + 30 * DAY;
+      const before = recordCount(s, attemptId);
+      expect(await refusal(report(s, attemptId)), code).toBe(code);
+      expect(recordCount(s, attemptId)).toBe(before);
+      expect(statusOf(s, attemptId)).toBe('unresolved');
+    }
+  });
+
+  it('records the launching run with the intent, and the signature covers how it ended', async () => {
+    const s = setup();
+    const { attemptId } = await crashed(s, null);
+    t = t0 + 2 * DAY;
+    const r = await report(s, attemptId);
+    expect(r.observed.run).toEqual({ ...SIM_RUNNER, conclusion: 'failure' });
+    const forged = sign(r, { change: p => ({ ...p, observed: { ...p.observed, run: { ...p.observed.run, conclusion: 'success' } } }) });
+    expect(await refusal(apply(s, attemptId, forged))).toBe('authority-binding');
+
+    const done = setup();
+    const inspected = await R.inspect(inputA(), done.deps);
+    const out = await R.execute({ ...inputA(), decision: signDecision(inspected.expected, key, { now: t }).text }, done.deps);
+    expect(journalOf(done).records(out.attemptId)[0].runner).toEqual(SIM_RUNNER);
   });
 
   it('a revoked disposition id cannot be used', async () => {
