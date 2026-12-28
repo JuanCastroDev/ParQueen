@@ -52,6 +52,8 @@ export async function notifyOwnerLeaving(db: any, input: {
     targetUserId: input.targetUserId,
     type: 'owner_leaving_now',
     message: `${input.senderName || 'The driver'} is leaving now — time to head over`,
-    createdAt: Timestamp.now(),
+    // The server's time: the rules refuse a stamp later than theirs, so a phone whose clock
+    // runs even slightly fast would lose the notice.
+    createdAt: serverTimestamp(),
   }).catch(input.onLost);
 }
