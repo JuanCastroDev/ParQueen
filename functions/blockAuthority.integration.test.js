@@ -9,6 +9,7 @@ const {
   applyBlockChange, backfillBlockRestrictions, forgetBlockedAccount, pairIsBlocked, withoutBlockedPairs,
 } = require('./blockAuthority');
 const { claimSpot, prepareClaimIntent } = require('./claimSpot');
+const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -26,6 +27,9 @@ const hidden = async (uid) => {
   const snap = await db.doc(`users/${uid}/private/restrictions`).get();
   return snap.exists ? snap.data().hiddenUserIds : [];
 };
+
+// Several tests below wait on the deployed trigger.
+beforeAll(() => waitForTriggerBacklog(db), 300_000);
 
 async function seed({ a, b, c }) {
   await Promise.all([a, b, c].map((uid) => db.doc(`users/${uid}`).set({ username: uid, status: 'Active' })));
@@ -98,6 +102,9 @@ describe('block authority', () => {
 const restrictedAt = async (id) => (await db.doc(`chats/${id}`).get()).data().restrictedAt;
 const blockList = async (uid) => ((await social(uid).get()).data() || {}).blockedUsers;
 const poll = { timeout: 30000, interval: 500 };
+// restrictConversations compares a block's time with the chat's createTime, which the server assigns. In production
+// both are server times, so take the block's time from the chat: the emulator's clock can lead Node's by a millisecond.
+const justAfterCreated = async (id) => (await db.doc(`chats/${id}`).get()).createTime.toMillis() + 1;
 
 // SM-26. No block record is written here, so the deployed trigger cannot do the work for these: each call is the
 // event as the trigger would receive it after the block had already been lifted again.
@@ -105,7 +112,7 @@ describe('block events that arrive late', () => {
   it('a block lifted before its event is handled still closes the conversation that existed then', async () => {
     const p = pair();
     await seed(p);
-    await applyBlockChange(db, p.a, [], [p.b], Date.now());
+    await applyBlockChange(db, p.a, [], [p.b], await justAfterCreated(`${p.a}_${p.b}`));
     expect(await restrictedAt(`${p.a}_${p.b}`)).toBeDefined();
     expect(await restrictedAt(`${p.a}_${p.c}`)).toBeUndefined();
     expect(await hidden(p.a)).toEqual([]);
@@ -123,7 +130,7 @@ describe('block events that arrive late', () => {
   it('gives the same result for duplicate and out-of-order delivery', async () => {
     const p = pair();
     await seed(p);
-    const at = Date.now();
+    const at = await justAfterCreated(`${p.a}_${p.b}`);
     await applyBlockChange(db, p.a, [p.b], [], at + 1); // the unblock first
     expect(await restrictedAt(`${p.a}_${p.b}`)).toBeUndefined();
     await applyBlockChange(db, p.a, [], [p.b], at);

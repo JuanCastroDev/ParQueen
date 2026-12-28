@@ -3,6 +3,7 @@ import type { Timestamp } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getApp } from 'firebase/app';
 import { fetchAllUsers, fetchUserDetail } from '../utils/adminReadService';
+import { AccountErasureModal } from './AccountErasureModal';
 import {
   MoreVertical, Search, X, ShieldCheck, ShieldAlert, AlertTriangle,
   Info, Car, MapPin, Flag, ClipboardList, RefreshCw,
@@ -623,6 +624,7 @@ export const UsersPage = () => {
   const [selectedUser, setSelectedUser] = useState<UserDoc | null>(null);
   const [isViewOpen, setViewOpen]       = useState(false);
   const [isSuspendOpen, setSuspendOpen] = useState(false);
+  const [isErasureOpen, setErasureOpen] = useState(false);
   const [actionError, setActionError]   = useState<string | null>(null);
   const [loadError, setLoadError]       = useState<string | null>(null);
 
@@ -694,6 +696,13 @@ export const UsersPage = () => {
     <div>
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-3xl font-bold text-gray-800">User Management</h1>
+        {/* By account ID, not from a row: a half-erased account is no longer listed. */}
+        <button
+          onClick={() => setErasureOpen(true)}
+          className="ml-auto mr-2 text-sm text-gray-500 hover:text-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-100"
+        >
+          Deletion request…
+        </button>
         <button
           onClick={loadUsers}
           className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-100"
@@ -831,6 +840,7 @@ export const UsersPage = () => {
         </div>
       </div>
 
+      <AccountErasureModal isOpen={isErasureOpen} onClose={() => { setErasureOpen(false); loadUsers(); }} />
       <UserDetailsModal user={selectedUser} isOpen={isViewOpen} onClose={() => setViewOpen(false)} />
       <SuspendModal
         user={selectedUser}

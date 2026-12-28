@@ -2141,7 +2141,8 @@ describe('spotNotifications — participant-bound creation', () => {
                 targetUserId: OTHER_UID,
                 type: 'owner_leaving_now',
                 message: 'The driver is leaving now — time to head over',
-                createdAt: Timestamp.now(),
+                // Not `now`, which can be a few milliseconds ahead of the emulator and refuse the write.
+                createdAt: Timestamp.fromMillis(Date.now() - 5_000),
             })
         );
     });

@@ -13,6 +13,7 @@ const exported = require('./index.js');
 const json = (relative) => JSON.parse(readFileSync(new URL(relative, import.meta.url), 'utf8'));
 const fleet = json('../scripts/ci/functions-deploy-fleet.json');
 const proposed = json('../docs/release/PR447-fleet-additions.json');
+const operatorDeletion = json('../docs/release/operator-deletion-fleet-additions.json');
 
 const account = (name) => `parqueen-${name}@parkqueen-46475363-ccf36.iam.gserviceaccount.com`;
 const callable = (identity) => ({ kind: 'callable', identity });
@@ -68,8 +69,18 @@ describe('PR447 new functions: trigger contracts and identities', () => {
 
 describe('PR447 new functions: fleet entries', () => {
   it('accounts for every exported function exactly once', () => {
-    const listed = [...fleet.cloudFunctions, ...proposed.cloudFunctions].map(lastSegment);
+    const listed = [...fleet.cloudFunctions, ...proposed.cloudFunctions, ...operatorDeletion.cloudFunctions].map(lastSegment);
     expect(listed.sort()).toEqual([...functionNames].sort());
+  });
+
+  it('proposes the operator deletion callable, single-instance, under the account-deletion identity', () => {
+    const base = 'projects/parkqueen-46475363-ccf36/locations/us-central1';
+    expect(operatorDeletion.cloudFunctions).toEqual([`${base}/functions/adminEraseAccount`]);
+    expect(operatorDeletion.cloudRunServices).toEqual([`${base}/services/admineraseaccount`]);
+    const endpoint = exported.adminEraseAccount.__endpoint;
+    expect(endpoint.serviceAccountEmail).toBe(exported.deleteAccount.__endpoint.serviceAccountEmail);
+    expect(endpoint.callableTrigger).toBeDefined();
+    expect(endpoint.maxInstances).toBe(1);
   });
 
   it('keeps the handoff retry callable behind App Check with its identity', () => {

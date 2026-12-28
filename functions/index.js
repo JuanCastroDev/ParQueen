@@ -61,6 +61,7 @@ const { discoverPingsHandler } = require('./discoverPings');
 const { legacyClientsSupported } = require('./clientStage');
 const { screenClientChat } = require('./chatShellScreen');
 const { deletionStatus } = require('./deletionStatus');
+const { createOperatorErasure } = require('./accountErasureOperator');
 const { readPushAccount, removeStaleToken } = require('./pushDelivery');
 const { categoryAllowed, pushTargets } = require('./pushTargets');
 const { pushCopy } = require('./pushCopy');
@@ -3476,6 +3477,25 @@ exports.exchangePhoneAuthSession = onCall({
   });
 });
 
+const adminEraseAccountHandler = createOperatorErasure({
+    requireCurrentAdmin,
+    eraseAccount: (uid, options) => eraseAccount(uid, options),
+    deletionProgress: (uid) => deletionProgress(uid),
+    checkRateLimit,
+});
+
+// Operator-assisted erasure of ONE verified account (docs/OPERATOR_ACCOUNT_DELETION.md).
+// Refuses every call until OPERATOR_DELETION_FOUNDER_UID names the founder.
+exports.adminEraseAccount = onCall(
+    {
+        region: 'us-central1',
+        serviceAccount: 'parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com',
+        enforceAppCheck: true,
+        maxInstances: 1,
+    },
+    adminEraseAccountHandler,
+);
+
 // Delete account — idempotent; covers all user-linked collections, Storage, and Auth.
 // Job document at accountDeletionJobs/{uid} tracks state: running → failed | completed.
 // A 'running' lease (< 10 min old) blocks concurrent callers. A stale lease or 'failed'
@@ -3498,6 +3518,14 @@ async function deleteAccountHandler(request) {
 
     await checkRateLimit(uid, 'deleteAccount', { limit: 3, windowSec: 86400 });
 
+    return eraseAccount(uid);
+}
+
+// The one erasure of one account. Self-service (above) calls it for the signed-in driver.
+// `operator` is set only by adminEraseAccount, which decides beforehand whether it may:
+// checkTarget(userRecord) and gate(tx) can refuse, and nothing is changed until both pass.
+// Both callers write the same fence and job, so claim release and resume behave alike.
+async function eraseAccount(uid, { operator = null } = {}) {
     const jobRef = db.doc(`accountDeletionJobs/${uid}`);
     const lifecycleRef = db.doc(`accountLifecycle/${uid}`);
     const maskedUid = uid.slice(0, 4) + '***';
@@ -3601,14 +3629,23 @@ async function deleteAccountHandler(request) {
         try {
             targetUser = await getAuth().getUser(uid);
         } catch (err) {
-            if (err.code === 'auth/user-not-found') {
-                // Already gone (e.g. a prior attempt's Auth deletion succeeded but
-                // the job document was never marked completed) — nothing left to
-                // protect or delete.
-                return { success: true };
+            if (err.code !== 'auth/user-not-found') {
+                throw new HttpsError('internal', 'Could not load account; retry.');
             }
-            throw new HttpsError('internal', 'Could not load account; retry.');
+            // Already gone (e.g. a prior attempt's Auth deletion succeeded but
+            // the job document was never marked completed) — nothing left to
+            // protect or delete.
+            if (!operator) return { success: true };
+            // The operator path reports success only from a completed job, so
+            // it goes on and finishes whatever data is left.
+            // Another call may have finished while this one waited for the lock.
+            if ((await jobRef.get()).data()?.state === 'completed') return { alreadyCompleted: true };
+            if (!operator.resuming) {
+                throw new HttpsError('failed-precondition', 'The sign-in account no longer exists.');
+            }
+            targetUser = { uid };
         }
+        if (operator) operator.checkTarget(targetUser);
 
         if (targetUser.customClaims?.role === 'admin') {
             // Exhaustive paginated scan — same policy as setStaffRole and
@@ -3669,7 +3706,10 @@ async function deleteAccountHandler(request) {
             }
             if (job) doneSteps = job.steps || {};
             const { status, stepsDone } = deletionStatus(job);
+            // Its reads must come before this transaction's first write.
+            const accept = operator ? await operator.gate(tx, { fenced: lifeSnap.exists }) : null;
             const now = Timestamp.now();
+            if (accept) accept();
             if (!lifeSnap.exists) {
                 tx.set(lifecycleRef, {
                     decision: 'delete',
