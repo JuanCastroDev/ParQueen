@@ -5,6 +5,7 @@ const { HttpsError } = require('firebase-functions/v2/https');
 const { getFirestore, Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { requireCurrentAdmin } = require('./adminAuth');
+const { deletionFencePresent } = require('./productAccess');
 
 // Per-user suspension guard. adminSuspendUser and adminUnsuspendUser set
 // timeoutSeconds to 60. The lease is 120s from this process clock, renewed
@@ -754,6 +755,10 @@ async function adminUnsuspendUser(request) {
   if (!userId || typeof userId !== 'string') throw new HttpsError('invalid-argument', 'userId required.');
 
   if (!(await userRef(userId).get()).exists) throw new HttpsError('not-found', 'User not found.');
+  // A deletion that has begun is never undone, so sign-in is not handed back.
+  if (await deletionFencePresent(userId)) {
+    throw new HttpsError('failed-precondition', 'This account is being deleted and cannot be unsuspended.');
+  }
   try {
     await getAuth().getUser(userId);
   } catch (err) {
