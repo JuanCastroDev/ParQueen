@@ -1,0 +1,9 @@
+{
+  "status": "PROPOSAL - not read by any guard. Add to scripts/ci/functions-deploy-fleet.json in a reviewed PR only after the function exists in production; the baseline must equal what is deployed.",
+  "cloudFunctions": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/functions/adminEraseAccount"
+  ],
+  "cloudRunServices": [
+    "projects/parkqueen-46475363-ccf36/locations/us-central1/services/admineraseaccount"
+  ]
+}

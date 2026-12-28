@@ -20,6 +20,7 @@ const ENFORCED_CALLABLES = [
   'startRequest',
   'submitReport',
   'discoverPings',
+  'adminEraseAccount',
 ];
 
 describe('Android Phase 2E App Check contracts', () => {
