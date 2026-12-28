@@ -292,7 +292,7 @@ export function protectedEnvironmentProblems(env) {
 // end, but nothing was deployed. For reconcile it is a successful resolution.
 export function exitCode(mode, status) {
   if (['inspect', 'status', 'fleet', 'revoke'].includes(mode)) return 0;
-  const good = mode === 'execute' ? ['verified'] : ['verified', 'not-applied', 'lock-cleared'];
+  const good = { execute: ['verified'], dispose: ['disposable', 'abandoned'] }[mode] || ['verified', 'not-applied', 'lock-cleared'];
   return good.includes(status) ? 0 : 1;
 }
 
@@ -314,6 +314,9 @@ export const LIMITS = Object.freeze({
   // Stage 5 (S4-02): elapsed time is measured on BOTH the monotonic and the wall clock from the start
   // of the dispatch phase; if they disagree by more than this the readings are untrustworthy.
   clockAgreementMs: 2000,
+  // FD-G2: how long after an attempt last could have submitted anything before it may be abandoned.
+  // Far beyond the launcher timeout and the workflow's job limit.
+  dispositionQuietMs: 24 * 60 * 60 * 1000,
 });
 
 // The legacy Stage A handoff runner deploys from its own manifest. It must never be a route to

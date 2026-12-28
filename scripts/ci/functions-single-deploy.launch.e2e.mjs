@@ -135,7 +135,7 @@ describe('Stage 3 D4 / G11 round 2: the disabled build has no production launch 
     for (const k of ['productionDeps', 'productionReadDeps', 'runControlled', 'launch', 'spawnCli']) expect(Object.keys(R)).not.toContain(k);
     expect(Object.keys(R).sort()).toEqual([
       'DEFAULTED_OPTIONS', 'DISCOVER_SCRIPT', 'HOOKS', 'MODES', 'NPM_CI_ARGS', 'RECEIPT_SCHEMA', 'REPO_ROOT', 'Refusal', 'SESSION_ENV', 'USAGE', 'afterProblems',
-      'beforeProblems', 'childEnv', 'declaredProblems', 'deniedOccurrences', 'execute', 'fleet', 'fleetFromSnapshot', 'inspect', 'inventoryProblems', 'isolatedEnv',
+      'beforeProblems', 'childEnv', 'declaredProblems', 'deniedOccurrences', 'dispose', 'execute', 'fleet', 'fleetFromSnapshot', 'inspect', 'inventoryProblems', 'isolatedEnv',
       'liveRuntimeProblems', 'main', 'mainRuleProblems', 'npmEnv', 'onlyFunction', 'parseArgs', 'parseFleet', 'plannedDelta', 'predictLabel', 'prepare', 'readFleet',
       'readPlan', 'reconcile', 'refuse', 'requireWorkflows', 'requiredTestProblems', 'revoke', 'selectorFor', 'sourceInvariantProblems', 'status', 'trustedMain',
       'verifiedPr', 'verifyController', 'verifyToolchain', 'workspaceConfigProblems']);

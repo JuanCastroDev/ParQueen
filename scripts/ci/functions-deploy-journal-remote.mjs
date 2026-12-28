@@ -140,6 +140,13 @@ export function openSharedJournal(dir, { environment, store }) {
       return record;
     },
     observe(id, body, token) { const record = local.observe(id, body, token); tryPublish(`observation ${id}`); return record; },
+    // One commit, and nothing outside the journal happened: if the store does not accept it, this
+    // machine returns to the published state, where the attempt is still unresolved.
+    abandon(id, body, token) {
+      const record = local.abandon(id, body, token);
+      try { publish(`abandoned ${id}`); } catch { restore(); fail('journal-publish', `the shared journal did not accept the abandonment: ${id} is still unresolved`); }
+      return record;
+    },
     finish(id, status, body, token, options) {
       const record = local.finish(id, status, body, token, options);
       try { publish(`${status} ${id}`); } catch { fail('journal-publish', refused(`${id} ended ${status}`)); }

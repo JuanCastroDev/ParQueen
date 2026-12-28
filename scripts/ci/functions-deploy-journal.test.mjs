@@ -181,6 +181,22 @@ describe('Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local d
     expect(transitionProblems('x', [...base, { stage: 'launch', seq: 1 }, { stage: 'launch', seq: 2 }], 'simulation')).toContain('repeated launch, exit or terminal');
     expect(transitionProblems('x', [...base, { stage: 'terminal', seq: 1, status: 'not-applied', launched: false }, { stage: 'reconcile', seq: 2 }], 'simulation')).toContain('records after the terminal');
   });
+  it('abandons only through a signed disposition, keeps every record and still blocks until a verified attempt names it', () => {
+    const j = J(tmp());
+    const a = j.reserve({ decisionId: 'decision-0001', operation: 'A', intent });
+    expect(code(() => j.finish(a.attemptId, 'abandoned', {}, a.token))).toBe('journal-transition');
+    j.append(a.attemptId, 'launch', {}, a.token);
+    j.abandon(a.attemptId, { dispositionId: 'disposition-0001', documentSha256: 'e'.repeat(64), document: 'signed text', observed: {} }, a.token);
+    expect(j.records(a.attemptId).map(r => r.stage)).toEqual(['intent', 'launch', 'disposition', 'terminal']);
+    expect(j.records(a.attemptId)[2].document).toBe('signed text');
+    expect(j.status(a.attemptId).status).toBe('abandoned');
+    expect(j.currentLock()).toBe(null);
+    expect(j.blocking().map(x => x.id)).toEqual([a.attemptId]);
+    expect(code(() => j.reserve({ decisionId: 'decision-0002', operation: 'A', intent }))).toBe('journal-unresolved');
+    const b = j.reserve({ decisionId: 'decision-0003', operation: 'A', resolves: [a.attemptId], intent });
+    verify(j, b.attemptId, b.token);
+    expect(j.blocking()).toEqual([]);
+  });
   it('S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed', () => {
     const base = [{ stage: 'intent', seq: 0, operation: 'A' }, { stage: 'launch', seq: 1 }];
     // Stage 5: the exit record must state a closed gate with zero consumption attempts and admissions.

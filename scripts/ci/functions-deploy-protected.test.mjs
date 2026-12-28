@@ -190,6 +190,8 @@ describe('command line', () => {
     for (const status of ['verified', 'not-applied', 'lock-cleared']) expect(P.exitCode('reconcile', status)).toBe(0);
     for (const status of ['failed', 'unresolved']) expect(P.exitCode('reconcile', status)).toBe(1);
     for (const mode of ['inspect', 'status', 'fleet', 'revoke']) expect(P.exitCode(mode, undefined)).toBe(0);
+    for (const status of ['disposable', 'abandoned']) expect(P.exitCode('dispose', status)).toBe(0);
+    expect(P.exitCode('dispose', 'unresolved')).toBe(1);
   });
   it('takes the credential and toolchain together or not at all', () => {
     const flags = ['--credentials-file', 'c.json', '--toolchain-dir', 'd'];

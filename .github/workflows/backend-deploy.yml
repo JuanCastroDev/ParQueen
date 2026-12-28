@@ -3,7 +3,7 @@ name: Backend deploy (guarded)
 # The protected runner of the Functions deploy guard (docs/FUNCTIONS_SINGLE_DEPLOY.md).
 # Manual only, from main only, behind the production-backend environment and its required reviewer.
 # While PRODUCTION_EXECUTION_ENABLED is false, `execute` is refused; the other modes only read
-# production (reconcile and revoke also write the deploy journal).
+# production (reconcile, dispose and revoke also write the deploy journal).
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
       mode:
         type: choice
         required: true
-        options: [inspect, execute, reconcile, status, fleet, revoke]
+        options: [inspect, execute, reconcile, dispose, status, fleet, revoke]
       operation:
         type: string
         required: false
@@ -36,6 +36,10 @@ on:
         type: boolean
         required: false
       decision_id:
+        type: string
+        required: false
+      disposition:
+        description: 'Name of the signed disposition in the private inbox (dispose; empty to get the report)'
         type: string
         required: false
 
@@ -90,6 +94,7 @@ jobs:
           ATTEMPT: ${{ inputs.attempt }}
           PROCESS_GONE: ${{ inputs.process_gone }}
           DECISION_ID: ${{ inputs.decision_id }}
+          DISPOSITION: ${{ inputs.disposition }}
         run: |
           # Inputs reach the guard as arguments and files, never as script text.
           $arguments = @($env:MODE)
@@ -102,5 +107,6 @@ jobs:
           if ($env:ATTEMPT) { $arguments += '--attempt', $env:ATTEMPT }
           if ($env:PROCESS_GONE -eq 'true') { $arguments += '--process-gone' }
           if ($env:DECISION_ID) { $arguments += '--decision-id', $env:DECISION_ID }
+          if ($env:DISPOSITION) { $arguments += '--disposition', "inbox:$($env:DISPOSITION)" }
           node scripts/ci/functions-single-deploy.mjs @arguments --credentials-file $env:CREDENTIALS --toolchain-dir scripts/ci/deploy-toolchain
           exit $LASTEXITCODE

@@ -3,6 +3,7 @@
 //   node scripts/ci/functions-single-deploy.mjs inspect   --operation A|B|R<n> --plan <path> --plan-pr <n> [--device-proof <file>]
 //   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B|R<n> --plan <path> --plan-pr <n> --decision <file> [--device-proof <file>]
 //   node scripts/ci/functions-single-deploy.mjs reconcile --attempt <id> [--process-gone]
+//   node scripts/ci/functions-single-deploy.mjs dispose   --attempt <id> [--disposition <file>]
 //   node scripts/ci/functions-single-deploy.mjs status
 //   node scripts/ci/functions-single-deploy.mjs fleet
 //   node scripts/ci/functions-single-deploy.mjs revoke --decision-id <uuid>
@@ -10,9 +11,9 @@
 // Any other invocation exits 2. Production `execute` is disabled by policy
 // (PRODUCTION_EXECUTION_ENABLED in functions-deploy-policy.mjs) until founder decisions FD-G1..G5
 // exist, and while it is disabled this module contains NO production launcher: production execute
-// refuses before reading any file or credential. `inspect`, `status`, `fleet` and `reconcile` are
-// read-only towards production (reconcile only appends to the local journal); `revoke` burns a
-// decision in the local journal. Simulation is the only environment that launches anything, and
+// refuses before reading any file or credential. `inspect`, `status`, `fleet`, `reconcile` and `dispose`
+// are read-only towards production (reconcile and dispose only append to the journal); `revoke` burns a
+// decision in the journal. Simulation is the only environment that launches anything, and
 // its argv carries an option the real CLI rejects.
 //
 // Order of trust, every run (docs/FUNCTIONS_SINGLE_DEPLOY.md):
@@ -53,10 +54,10 @@ import {
   sha256, stableJson, treeDigest, verifyLockedInstall, verifyWorkspace,
 } from './functions-deploy-artifact.mjs';
 import * as R from './functions-deploy-release.mjs';
-import { openJournal } from './functions-deploy-journal.mjs';
+import { openJournal, NEEDS_DECISION } from './functions-deploy-journal.mjs';
 import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
 import { gcsStore, mailbox } from './functions-deploy-journal-gcs.mjs';
-import { verifyDecision, verifyDeviceProof, decisionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
+import { verifyDecision, verifyDeviceProof, verifyDisposition, decisionTemplate, dispositionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
 import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
 import { verifyFounderEvidence, loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from './provenance-evidence.mjs';
 import { decisionForPath, pathsFromNameStatus } from './provenance-change-guard.mjs';
@@ -64,7 +65,7 @@ import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-g
 import { SESSION_ENV, BINDING_KEYS } from './functions-deploy-session-guard.mjs';
 
 export { SESSION_ENV };
-export const MODES = Object.freeze(['inspect', 'execute', 'reconcile', 'status', 'fleet', 'revoke']);
+export const MODES = Object.freeze(['inspect', 'execute', 'reconcile', 'dispose', 'status', 'fleet', 'revoke']);
 export const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const DISCOVER_SCRIPT = fileURLToPath(new URL('./functions-deploy-discover.cjs', import.meta.url));
 export const HOOKS = Object.freeze([
@@ -640,7 +641,7 @@ async function assessOperation(op, deps, { before, predecessorReceipt, fleet, ws
 async function assessStage(op, deps, { journal, before, predecessorReceipt, fleet, ws, toolchain, discovered }) {
   // A function this same stage already tried to create (a failed or partial attempt) may exist. The
   // failed attempt still blocks until the new decision names it.
-  const failedBefore = journal.attempts().filter(a => a.operation === op.id && a.status === 'failed');
+  const failedBefore = journal.attempts().filter(a => a.operation === op.id && NEEDS_DECISION.includes(a.status));
   const retrying = failedBefore.length > 0;
   const priorAttempted = failedBefore.flatMap(a => a.intent.created || []);
   const state = R.targetState(op, before, { priorAttempted });
@@ -689,7 +690,7 @@ const journalFor = deps => (deps.openJournal || openJournal)(join(deps.stateDir,
 export async function prepare(input, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof'], 'input-shape');
   const op = P.operation(input.operation);
-  problemsOr('ambient-environment', P.ambientProblems(deps.env).map(k => `${k} is set`));
+  problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true }).map(k => `${k} is set`));
   const toolchain = await deps.toolchain();
   mkdirSync(join(deps.stateDir, 'workspaces'), { recursive: true });
   const cache = cacheGit(deps);
@@ -915,26 +916,35 @@ function buildToImage(snapshot, target, link) {
 // unresolved and blocking (FD-G2 disposition). The affirmative proof that nothing launched is the
 // terminal record `execute` itself writes when it refuses before the launch, while it still owns the
 // attempt; the journal rejects a no-launch `not-applied` from anyone else.
-async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
-  const op = P.operation(intent.operation);
-  const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
+// What the Cloud Functions operations say about one attempt. An operation whose target or time is
+// unknown could be this attempt's: it is ambiguous, never ignored.
+function operationsFor(intent, listed) {
   const since = Date.parse(intent.at) - P.LIMITS.clockSkewMs;
-  let after, listed; let jobsAfter = null;
   const targetNames = intent.targetNames || [intent.targetName];
-  try {
-    after = await deps.live.stableSnapshot(); listed = await deps.live.operations(P.REGION);
-    if (op.release) jobsAfter = await deps.live.schedules();
-  } catch (e) {
-    return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'after-state or operations unavailable: run reconcile');
-  }
-  // An operation whose target or time is unknown could be this attempt's: it is ambiguous, never ignored.
   const created = o => Date.parse(o.createTime);
   const timeKnown = o => Number.isFinite(created(o));
   const targetUnknown = o => o.target === null || o.target === undefined;
   const mayBeOurs = o => targetUnknown(o) || targetNames.includes(o.target);
   const ambiguous = listed.filter(o => mayBeOurs(o) && (!timeKnown(o) || (targetUnknown(o) && created(o) >= since)));
   const ops = listed.filter(o => targetNames.includes(o.target) && timeKnown(o) && created(o) >= since);
-  const pending = ops.filter(o => !o.done);
+  return { ops, ambiguous, pending: ops.filter(o => !o.done) };
+}
+// Positive proof that nothing was submitted: an exit record stating the gate closed unopened.
+const gateStayedClosed = (launch) => {
+  const ex = launch.exitRecord;
+  return !launch.sessionConsumed && !launch.hookConsumed && ex?.gateClosed === true && ex.hookConsumed === false && ex.admissions === 0 && ex.consumeAttempts === 0;
+};
+async function outcome(deps, journal, attemptId, token, intent, launch, { resolvedBy = null } = {}) {
+  const op = P.operation(intent.operation);
+  const unresolved = (stage, body, reason) => { journal.append(attemptId, stage, body, token); return { status: 'unresolved', attemptId, reason }; };
+  let after, listed; let jobsAfter = null;
+  try {
+    after = await deps.live.stableSnapshot(); listed = await deps.live.operations(P.REGION);
+    if (op.release) jobsAfter = await deps.live.schedules();
+  } catch (e) {
+    return unresolved('after-unavailable', { reason: String(e.code || e.message) }, 'after-state or operations unavailable: run reconcile');
+  }
+  const { ops, ambiguous, pending } = operationsFor(intent, listed);
   if (pending.length) return unresolved('pending-operation', { operations: pending.map(o => o.name) }, 'a Cloud Functions operation on the target is still running: run reconcile later');
   if (ambiguous.length) return unresolved('ambiguous-operation', { operations: ambiguous.map(o => o.name) }, 'an operation without a target or time could be this attempt: run reconcile when the provider names it');
   const r = { after, ops };
@@ -1038,7 +1048,7 @@ export async function execute(input, deps) {
   const { decision: decisionText, ...prepInput } = input;
   const c = await prepare(prepInput, deps);
   const decision = verifyDecision(decisionText, { anchor: c.deployAnchor, environment: deps.environment, now: c.main.now, expected: c.expected });
-  for (const id of decision.resolves) if (c.journal.status(id).status !== 'failed') refuse('decision-resolves', `${id} is not a failed attempt`);
+  for (const id of decision.resolves) if (!NEEDS_DECISION.includes(c.journal.status(id).status)) refuse('decision-resolves', `${id} is not a failed or abandoned attempt`);
 
   const intent = {
     decisionSha256: decision.sha256, holdExceptionId: decision.holdException.id, expected: c.expected, predictedHash: c.predictedHash,
@@ -1146,13 +1156,66 @@ export async function reconcile(input, deps) {
   // same outcome rules on what the journal and production show now.
   // A missing exit record is never replaced by --process-gone: only the exit record states what the
   // gate did (S4-01, Stage 5).
-  const launch = {
-    launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone: input.processGone === true, exitRecord: exitRec || null,
+  return outcome(deps, journal, input.attempt, token, intent, launchFrom(recs, input.processGone === true), { resolvedBy: 'reconcile' });
+}
+// What the journal says about an attempt's launch.
+function launchFrom(recs, processGone) {
+  const launchRec = recs.find(r => r.stage === 'launch'); const exitRec = recs.find(r => r.stage === 'exit');
+  return {
+    launched: Boolean(launchRec), exited: Boolean(exitRec?.exited), processGone, exitRecord: exitRec || null,
     code: exitRec ? exitRec.code : null, hookConsumed: exitRec ? exitRec.hookConsumed === true : false,
     sessionConsumed: recs.some(r => r.stage === 'session-consumed'),
     timedOut: exitRec?.timedOut === true, signal: exitRec?.signal ?? null, error: exitRec?.error ?? (exitRec ? null : 'no exit record'),
   };
-  return outcome(deps, journal, input.attempt, token, intent, launch, { resolvedBy: 'reconcile' });
+}
+
+// ── Disposition (FD-G2) ──────────────────────────────────────────────────────────────────────────
+// Closes an attempt that reconcile can never decide, as `abandoned`. It launches nothing and changes
+// nothing in production. It refuses while reconcile could still decide, while any operation that
+// could be the attempt's is running or unattributable, and before the quiet window has passed.
+// Without a signed disposition it only reports what the founder would sign.
+export async function dispose(input, deps) {
+  exactKeys(input, ['attempt', 'disposition'], 'input-shape');
+  const journal = journalFor(deps);
+  const st = journal.status(input.attempt);
+  if (st.terminal) refuse('disposition-closed', `${st.id} is already ${st.status}`);
+  const recs = journal.records(input.attempt);
+  const intent = recs[0];
+  mkdirSync(deps.stateDir, { recursive: true });
+  const cache = cacheGit(deps);
+  const main = await trustedMain(deps, cache);
+  verifyController(deps, cache, main);
+  problemsOr('main-rules', await mainRuleProblems(deps));
+  const deployAnchor = deployAnchorFor(deps, cache, main, anchorFor(deps, cache, main));
+
+  const activity = recs.filter(r => ['intent', 'launch', 'session-consumed', 'exit'].includes(r.stage)).map(r => Date.parse(r.at));
+  const quietUntil = Math.max(...activity) + P.LIMITS.dispositionQuietMs;
+  if (!(main.now >= quietUntil)) refuse('disposition-too-soon', `not before ${new Date(quietUntil).toISOString()}`);
+
+  let after, listed;
+  try { after = await deps.live.stableSnapshot(); listed = await deps.live.operations(P.REGION); }
+  catch (e) { refuse('disposition-unobservable', String(e.code || e.message)); }
+  const { ops, ambiguous, pending } = operationsFor(intent, listed);
+  if (pending.length) refuse('disposition-operation-running', pending.map(o => o.name).join(', '));
+  if (ambiguous.length) refuse('disposition-operation-ambiguous', ambiguous.map(o => o.name).join(', '));
+  const launch = launchFrom(recs, true);
+  // With a launch record, a visible result or a proof of no submission lets reconcile decide.
+  if (launch.launched && (after.sha256 !== intent.beforeSha256 || ops.length || gateStayedClosed(launch))) {
+    refuse('disposition-not-needed', `run reconcile --attempt ${st.id}`);
+  }
+
+  const expected = {
+    attempt: { id: st.id, operation: st.operation, intentSha256: digestOf(intent), recordsSha256: digestOf(recs[recs.length - 1]) },
+    observed: { beforeSha256: intent.beforeSha256, afterSha256: after.sha256, operationsOnTarget: ops.map(o => o.name).sort(),
+      launchRecord: launch.launched, exitRecord: Boolean(launch.exitRecord) },
+  };
+  if (input.disposition === null) {
+    return { mode: 'dispose', status: 'disposable', attemptId: st.id, environment: deps.environment, ...expected,
+      dispositionTemplate: dispositionTemplate(expected, { environment: deps.environment, dispositionId: '<uuid v4>', issuedAt: '<ISO time>', expiresAt: '<ISO time, at most 2 h later>' }) };
+  }
+  const signed = verifyDisposition(input.disposition, { anchor: deployAnchor, environment: deps.environment, now: main.now, expected });
+  journal.abandon(st.id, { dispositionId: signed.dispositionId, documentSha256: signed.sha256, document: String(input.disposition), observed: expected.observed }, journal.tokenOf(st.id));
+  return { status: 'abandoned', attemptId: st.id };
 }
 export function status(deps) {
   const journal = journalFor(deps);
@@ -1207,6 +1270,7 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
   let shared = null;
   const store = hosted ? gcsStore({ credentialsFile, env }) : null;
   return Object.freeze({
+    hosted,
     ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, store })), mailbox: mailbox(store) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),
     toolchain: async ({ recheck = false } = {}) => { if (recheck) toolchain = verifyToolchain({ toolsDir }); return toolchain; },
@@ -1235,12 +1299,12 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
 }
 
 // ── Command line ──────────────────────────────────────────────────────────────────────────────────
-export const USAGE = 'usage: node scripts/ci/functions-single-deploy.mjs inspect|execute|reconcile|status|fleet|revoke [flags] (docs/FUNCTIONS_SINGLE_DEPLOY.md)';
+export const USAGE = 'usage: node scripts/ci/functions-single-deploy.mjs inspect|execute|reconcile|dispose|status|fleet|revoke [flags] (docs/FUNCTIONS_SINGLE_DEPLOY.md)';
 export function parseArgs(argv) {
   const [mode, ...rest] = argv;
   if (!MODES.includes(mode)) return null;
   const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt',
-    '--decision-id': 'decisionId', '--credentials-file': 'credentialsFile', '--toolchain-dir': 'toolsDir' };
+    '--disposition': 'disposition', '--decision-id': 'decisionId', '--credentials-file': 'credentialsFile', '--toolchain-dir': 'toolsDir' };
   const out = {};
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--process-gone') { if (out.processGone) return null; out.processGone = true; continue; }
@@ -1250,7 +1314,7 @@ export function parseArgs(argv) {
   }
   const want = {
     inspect: [['operation', 'plan', 'planPr'], ['deviceProof']], execute: [['operation', 'plan', 'planPr', 'decision'], ['deviceProof']],
-    reconcile: [['attempt'], ['processGone']], status: [[], []], fleet: [[], []], revoke: [['decisionId'], []],
+    reconcile: [['attempt'], ['processGone']], dispose: [['attempt'], ['disposition']], status: [[], []], fleet: [[], []], revoke: [['decisionId'], []],
   }[mode];
   // The protected runner names both its credential and its toolchain, or neither.
   const protectedRun = ['credentialsFile', 'toolsDir'];
@@ -1290,6 +1354,7 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
     if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof) }, deps);
     else if (a.mode === 'execute') result = await execute({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof), decision: text(a.decision) }, deps);
     else if (a.mode === 'reconcile') result = await reconcile({ attempt: a.attempt, processGone: a.processGone === true }, deps);
+    else if (a.mode === 'dispose') result = await dispose({ attempt: a.attempt, disposition: text(a.disposition) }, deps);
     else if (a.mode === 'revoke') result = revoke({ decisionId: a.decisionId }, deps);
     else if (a.mode === 'fleet') result = await fleet(deps);
     else result = status(deps);

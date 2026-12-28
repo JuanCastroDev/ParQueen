@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createDeployKey, signDocument, decisionFromInspect, outsideRepositories, summary } from './functions-deploy-sign.mjs';
-import { verifyDecision, verifyDeviceProof, decisionTemplate, loadDeployAnchor, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
+import { createDeployKey, signDocument, decisionFromInspect, dispositionFromReport, outsideRepositories, summary } from './functions-deploy-sign.mjs';
+import { verifyDecision, verifyDeviceProof, verifyDisposition, decisionTemplate, loadDeployAnchor, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
 import { makeKey, makeAnchor, signDeviceProof } from './functions-deploy-fixtures.mjs';
 
 const TOOL = resolve(fileURLToPath(new URL('./functions-deploy-sign.mjs', import.meta.url)));
@@ -56,6 +56,21 @@ describe('deploy signing tool', () => {
     for (const id of ['20261227T130000-A-ba9876543210', 'another-attempt']) {
       expect(code(() => decisionFromInspect(blocked, { now, resolves: [id] }))).toBe('sign-resolves');
     }
+  });
+  it('lets a decision name an abandoned attempt', () => {
+    const id = '20261227T120000-A-0123456789ab';
+    expect(decisionFromInspect({ ...report, blocking: [`${id} abandoned`] }, { now, resolves: [id] }).resolves).toEqual([id]);
+  });
+  it('builds a disposition from a dispose report, with its own statement and a warning when production changed', () => {
+    const attempt = { id: '20261227T120000-A-0123456789ab', operation: 'A', intentSha256: h('6'), recordsSha256: h('7') };
+    const observed = { beforeSha256: h('8'), afterSha256: h('9'), operationsOnTarget: [], launchRecord: false, exitRecord: false };
+    const disposable = { attempt, observed, dispositionTemplate: { schema: 'parqueen-founder-attempt-disposition/v1', environment: 'production', statement: 'from the report' } };
+    const payload = dispositionFromReport(disposable, { now });
+    expect(payload.statement.startsWith(`ABANDON attempt ${attempt.id} `)).toBe(true);
+    expect(summary(payload).join('\n')).toContain('production HAS CHANGED since the attempt');
+    const text = signDocument(payload, { privatePem: made.privatePem, passphrase, anchor });
+    expect(verifyDisposition(text, { anchor, environment: 'production', now, expected: { attempt, observed } }).attempt).toEqual(attempt);
+    expect(code(() => dispositionFromReport(report, { now }))).toBe('sign-payload');
   });
   it('signs a device proof payload', () => {
     const { payload } = signDeviceProof(makeKey(), { now, environment: 'production' });

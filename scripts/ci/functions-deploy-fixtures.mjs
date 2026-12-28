@@ -478,9 +478,11 @@ export function storedZip(entries) {
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...locals, cd, end]);
 }
-export function oracleLabel(functionsDir, env, secretVersions = {}) {
+// The Firebase CLI's deployment label, which is SHA-1 by the CLI's own definition. `pinned` maps each
+// bound secret's name to its version number: no secret value ever reaches this.
+export function oracleLabel(functionsDir, env, pinned = {}) {
   const sourceHash = sha1(walkUpload(functionsDir).map(([, b]) => sha1(b)).sort().join(''));
-  return sha1(sourceHash + sha1(JSON.stringify(env)) + sha1(JSON.stringify(secretVersions)));
+  return sha1(sourceHash + sha1(JSON.stringify(env)) + sha1(JSON.stringify(pinned)));
 }
 export function parseDotenv(text) {
   const out = {};

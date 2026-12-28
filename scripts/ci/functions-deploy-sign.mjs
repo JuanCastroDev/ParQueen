@@ -2,8 +2,8 @@
 // terminal, outside CI and outside any coding agent. The guard never imports it.
 //
 //   node scripts/ci/functions-deploy-sign.mjs keygen <new private key file>
-//   node scripts/ci/functions-deploy-sign.mjs sign <inspect report or device proof payload> <output file>
-//                                              [--resolves <failed attempt id>[,<id>]]
+//   node scripts/ci/functions-deploy-sign.mjs sign <inspect report, dispose report or device proof payload> <output file>
+//                                              [--resolves <failed or abandoned attempt id>[,<id>]]
 //
 // The private key is written encrypted with a passphrase, outside every repository. Only the public
 // half is printed, to be committed to functions-deploy-trust-anchor.json in a reviewed pull request.
@@ -14,7 +14,8 @@ import { createInterface } from 'node:readline';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { parseStrictJson, loadTrustAnchor } from './provenance-evidence.mjs';
-import { signedBytes, verifyDecision, verifyDeviceProof, loadDeployAnchor, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA } from './functions-deploy-authority.mjs';
+import { signedBytes, verifyDecision, verifyDeviceProof, verifyDisposition, dispositionTemplate, loadDeployAnchor,
+  DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, DISPOSITION_SCHEMA } from './functions-deploy-authority.mjs';
 import { LIMITS, DEPLOY_ANCHOR_PATH, TRUST_ANCHOR_PATH } from './functions-deploy-policy.mjs';
 
 export class SignError extends Error {
@@ -49,7 +50,7 @@ export function signDocument(payload, { privatePem, passphrase, anchor }) {
   const entry = anchor.keys.find(k => k.status === 'active' && createPublicKey(k.publicKey).export({ type: 'spki', format: 'der' }).equals(own));
   if (!entry) fail('sign-key', 'this key is not an active key of the deploy trust anchor');
   const schema = payload.schema;
-  if (schema !== DECISION_SCHEMA && schema !== DEVICE_PROOF_SCHEMA) fail('sign-payload', 'not a deployment decision or device proof');
+  if (![DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, DISPOSITION_SCHEMA].includes(schema)) fail('sign-payload', 'not a deployment decision, disposition or device proof');
   return JSON.stringify({ schema, keyId: entry.id, payload, signature: sign(null, signedBytes(schema, payload), key).toString('base64') });
 }
 
@@ -58,18 +59,34 @@ export function signDocument(payload, { privatePem, passphrase, anchor }) {
 export function decisionFromInspect(report, { now, resolves = [] }) {
   const t = report?.decisionTemplate;
   if (!t || t.schema !== DECISION_SCHEMA || !report.expected) fail('sign-payload', 'not an inspect report');
-  for (const id of resolves) if (!failedAttempts(report).includes(id)) fail('sign-resolves', `${id} is not a failed attempt in this report`);
+  for (const id of resolves) if (!namableAttempts(report).includes(id)) fail('sign-resolves', `${id} is not a failed or abandoned attempt in this report`);
   const issuedAt = new Date(now).toISOString(); const expiresAt = new Date(now + LIMITS.decisionLifetimeMs).toISOString();
   return { ...t, decisionId: randomUUID(), issuedAt, notBefore: issuedAt, expiresAt, resolves: [...new Set(resolves)],
     holdException: { id: `HOLD-EX-${t.operation}-${issuedAt.slice(0, 10).replace(/-/g, '')}`, operation: t.operation, function: t.function,
       statement: `Founder lifts backend HOLD for ${t.function} only, for this one operation.`, expiresAt } };
 }
 
-const failedAttempts = report => (report.blocking || []).filter(b => b.endsWith(' failed')).map(b => b.split(' ')[0]);
+const namableAttempts = report => (report.blocking || []).filter(b => / (failed|abandoned)$/.test(b)).map(b => b.split(' ')[0]);
+
+// The disposition for one dispose report: fresh id and the longest allowed window. The statement is
+// built here, never taken from the report.
+export function dispositionFromReport(report, { now }) {
+  if (report?.dispositionTemplate?.schema !== DISPOSITION_SCHEMA || !report.attempt || !report.observed) fail('sign-payload', 'not a dispose report');
+  return dispositionTemplate({ attempt: report.attempt, observed: report.observed }, {
+    environment: report.dispositionTemplate.environment, dispositionId: randomUUID(),
+    issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + LIMITS.decisionLifetimeMs).toISOString() });
+}
 
 export function summary(payload) {
   if (payload.schema === DEVICE_PROOF_SCHEMA) {
     return [`device proof for ${payload.app?.bundleId} build ${payload.app?.build} on ${payload.device?.model}`, `observed ${payload.observedAt}, expires ${payload.expiresAt}`];
+  }
+  if (payload.schema === DISPOSITION_SCHEMA) {
+    const o = payload.observed;
+    return [`abandon attempt ${payload.attempt.id} (operation ${payload.attempt.operation}) in ${payload.environment}`,
+      `production ${o.afterSha256 === o.beforeSha256 ? 'is unchanged since the attempt' : 'HAS CHANGED since the attempt: check the functions before signing'}`,
+      `operations on the target since then: ${o.operationsOnTarget.length ? o.operationsOnTarget.join(', ') : 'none'}`,
+      `launch record: ${o.launchRecord ? 'yes' : 'no'}; exit record: ${o.exitRecord ? 'yes' : 'no'}`, `valid until ${payload.expiresAt}`, payload.statement];
   }
   return [`operation ${payload.operation} in ${payload.environment}`, `functions: ${payload.function}`, `main commit ${payload.main?.commit}`,
     `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement,
@@ -116,24 +133,28 @@ async function main([mode, first, second, ...rest]) {
       const anchor = anchors();
       if (!anchor.keys.some(k => k.status === 'active')) fail('sign-key', 'the deploy trust anchor has no active key yet');
       const input = parseStrictJson(readFileSync(first, 'utf8'));
-      const payload = input.schema === DEVICE_PROOF_SCHEMA ? input : decisionFromInspect(input, { now: Date.now(), resolves });
+      const disposing = Boolean(input.dispositionTemplate);
+      if (disposing && resolves.length) fail('usage', '--resolves belongs to a deployment decision');
+      const payload = input.schema === DEVICE_PROOF_SCHEMA ? input
+        : disposing ? dispositionFromReport(input, { now: Date.now() }) : decisionFromInspect(input, { now: Date.now(), resolves });
       console.log(summary(payload).join('\n'));
-      if (input.schema !== DEVICE_PROOF_SCHEMA) {
-        for (const id of failedAttempts(input).filter(i => !resolves.includes(i))) console.log(`NOTE: failed attempt ${id} blocks until a decision names it: add --resolves ${id}`);
+      if (payload.schema === DECISION_SCHEMA) {
+        for (const id of namableAttempts(input).filter(i => !resolves.includes(i))) console.log(`NOTE: attempt ${id} blocks until a decision names it: add --resolves ${id}`);
       }
-      const phrase = payload.schema === DEVICE_PROOF_SCHEMA ? 'SIGN PROOF' : `LIFT HOLD ${payload.operation}`;
+      const phrase = payload.schema === DEVICE_PROOF_SCHEMA ? 'SIGN PROOF' : disposing ? 'ABANDON ATTEMPT' : `LIFT HOLD ${payload.operation}`;
       if (await t.ask(`Type ${phrase} to sign: `) !== phrase) fail('sign-declined');
       const keyFile = await t.ask('Deploy key file path: ');
       const passphrase = await t.ask('Passphrase (hidden): ', true);
       const text = signDocument(payload, { privatePem: readFileSync(outsideRepositories(keyFile.replace(/^"|"$/g, '')), 'utf8'), passphrase, anchor });
       // The guard's own verifier must accept it before it is written.
       if (payload.schema === DEVICE_PROOF_SCHEMA) verifyDeviceProof(text, { anchor, environment: payload.environment, now: Date.now() });
+      else if (disposing) verifyDisposition(text, { anchor, environment: payload.environment, now: Date.now(), expected: { attempt: input.attempt, observed: input.observed } });
       else verifyDecision(text, { anchor, environment: payload.environment, now: Date.now(), expected: input.expected });
       writeFileSync(out, text, { flag: 'wx' });
       console.log(`Signed and verified: ${out}`);
       return;
     }
-    fail('usage', 'keygen <new private key file> | sign <inspect report or proof payload> <output file> [--resolves <id>[,<id>]]');
+    fail('usage', 'keygen <new private key file> | sign <inspect report, dispose report or proof payload> <output file> [--resolves <id>[,<id>]]');
   } finally { t.close(); }
 }
 

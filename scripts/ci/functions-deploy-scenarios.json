@@ -203,6 +203,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > abandons only through a signed disposition, keeps every record and still blocks until a verified attempt names it"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > clears only a lock whose attempt never wrote an intent or is already terminal, and revokes a decision before use"
     },
     {
@@ -519,7 +523,15 @@
     },
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > builds a disposition from a dispose report, with its own statement and a warning when production changed"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
       "title": "deploy signing tool > keeps keys out of repositories and refuses to run unattended"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > lets a decision name an abandoned attempt"
     },
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",
@@ -580,6 +592,34 @@
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
       "title": "T05 founder authority at the runner > refuses when the decision expires between preparation and dispatch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > a crash before the launch: not before the quiet window, then only with a signature, and it still blocks until a decision names it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > a revoked disposition id cannot be used"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > accepts only a current founder signature over exactly this history and this observation, once"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > production changed with no launch record: the signature must cover the state actually observed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > refuses whenever reconcile can still decide the attempt, or an operation may still be running"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > the command line reports, then applies; neither launches, and a report is a green run"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > the gate opened and no result ever surfaced: disposable after the window"
     },
     {
       "file": "scripts/ci/functions-single-deploy.evidence.e2e.mjs",
@@ -760,6 +800,14 @@
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
       "title": "the protected runner keeps documents and results out of its public log > reads signed documents by name from the inbox and logs only the outcome and the report name"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > runs on a hosted runner, which always sets GITHUB_API_URL, and nowhere else with it set"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > abandons an attempt in one commit, and leaves it unresolved if the store does not accept it"
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",

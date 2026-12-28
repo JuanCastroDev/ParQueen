@@ -200,6 +200,23 @@ describe('the runner on the shared journal', () => {
     expect(s.cloud.state.mutations).toBe(0);
     expect(machine(url).attempts().map(a => a.status)).toEqual(['not-applied']);
   });
+  it('abandons an attempt in one commit, and leaves it unresolved if the store does not accept it', () => {
+    const store = remote(); const first = machine(store);
+    const { attemptId, token } = reserve(first);
+    const doc = { dispositionId: 'disposition-0001', documentSha256: 'c'.repeat(64), document: '{}', observed: {} };
+    store.refuse = 'abandoned';
+    expect(code(() => first.abandon(attemptId, doc, token))).toBe('journal-publish');
+    expect(first.status(attemptId).status).toBe('unresolved');
+    expect(machine(store).status(attemptId).status).toBe('unresolved');
+    store.refuse = null;
+    const commits = store.list('journal/').length;
+    first.abandon(attemptId, doc, token);
+    expect(store.list('journal/').length).toBe(commits + 1);
+    const other = machine(store);
+    expect(other.status(attemptId).status).toBe('abandoned');
+    expect(other.currentLock()).toBeNull();
+    expect(other.blocking().map(a => a.id)).toEqual([attemptId]);
+  });
   it('refuses a production execute on a machine-local journal even if execution were enabled', () => {
     const src = readFileSync(join(R.REPO_ROOT, 'scripts/ci/functions-single-deploy.mjs'), 'utf8');
     expect(src).toContain("deps.environment === 'production' && typeof deps.openJournal !== 'function'");
@@ -236,6 +253,17 @@ describe('the protected runner keeps documents and results out of its public log
     expect(Object.keys(JSON.parse(s.lines[1])).sort()).toEqual(['attemptId', 'mode', 'report', 'status']);
     expect(reportOf(s, s.lines[1]).receipt).toBeTruthy();
     for (const line of s.lines) expect(line).not.toMatch(/[0-9a-f]{40}|sha256|GEMINI|serviceAccount/i);
+  });
+  it('runs on a hosted runner, which always sets GITHUB_API_URL, and nowhere else with it set', async () => {
+    const s = hosted();
+    const argv = ['inspect', ...flags, '--plan', repo.planA];
+    Object.assign(s.deps, { env: { GITHUB_API_URL: 'https://api.github.com' } });
+    expect(await s.run(argv)).toBe(1);
+    expect(s.lines.at(-1)).toContain('REFUSED ambient-environment');
+    Object.assign(s.deps, { hosted: true });
+    expect(await s.run(argv)).toBe(0);
+    Object.assign(s.deps, { env: { GITHUB_API_URL: 'https://example.test' } });
+    expect(await s.run(argv)).toBe(1);
   });
   it('logs only the code of a refusal and keeps the detail in the store', async () => {
     const s = hosted();

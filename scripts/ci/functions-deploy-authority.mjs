@@ -18,6 +18,8 @@ export const DECISION_SCHEMA = 'parqueen-founder-deploy-decision/v1';
 export const DEVICE_PROOF_SCHEMA = 'parqueen-founder-device-proof/v1';
 export const DECISION_PURPOSE = 'functions-deploy-go';
 export const DEVICE_PROOF_PURPOSE = 'ios-app-check-physical-proof';
+export const DISPOSITION_SCHEMA = 'parqueen-founder-attempt-disposition/v1';
+export const DISPOSITION_PURPOSE = 'functions-deploy-abandon-attempt';
 export const AUDIENCE = 'parqueen-functions-single-deploy';
 export const DEPLOY_ANCHOR_SCHEMA = 'parqueen-deploy-trust-anchor/v1';
 export const DEPLOY_ANCHOR_PURPOSE = 'functions-deploy';
@@ -157,6 +159,41 @@ export function verifyDeviceProof(text, { anchor, environment, now }) {
   if (p.appCheck.provider !== 'app-attest' || p.appCheck.result !== 'valid-token-accepted' || p.appCheck.callable !== 'sendMessage') fail('proof-app-check');
   if (typeof p.observationSha256 !== 'string' || !H64.test(p.observationSha256)) fail('proof-field', 'observationSha256');
   return Object.freeze({ ...p, sha256: docSha256 });
+}
+
+// FD-G2: the founder closes one attempt whose outcome can never be established. It authorizes no
+// deployment. `expected` is what the runner observed in this run: the exact journal history and the
+// exact production state, so a signature over an older picture is refused.
+const DISPOSITION_FIELDS = ['schema', 'purpose', 'audience', 'environment', 'dispositionId', 'issuedAt', 'notBefore', 'expiresAt',
+  'repository', 'project', 'region', 'attempt', 'observed', 'statement'];
+export function verifyDisposition(text, { anchor, environment, now, expected }) {
+  const { payload: p, sha256: docSha256 } = verifyEnvelope(text, { schema: DISPOSITION_SCHEMA, anchor });
+  exact(p, DISPOSITION_FIELDS, 'disposition');
+  if (p.schema !== DISPOSITION_SCHEMA || p.purpose !== DISPOSITION_PURPOSE || p.audience !== AUDIENCE) fail('authority-purpose');
+  if (p.environment !== environment) fail('authority-environment', `${p.environment} != ${environment}`);
+  if (typeof p.dispositionId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p.dispositionId)) fail('authority-decision-id');
+  const issued = time(p.issuedAt, 'issuedAt'); const nb = time(p.notBefore, 'notBefore'); const exp = time(p.expiresAt, 'expiresAt');
+  if (!(issued <= nb && nb < exp) || exp - issued > LIMITS.decisionLifetimeMs) fail('authority-window');
+  if (issued > now + LIMITS.clockSkewMs) fail('authority-future');
+  if (now + LIMITS.clockSkewMs < nb) fail('authority-not-yet-valid');
+  if (now >= exp) fail('authority-expired');
+  if (p.repository !== REPOSITORY) fail('authority-repository');
+  exact(p.project, ['id', 'number'], 'project');
+  if (p.project.id !== PROJECT.id || p.project.number !== PROJECT.number || p.region !== REGION) fail('authority-scope');
+  for (const field of ['attempt', 'observed']) {
+    if (!p[field] || canonicalize(p[field]) !== canonicalize(expected[field])) fail('authority-binding', field);
+  }
+  const stmt = typeof p.statement === 'string' ? p.statement : '';
+  if (stmt.length < 40 || stmt !== stmt.trim() || !stmt.startsWith('ABANDON ') || !stmt.includes(expected.attempt.id)) fail('authority-statement');
+  return Object.freeze({ ...p, sha256: docSha256 });
+}
+
+export function dispositionTemplate({ attempt, observed }, { environment, dispositionId, issuedAt, expiresAt }) {
+  return {
+    schema: DISPOSITION_SCHEMA, purpose: DISPOSITION_PURPOSE, audience: AUDIENCE, environment, dispositionId,
+    issuedAt, notBefore: issuedAt, expiresAt, repository: REPOSITORY, project: { ...PROJECT }, region: REGION, attempt, observed,
+    statement: `ABANDON attempt ${attempt.id} with an unknown outcome. I attest that its runner and every firebase process have ended. This deploys nothing.`,
+  };
 }
 
 // The unsigned decision payload the founder reviews and signs (functions-deploy-sign.mjs).

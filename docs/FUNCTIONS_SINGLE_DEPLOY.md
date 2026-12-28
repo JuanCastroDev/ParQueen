@@ -73,7 +73,7 @@ the stages inside that window, or publish a new attestation for the same head fi
 
 | File | Role |
 |---|---|
-| `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `status`, `fleet`, `revoke`. A bare or invalid invocation prints usage and exits 2. Production `execute` refuses before reading any file or credential. |
+| `scripts/ci/functions-single-deploy.mjs` | The only entry point. Modes: `inspect`, `execute`, `reconcile`, `dispose`, `status`, `fleet`, `revoke`. A bare or invalid invocation prints usage and exits 2. Production `execute` refuses before reading any file or credential. |
 | `scripts/ci/functions-deploy-release.mjs`, `.json` | Release stages: the reviewed list and the multi-function before and after checks. |
 | `scripts/ci/functions-deploy-fleet.json` | The reviewed fleet baseline: every Cloud Function and every Cloud Run service, in every region, by canonical name. Read from verified main. |
 | `scripts/ci/functions-deploy-policy.mjs` | The reviewed A/B policy: project and number, region, denied hashes and revisions, source invariants, runtime, required tests, toolchain digests, environment allowlist and refused variables, and limits. |
@@ -110,12 +110,12 @@ unchanged and names neither function; policy tests keep both that way.
    - An operation on the target still running, an operation listed without a target or time (it could be this attempt), or a read that cannot complete: `unresolved` (blocks; run `reconcile` later).
    - No change, but an operation ran on the target: `failed`.
    - No change and no operation, and an **exit record** (written only after the gate's server closed) states that the gate closed having seen **zero** consumption attempts and admitted nothing, with no `session-consumed` record: `not-applied`, with that no-write evidence journalled. A launch without such an exit record (a crash, a lost, quarantined or truncated record) is never `not-applied`, with or without `--process-gone`: a missing record is no proof (Stage 5). The journal itself rejects `not-applied` after `session-consumed` or without that exit record, and an exit record that says the gate admitted the CLI without a `session-consumed` record before it.
-   - No **launch record** when `reconcile` runs: always `unresolved`, whatever production shows and with or without `--process-gone` (S6-R1). The launch record itself may be what was lost, so its absence is no proof that nothing launched. A refusal before the launch is `not-applied` only because `execute` records it itself, as the attempt's terminal, while it still owns the attempt; the journal rejects a `not-applied` without a launch record that a reconcile concluded. A crash between the reservation and the launch therefore stays blocked until the FD-G2 disposition, even when nothing was launched.
-   - No change and no operation after the gate opened: `unresolved`, whatever the exit code and however long ago. It blocks and is never relaunched; only a correlated outcome (production changes, or a finished operation on the target appears) ends it, by `reconcile`. An attempt that never surfaces anything stays blocked until an authoritative reconciliation outside this runner (FD-G2).
+   - No **launch record** when `reconcile` runs: always `unresolved`, whatever production shows and with or without `--process-gone` (S6-R1). The launch record itself may be what was lost, so its absence is no proof that nothing launched. A refusal before the launch is `not-applied` only because `execute` records it itself, as the attempt's terminal, while it still owns the attempt; the journal rejects a `not-applied` without a launch record that a reconcile concluded. A crash between the reservation and the launch therefore stays blocked until the founder abandons it (`dispose`, below), even when nothing was launched.
+   - No change and no operation after the gate opened: `unresolved`, whatever the exit code and however long ago. It blocks and is never relaunched; only a correlated outcome (production changes, or a finished operation on the target appears) ends it, by `reconcile`. An attempt that never surfaces anything stays blocked until the founder abandons it (`dispose`, below).
    - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
-   - Anything else: `failed`. A failed attempt blocks the next operation until a later founder decision names it in `resolves`: sign that decision with `functions-deploy-sign.mjs sign <report> <output> --resolves <attempt id>`. The confirmation screen lists what it resolves.
+   - Anything else: `failed`. A failed (or abandoned) attempt blocks the next operation until a later founder decision names it in `resolves`: sign that decision with `functions-deploy-sign.mjs sign <report> <output> --resolves <attempt id>`. The confirmation screen lists what it resolves.
    - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
-5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the runner and the CLI are no longer running) is required before reconcile reads anything; it never replaces the exit record, so such an attempt ends only with a correlated outcome, or stays unresolved until the FD-G2 disposition. Reconcile never synthesizes an exit and applies the same outcome rules.
+5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the runner and the CLI are no longer running) is required before reconcile reads anything; it never replaces the exit record, so such an attempt ends only with a correlated outcome, or stays unresolved until the founder abandons it. Reconcile never synthesizes an exit and applies the same outcome rules.
 
 `status` prints the journal: attempts in sequence, what blocks, the lock holder and the ledger head (for external anchoring).
 `fleet` prints the observed fleet in baseline form, read-only, for a separately reviewed baseline-update PR.
@@ -123,10 +123,28 @@ unchanged and names neither function; policy tests keep both that way.
 otherwise this machine's). On the protected runner it waits for a run that is already in progress.
 The protected run is green only when the requested work succeeded: an `execute` that ends `not-applied` is a failed run.
 
-**No disposition procedure exists yet (open, FD-G2).** An attempt that stays `unresolved` (a crash between the reservation and
-the launch, or an exit record that never arrived with production unchanged) blocks every later deployment, and nothing in the
-guard can close it. Today the only way out is a new journal bucket named in `functions-deploy-policy.mjs` through a reviewed,
-founder-signed pull request, which also drops the earlier receipts. Decide this before the first production operation.
+### Abandoning an attempt that can never be resolved (FD-G2)
+
+`reconcile` cannot decide an attempt that crashed before the launch, or whose exit record never arrived while production
+shows nothing. `dispose` closes such an attempt as `abandoned`. It launches nothing, changes nothing in production and
+never calls the attempt `verified` or `not-applied`.
+
+1. Try `reconcile` first. Confirm that the workflow run of the attempt has ended.
+2. `dispose --attempt <id>` reports what would be signed: the exact journal history, whether production changed, and the
+   operations on the target. It writes nothing. It refuses:
+   - before 24 hours (`LIMITS.dispositionQuietMs`) after the attempt's last intent, launch, gate or exit record;
+   - while an operation that could be the attempt's is running or has no target or time, or while production cannot be read;
+   - when `reconcile` can still decide the attempt (a launch record with a changed fleet, a finished operation, or proof
+     that the gate stayed closed).
+3. Sign the report with the deploy key: `functions-deploy-sign.mjs sign <report> <output>`, then type `ABANDON ATTEMPT`.
+   If the screen says production HAS CHANGED, check the functions first.
+4. `dispose --attempt <id> --disposition <file>` verifies the signature against the current history and observation (a
+   signature over an older picture is refused), keeps the signed document in the journal and closes the attempt. On the
+   protected runner, upload the file to the private inbox and give its name as the `disposition` input.
+5. The abandoned attempt still blocks. The next deployment needs a new decision that names it (`--resolves <id>`).
+
+A submission that surfaced after the quiet window would show as a fleet that no longer matches the baseline, which
+`inspect` refuses. `revoke --decision-id <dispositionId>` burns a signed disposition before use.
 
 ### What the journal can and cannot prove
 
