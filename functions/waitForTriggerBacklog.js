@@ -1,8 +1,8 @@
 'use strict';
 
-// Test helper. The Functions emulator works through background trigger events for every test file in one backlog,
-// and earlier files can leave it far behind: discoverPings alone queues about 400 runs, and after the whole suite a
-// new event has waited 75 s. A test that then waits on a deployed trigger times out on other files' work.
+// Test helper. The emulators deliver background trigger events one or two at a time, from one backlog shared by
+// every test file, and earlier files can leave it far behind: discoverPings alone causes about 400 runs, and late in
+// the suite a new event has waited 75 s. A test that then waits on a deployed trigger times out on other files' work.
 // This writes a probe user and resolves once syncPublicProfile has handled it, so the test's own wait starts from
 // there and keeps its own limit.
 async function waitForTriggerBacklog(db, { timeoutMs = 240_000, intervalMs = 250 } = {}) {
