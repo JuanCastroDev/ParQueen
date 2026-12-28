@@ -3,7 +3,7 @@
 // happened, from the person it happened to. Runs both rules files: transition
 // (installed clients still work) and launch.
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
@@ -56,8 +56,11 @@ const arrived = () => claimed({
   status: 'occupied', claimState: 'arrived_pending_outcome', arrivedAt: Timestamp.fromMillis(Date.now() - 30_000),
 });
 
+// What an installed build writes: its own clock, here a few seconds behind. Never `now`, which can be a
+// few milliseconds ahead of the emulator and get a notice refused for its time rather than its content.
 const notice = (type: string, from: string, to: string, message: string) => ({
-  spotId: SPOT, senderId: from, targetUserId: to, type, message, createdAt: Timestamp.now(),
+  spotId: SPOT, senderId: from, targetUserId: to, type, message,
+  createdAt: Timestamp.fromMillis(Date.now() - 5_000),
 });
 const add = (from: string, data: Record<string, unknown>) => addDoc(collection(as(from), 'spotNotifications'), data);
 // A claimer's release and its notice in one commit: the shape old builds wrote.
@@ -105,6 +108,11 @@ describe.each(['firestore.rules', 'firestore.launch.rules'])('handoff notices: %
     for (const message of [ARBITRARY, `${ARBITRARY} ${LEAVING}`, `cy ${LEAVING}`, `bea ${LEAVING} ${ARBITRARY}`]) {
       await assertFails(add(FINDER, leaving(message)));
     }
+  });
+
+  it('refuses a departure notice stamped later than the server\u2019s time', async () => {
+    await seed(`spots/${SPOT}`, scheduled({ ownerLeavingNow: true }));
+    await assertFails(add(FINDER, { ...leaving(), createdAt: Timestamp.fromMillis(Date.now() + 60_000) }));
   });
 
   it('refuses a departure the owner has not declared, or one sent by anyone else', async () => {
@@ -171,6 +179,22 @@ describe.each(['firestore.rules', 'firestore.launch.rules'])('handoff notices: %
         spotId: SPOT, senderId: FINDER, senderName: 'bea', targetUserId: DRIVER,
         onLost: (error) => { lost = error; },
       });
+      expect(lost).toBeNull();
+    });
+
+    it('leaving now: the notice still arrives from a phone whose clock runs fast', async () => {
+      await seed(`spots/${SPOT}`, scheduled({ ownerLeavingNow: true }));
+      const realNow = Date.now.bind(Date);
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 60_000);
+      let lost: unknown = null;
+      try {
+        await notifyOwnerLeaving(as(FINDER), {
+          spotId: SPOT, senderId: FINDER, senderName: 'bea', targetUserId: DRIVER,
+          onLost: (error) => { lost = error; },
+        });
+      } finally {
+        clock.mockRestore();
+      }
       expect(lost).toBeNull();
     });
 
