@@ -19,9 +19,10 @@ const button = (label: string) => view.root.findAllByType('button')
 const press = async (label: string) => { await act(async () => { await button(label).props.onClick(); }); };
 const screen = () => JSON.stringify(view.toJSON());
 
-const answer = (status: string, state = 'waiting') => ({
+const answer = (status: string, state = 'waiting', { suspended = true, holdIntact = true } = {}) => ({
   data: {
-    request: { state, ticket: 'DEL-1', method: 'carrier_proof', requestedAt: 0, eligibleAt: 0 },
+    request: { state, ticket: 'DEL-1', method: 'carrier_proof', requestedAt: 0, eligibleAt: 0, holdIntact },
+    suspended,
     deletion: { status, stepsDone: [] },
   },
 });
@@ -61,6 +62,38 @@ describe('AccountErasureModal', () => {
     await press('Erase account');
     expect(screen()).toContain('Erasure is NOT complete');
     expect(screen()).not.toContain('Erasure complete.');
+  });
+
+  it('records nothing until the operator says how ownership was verified', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    expect(button('Record request').props.disabled).toBe(true);
+    type('erasure-method', 'account_email');
+    mockCallable.mockResolvedValue(answer('not_started'));
+    await press('Record request');
+    expect(mockCallable).toHaveBeenCalledWith({ action: 'request', userId: 'abc123', ticket: 'DEL-1', method: 'account_email' });
+    expect(screen()).toContain('May be erased from');
+  });
+
+  it('after withdrawal, gives no erase date and says the account is still suspended', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    mockCallable.mockResolvedValue(answer('not_started', 'withdrawn'));
+    await press('Withdraw request');
+    expect(screen()).toContain('still suspended');
+    expect(screen()).not.toContain('May be erased from');
+
+    mockCallable.mockResolvedValue(answer('not_started', 'withdrawn', { suspended: false }));
+    await press('Check status');
+    expect(screen()).not.toContain('still suspended');
+  });
+
+  it('gives no erase date once the suspension was lifted', async () => {
+    type('erasure-user', 'abc123');
+    mockCallable.mockResolvedValue(answer('not_started', 'waiting', { suspended: false, holdIntact: false }));
+    await press('Check status');
+    expect(screen()).toContain('cannot be used');
+    expect(screen()).not.toContain('May be erased from');
   });
 
   it('drops the previous account’s answer when the account changes', async () => {

@@ -13,7 +13,9 @@ interface ErasureStatus {
     method: string;
     requestedAt: number;
     eligibleAt: number;
+    holdIntact: boolean;
   };
+  suspended: boolean;
   deletion: { status: 'not_started' | 'partial' | 'complete'; stepsDone: string[] };
 }
 
@@ -23,13 +25,28 @@ const DELETION_TEXT = {
   complete: 'Erasure complete.',
 };
 
+function describeRequest(status: ErasureStatus) {
+  const { request, suspended } = status;
+  if (!request) return 'No deletion request is recorded.';
+  const name = `Request ${request.ticket}: ${request.state}.`;
+  if (request.state === 'withdrawn') {
+    return suspended
+      ? `${name} The account is still suspended. To restore access use Unsuspend, unless it is suspended for another reason too.`
+      : name;
+  }
+  if (request.state !== 'waiting') return name;
+  return request.holdIntact
+    ? `${name} May be erased from ${new Date(request.eligibleAt).toLocaleString()}.`
+    : `${name} The suspension was lifted or replaced, so it cannot be used. Withdraw it, then record a new one.`;
+}
+
 const field = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm';
 const button = 'px-3 py-2 text-sm font-semibold rounded-lg disabled:opacity-50';
 
 export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) => {
   const [userId, setUserId] = useState('');
   const [ticket, setTicket] = useState('');
-  const [method, setMethod] = useState('carrier_proof');
+  const [method, setMethod] = useState('');
   const [confirm, setConfirm] = useState('');
   const [status, setStatus] = useState<ErasureStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +77,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
     }
   };
 
-  const close = () => { setUserId(''); setTicket(''); clear(); onClose(); };
+  const close = () => { setUserId(''); setTicket(''); setMethod(''); clear(); onClose(); };
 
   return (
     <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50 p-4">
@@ -81,6 +98,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
 
         <label className="block text-sm font-semibold text-gray-700 mb-1" htmlFor="erasure-method">How ownership was verified</label>
         <select id="erasure-method" className={`${field} mb-3`} value={method} onChange={(e) => setMethod(e.target.value)}>
+          <option value="">Choose…</option>
           <option value="carrier_proof">Carrier proof and two account facts</option>
           <option value="account_email">Reply from the verified account e-mail</option>
         </select>
@@ -88,7 +106,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
         <div className="flex flex-wrap gap-2 mb-4">
           <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy || !id}
             onClick={() => send({ action: 'status', userId: id })}>Check status</button>
-          <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy || !id || !reference}
+          <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy || !id || !reference || !method}
             onClick={() => send({ action: 'request', userId: id, ticket: reference, method })}>Record request</button>
           <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy || !id || !reference}
             onClick={() => send({ action: 'withdraw', userId: id, ticket: reference })}>Withdraw request</button>
@@ -111,11 +129,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
           {status && (
             <>
               <p className="font-semibold text-gray-800">{DELETION_TEXT[status.deletion.status]}</p>
-              <p className="text-gray-500">
-                {status.request
-                  ? `Request ${status.request.ticket}: ${status.request.state}. May be erased from ${new Date(status.request.eligibleAt).toLocaleString()}.`
-                  : 'No deletion request is recorded.'}
-              </p>
+              <p className="text-gray-500">{describeRequest(status)}</p>
             </>
           )}
         </div>

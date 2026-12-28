@@ -83,9 +83,10 @@ function refs(db, uid) {
   };
 }
 
-// Written with a fixed id per event, so a retried call records the event once.
-function audit(db, writer, request, event, uid, ticket, method) {
-  writer.set(db.doc(`adminAuditLog/erasure_${uid}_${ticket}_${event}`), {
+// One id per event of one request (its ticket and the time it was recorded), so a retried call
+// records an event once and a later request never overwrites a cancelled one.
+function audit(db, writer, request, event, uid, { ticket, method, requestedAt }) {
+  writer.set(db.doc(`adminAuditLog/erasure_${uid}_${ticket}_${millis(requestedAt)}_${event}`), {
     action: `user.erase.${event}`,
     targetType: 'user',
     targetUserId: uid,
@@ -105,6 +106,10 @@ function holdIn(userSnap, moderationSnap) {
   return millis(moderation.suspendedAt);
 }
 
+// A waiting request can only be carried out while the suspension it was recorded under is in place.
+const holdStillApplies = (data, userSnap, moderationSnap) =>
+  data.method === 'owner_started' || holdIn(userSnap, moderationSnap) === millis(data.holdSuspendedAt);
+
 function publicRequest(data) {
   if (!data) return null;
   return {
@@ -118,9 +123,13 @@ function publicRequest(data) {
 
 function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProgress, checkRateLimit }) {
   async function status(db, uid) {
-    const snap = await refs(db, uid).request.get();
+    const doc = refs(db, uid);
+    const [snap, user, moderation] = await Promise.all([doc.request.get(), doc.user.get(), doc.moderation.get()]);
+    const open = snap.exists ? snap.data() : null;
     return {
-      request: publicRequest(snap.exists ? snap.data() : null),
+      request: open && { ...publicRequest(open), holdIntact: holdStillApplies(open, user, moderation) },
+      // Withdrawing a request does not restore access: the operator has to see this.
+      suspended: holdIn(user, moderation) !== null,
       deletion: await deletionProgress(uid),
     };
   }
@@ -141,8 +150,14 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       );
       const open = existing.exists ? existing.data() : null;
       if (open && open.state !== 'withdrawn') {
-        if (open.ticket === ticket) return; // the same request again
-        throw refuse('already-exists', 'This account already has a deletion request under another ticket.');
+        if (open.ticket !== ticket) {
+          throw refuse('already-exists', 'This account already has a deletion request under another ticket.');
+        }
+        if (open.state === 'waiting' && !fence.exists && !holdStillApplies(open, user, moderation)) {
+          throw refuse('failed-precondition',
+            'The suspension was lifted or replaced since this request. Withdraw it, then record a new one.');
+        }
+        return; // the same request again
       }
       if (job.exists && job.data().state === 'completed') {
         throw refuse('failed-precondition', 'This account has already been erased.');
@@ -162,15 +177,16 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
         }
       }
       const recordedMethod = ownerStarted ? 'owner_started' : method;
+      const requestedAt = Timestamp.now();
       tx.set(doc.request, {
         ticket,
         method: recordedMethod,
         state: 'waiting',
-        requestedAt: Timestamp.now(),
+        requestedAt,
         requestedBy: request.auth.uid,
         holdSuspendedAt: held === null ? null : Timestamp.fromMillis(held),
       });
-      audit(db, tx, request, 'request', uid, ticket, recordedMethod);
+      audit(db, tx, request, 'request', uid, { ticket, method: recordedMethod, requestedAt });
     });
     return status(db, uid);
   }
@@ -191,7 +207,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
         throw refuse('failed-precondition', 'Erasure has started and cannot be withdrawn.');
       }
       tx.update(refs(db, uid).request, { state: 'withdrawn', withdrawnAt: Timestamp.now() });
-      audit(db, tx, request, 'withdraw', uid, ticket, open.method);
+      audit(db, tx, request, 'withdraw', uid, open);
     });
     return status(db, uid);
   }
@@ -199,7 +215,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
   async function finish(db, request, uid, open) {
     const batch = db.batch();
     batch.update(refs(db, uid).request, { state: 'completed', completedAt: Timestamp.now() });
-    audit(db, batch, request, 'complete', uid, open.ticket, open.method);
+    audit(db, batch, request, 'complete', uid, open);
     await batch.commit();
     return status(db, uid);
   }
@@ -243,7 +259,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
             }
             return () => {
               tx.update(doc.request, { state: 'erasing', startedAt: Timestamp.now() });
-              audit(db, tx, request, 'start', uid, ticket, current.method);
+              audit(db, tx, request, 'start', uid, current);
             };
           },
         },
@@ -255,7 +271,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       if (!started || err.code === 'already-exists') throw err;
       if ((await doc.job.get()).data()?.state === 'failed') {
         const batch = db.batch();
-        audit(db, batch, request, 'partial', uid, ticket, open.method);
+        audit(db, batch, request, 'partial', uid, open);
         await batch.commit().catch(() => {});
       }
       throw new HttpsError(

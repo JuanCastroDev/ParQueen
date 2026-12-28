@@ -290,6 +290,38 @@ describe('operator erasure', () => {
       expect((await requestDoc(uid)).state).toBe('waiting');
     });
 
+    it('cancels on request, restores access, and makes a later request wait again', async () => {
+      const uid = await eligible('cancel');
+      const cancelled = await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
+      expect(cancelled).toMatchObject({ suspended: true, request: { state: 'withdrawn' } });
+      await adminUnsuspendUser.run(request(founder, { userId: uid }, { role: 'admin' }));
+      expect((await auth.getUser(uid)).disabled).toBe(false);
+      expect(await call({ action: 'status', userId: uid })).toMatchObject({ suspended: false });
+      await expect(erase(uid)).rejects.toThrow(/withdrawn/);
+      await untouched(uid);
+
+      await suspend(uid);
+      await call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' });
+      await expect(erase(uid)).rejects.toThrow(/14-day hold/);
+      // The cancelled request stays on record beside the new one.
+      const events = (await auditEvents(uid)).map((entry) => entry.action).sort();
+      expect(events).toEqual(['user.erase.request', 'user.erase.request', 'user.erase.withdraw']);
+    });
+
+    it('never presents a request whose suspension was lifted as waiting to be erased', async () => {
+      const uid = await eligible('stale');
+      const again = () => call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' });
+      expect((await again()).request.holdIntact).toBe(true);
+      await adminUnsuspendUser.run(request(founder, { userId: uid }, { role: 'admin' }));
+      expect((await call({ action: 'status', userId: uid })).request.holdIntact).toBe(false);
+      await expect(again()).rejects.toThrow(/Withdraw it/);
+      await suspend(uid);
+      await expect(again()).rejects.toThrow(/Withdraw it/);
+      await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
+      expect((await again()).request).toMatchObject({ state: 'waiting', holdIntact: true });
+      await untouched(uid);
+    });
+
     it('refuses a withdrawn request and a target that became staff', async () => {
       const uid = await eligible('withdrawn');
       await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });

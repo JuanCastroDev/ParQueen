@@ -29,7 +29,17 @@ A deletion that the owner started with a fresh sign-in and could not finish may 
 suspension or a wait: the account is already unusable.
 
 The server cannot check a carrier bill. `carrier_proof` records the operator's statement that the proof was checked.
-The 14-day hold is what gives the real owner time to object; it is not a second reviewer.
+The 14-day hold is what gives the real owner time to object; it is not a second reviewer. **The 14 days are a
+provisional design decision, pending legal review.**
+
+## Cancelling and restoring access, before erasure starts
+
+- **Cancel:** `withdraw`. Do it on any objection; it only stops a deletion. It does **not** restore access.
+- **Restore access:** Users > Unsuspend, as a separate step, only once the person has shown the account is theirs, and
+  not if it is also suspended for another reason. If the number now belongs to someone else, leave it suspended.
+- Lifting a suspension without withdrawing leaves a request that cannot be used. The screen says so; withdraw it.
+- A new request starts a new 14 days. Earlier requests stay in the audit log.
+- After `erase` has started there is nothing to cancel or restore.
 
 ## Interruption and repeats
 
