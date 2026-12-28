@@ -9,6 +9,7 @@ const {
   applyBlockChange, backfillBlockRestrictions, forgetBlockedAccount, pairIsBlocked, withoutBlockedPairs,
 } = require('./blockAuthority');
 const { claimSpot, prepareClaimIntent } = require('./claimSpot');
+const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -26,6 +27,9 @@ const hidden = async (uid) => {
   const snap = await db.doc(`users/${uid}/private/restrictions`).get();
   return snap.exists ? snap.data().hiddenUserIds : [];
 };
+
+// Several tests below wait on the deployed trigger.
+beforeAll(() => waitForTriggerBacklog(db), 300_000);
 
 async function seed({ a, b, c }) {
   await Promise.all([a, b, c].map((uid) => db.doc(`users/${uid}`).set({ username: uid, status: 'Active' })));

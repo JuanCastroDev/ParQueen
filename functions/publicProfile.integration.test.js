@@ -6,6 +6,7 @@ const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { requireEmulatorProjectId } = require('./emulatorProjectId');
 const { syncPublicProfile } = require('./publicProfile');
 const { RETIRED_FIELDS, retirePrivateRootFields } = require('./privateRootFields');
+const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
 const PROJECT_ID = requireEmulatorProjectId();
 if (getApps().length === 0) initializeApp({ projectId: PROJECT_ID });
@@ -17,6 +18,8 @@ const profile = async (uid) => (await db.doc(`publicProfiles/${uid}`).get()).dat
 const photo = (path) => `https://firebasestorage.googleapis.com/v0/b/b/o/${encodeURIComponent(path)}?alt=media`;
 
 describe('public profile', () => {
+  beforeAll(() => waitForTriggerBacklog(db), 300_000);
+
   it('copies only name, approved photo and the title derived from Crowns', async () => {
     const uid = nextUid();
     await db.doc(`users/${uid}`).set({
