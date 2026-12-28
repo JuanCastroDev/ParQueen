@@ -524,6 +524,36 @@
       "timeZone": "America/Toronto"
      },
      "mode": "update"
+    },
+    {
+     "name": "adminSuspendUser",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": 60,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminUnsuspendUser",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": 60,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminEraseAccount",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 1,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
     }
    ]
   },
@@ -637,26 +667,6 @@
    "id": "R7",
    "title": "Alignment 2 of 4 (optional)",
    "functions": [
-    {
-     "name": "adminSuspendUser",
-     "trigger": "callable",
-     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
-     "maxInstances": null,
-     "memoryMb": null,
-     "timeoutSeconds": 60,
-     "secrets": [],
-     "mode": "update"
-    },
-    {
-     "name": "adminUnsuspendUser",
-     "trigger": "callable",
-     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
-     "maxInstances": null,
-     "memoryMb": null,
-     "timeoutSeconds": 60,
-     "secrets": [],
-     "mode": "update"
-    },
     {
      "name": "adminUpdateSegmentStatus",
      "trigger": "callable",

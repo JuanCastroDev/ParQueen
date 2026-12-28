@@ -35,8 +35,15 @@ trigger, runtime service account, limits, secrets, event path and retry, or sche
 | R2 | New record triggers: `recordConversationEvents`, `syncBlockAuthority`, `syncPublicProfile`, `screenClientReport`, `screenClientChat` | Yes |
 | R3 | New push triggers: `notifyNewMessage`, `pushHandoffProgress`, `pushHandoffNotice` | Yes |
 | R4 | Handoff chain: `completeHandoffSuccess` (new to production), `awardCrowns`, `updateTrustOnFeedback`, `cleanupAbandonedArrivedHandoffs` | Yes |
-| R5 | Changed: `deleteAccount`, `analyzeSign`, `adminUpdateReport`, `expireStaleWaitlistSignups`, `initUserPrivateAccount`, `notifyNearbyUsers`, `processScheduledClaims` | Yes |
-| R6 to R9 | The 40 functions whose code did not change, so production matches one commit | No |
+| R5 | Changed: `deleteAccount`, `analyzeSign`, `adminUpdateReport`, `expireStaleWaitlistSignups`, `initUserPrivateAccount`, `notifyNearbyUsers`, `processScheduledClaims`, `adminSuspendUser`, `adminUnsuspendUser`, and `adminEraseAccount` (new to production, off) | Yes |
+| R6 to R9 | The 38 functions whose own code did not change (their dependencies did), so production matches one commit | No |
+
+**Operator-assisted erasure stays off.** `adminEraseAccount` refuses every call until `OPERATOR_DELETION_FOUNDER_UID` is
+in the deployed environment. A stage refuses an environment that differs from the live one (`env-would-change`), so no
+stage can add that value. Turning the feature on therefore needs its own reviewed change to this guard or another
+approved route, plus a separate founder authorization. `docs/OPERATOR_ACCOUNT_DELETION.md` does not provide one.
+`adminEraseAccount` shares R5 with `adminUnsuspendUser`, whose new version is what keeps unsuspend and erase apart: do
+not turn the feature on unless R5 ended `verified`.
 
 `sendMessage` and `generateSmartReplies` are never in a stage. `generateListingDescription` is left out: no screen
 reaches it.

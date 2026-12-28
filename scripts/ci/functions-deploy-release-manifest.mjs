@@ -15,21 +15,25 @@ export const MANIFEST_PATH = join(here, 'functions-deploy-release.json');
 export const MANIFEST_SCHEMA = 'parqueen-functions-release/v1';
 
 // Order is the deployment order; R1 follows Operation B. R1-R5 are what version 1.0 needs. R6-R9
-// redeploy functions whose code did not change, so that production matches one commit.
+// redeploy functions whose own code did not change, so that production matches one commit.
+// adminEraseAccount stays in the same stage as the adminUnsuspendUser that excludes it, never an earlier
+// one. It refuses every call until OPERATOR_DELETION_FOUNDER_UID is in the deployed environment, and a
+// stage refuses an environment that differs from the live one, so no stage can turn it on.
 export const GROUPS = Object.freeze([
   ['R1', 'New callables', 'openConversation startRequest submitReport discoverPings'],
   ['R2', 'New record triggers', 'recordConversationEvents syncBlockAuthority syncPublicProfile screenClientReport screenClientChat'],
   ['R3', 'New push triggers', 'notifyNewMessage pushHandoffProgress pushHandoffNotice'],
   ['R4', 'Handoff chain', 'completeHandoffSuccess awardCrowns updateTrustOnFeedback cleanupAbandonedArrivedHandoffs'],
-  ['R5', 'Changed functions', 'deleteAccount analyzeSign adminUpdateReport expireStaleWaitlistSignups initUserPrivateAccount notifyNearbyUsers processScheduledClaims'],
+  ['R5', 'Changed functions', 'deleteAccount analyzeSign adminUpdateReport expireStaleWaitlistSignups initUserPrivateAccount notifyNearbyUsers processScheduledClaims adminSuspendUser adminUnsuspendUser adminEraseAccount'],
   ['R6', 'Alignment 1 of 4 (optional)', 'adminAddCleaningRule adminAddSegment adminAddSuspension adminArchiveSuspension adminBackfillStreetIntelligence adminDeleteSpot adminReadView adminReopenParseFailure adminResolveParseFailure adminSupersedeRule'],
-  ['R7', 'Alignment 2 of 4 (optional)', 'adminSuspendUser adminUnsuspendUser adminUpdateSegmentStatus bootstrapAdmin reconcileLegacyAdminSingleton setStaffRole createSegmentFromSweepNYC checkHydrantDistance scheduleCleaningReminders moderateAvatarUpload'],
+  ['R7', 'Alignment 2 of 4 (optional)', 'adminUpdateSegmentStatus bootstrapAdmin reconcileLegacyAdminSingleton setStaffRole createSegmentFromSweepNYC checkHydrantDistance scheduleCleaningReminders moderateAvatarUpload'],
   ['R8', 'Alignment 3 of 4 (optional)', 'claimSpot cancelClaim prepareClaimIntent revokeClaimIntent finderCancelSpot claimUsername updateDisplayName deleteChat exchangePhoneAuthSession cleanupExpiredHolds'],
   ['R9', 'Alignment 4 of 4 (optional)', 'cleanupExpiredInterests cleanupExpiredSpotsHourly cleanAvatarOrphans incrementTotalSpotsPinged updateTrustOnSpotDelete joinWaitlist confirmWaitlist unsubscribeWaitlist generateEmailOTP verifyEmailOTP'],
 ]);
 // Not in production according to the committed fleet baseline.
 export const CREATED = Object.freeze(['openConversation', 'startRequest', 'submitReport', 'discoverPings', 'recordConversationEvents', 'syncBlockAuthority',
-  'syncPublicProfile', 'screenClientReport', 'screenClientChat', 'notifyNewMessage', 'pushHandoffProgress', 'pushHandoffNotice', 'completeHandoffSuccess']);
+  'syncPublicProfile', 'screenClientReport', 'screenClientChat', 'notifyNewMessage', 'pushHandoffProgress', 'pushHandoffNotice', 'completeHandoffSuccess',
+  'adminEraseAccount']);
 // Exported functions no release stage deploys: the two Operations, and one that no screen reaches.
 export const EXCLUDED = Object.freeze(['sendMessage', 'generateSmartReplies', 'generateListingDescription']);
 

@@ -1003,6 +1003,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release manifest > never deploys operator erasure before the unsuspend that excludes it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release refusals before anything is written > refuses a decision for another stage, project, commit or function list"
     },
     {
@@ -1028,6 +1032,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release refusals before anything is written > refuses a stage out of order"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses an environment that would turn operator erasure on"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",

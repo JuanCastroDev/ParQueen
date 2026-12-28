@@ -62,6 +62,12 @@ describe('release manifest', () => {
     for (const f of P.CONTROLLER_FILES) expect(typeof f).toBe('string');
     expect(P.CONTROLLER_FILES).toContain('scripts/ci/functions-deploy-release.json');
   });
+  it('never deploys operator erasure before the unsuspend that excludes it', () => {
+    const stageOf = name => ALL.findIndex(id => P.RELEASE_STAGES[id].functions.some(f => f.name === name));
+    expect(P.releaseSpec('adminEraseAccount').mode).toBe('create');
+    for (const name of ['adminSuspendUser', 'adminUnsuspendUser']) expect(stageOf(name)).toBeLessThanOrEqual(stageOf('adminEraseAccount'));
+    expect(ALL[stageOf('adminEraseAccount')]).toBe('R5');
+  });
 });
 
 describe('release sequence', () => {
@@ -78,7 +84,7 @@ describe('release sequence', () => {
     }
     const forced = s.launch.calls.filter(c => c.args.includes('--force')).map(c => c.args[c.args.indexOf('--only') + 1].split(',')[0]);
     expect(forced).toEqual(['functions:recordConversationEvents', 'functions:notifyNewMessage']);
-    expect(s.cloud.fns.size).toBe(releaseFleet().length + 13);
+    expect(s.cloud.fns.size).toBe(releaseFleet().length + 14);
     // The existing waitlist guard still applies: this fixture source lacks the waitlist protections.
     const writes = s.cloud.state.mutations;
     expect(await refusal(R.inspect(input(ALL.at(-1)), s.deps))).toMatch(/^waitlist-guard/);
@@ -94,6 +100,12 @@ describe('release refusals before anything is written', () => {
   beforeAll(async () => { s = setup(); await through(s, 'A', 'B'); }, 600000);
   const written = () => s.cloud.state.mutations;
 
+  it('refuses an environment that would turn operator erasure on', async () => {
+    const userEnv = async (...args) => ({ ...await s.deps.userEnv(...args), OPERATOR_DELETION_FOUNDER_UID: 'synthetic-founder' });
+    const configured = setup({ cloud: s.cloud, stateDir: s.deps.stateDir });
+    expect(await refusal(R.inspect(input('R1'), { ...configured.deps, userEnv }))).toMatch(/^env-would-change/);
+    expect(written()).toBe(2);
+  });
   it('refuses a stage out of order', async () => {
     expect(await refusal(R.inspect(input('R2'), s.deps))).toMatch(/^predecessor-missing/);
     expect(written()).toBe(2);
