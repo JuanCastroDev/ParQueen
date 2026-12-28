@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import * as R from './functions-single-deploy.mjs';
 import * as P from './functions-deploy-policy.mjs';
 import { openJournal } from './functions-deploy-journal.mjs';
-import { dispositionFromReport, signDocument } from './functions-deploy-sign.mjs';
+import { dispositionFromReport } from './functions-deploy-sign.mjs';
 import {
   makeKey, envelope, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, fakeGithub,
 } from './functions-deploy-fixtures.mjs';
