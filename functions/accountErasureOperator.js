@@ -7,9 +7,11 @@
 //
 // Off unless OPERATOR_DELETION_FOUNDER_UID names the founder's account.
 
+const { randomUUID } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
+const { suspensionChangeState } = require('./suspensionAccess');
 
 const HOLD_DAYS = 14;
 const HOLD_MS = HOLD_DAYS * 24 * 60 * 60 * 1000;
@@ -19,11 +21,12 @@ const METHODS = ['account_email', 'carrier_proof'];
 const ACCOUNT_ID = /^[A-Za-z0-9_:-]{1,128}$/;
 // An opaque reference into the operator's private tickets. No spaces, so no names or sentences.
 const TICKET = /^[A-Za-z0-9][A-Za-z0-9-]{2,39}$/;
+const REQUEST_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const INPUTS = {
   status: ['userId'],
   request: ['userId', 'ticket', 'method'],
   withdraw: ['userId', 'ticket'],
-  erase: ['userId', 'ticket', 'confirm'],
+  erase: ['userId', 'ticket', 'requestId', 'confirm'],
 };
 
 const refuse = (code, message) => new HttpsError(code, message);
@@ -62,6 +65,9 @@ function parseInput(data) {
   if (action === 'erase' && input.confirm !== `ERASE ${input.userId}`) {
     throw refuse('failed-precondition', 'Type ERASE followed by the account ID to confirm.');
   }
+  if (action === 'erase' && (typeof input.requestId !== 'string' || !REQUEST_ID.test(input.requestId))) {
+    throw refuse('invalid-argument', 'Check status first, then confirm the request shown.');
+  }
   return input;
 }
 
@@ -72,6 +78,24 @@ function refuseStaff(userRecord) {
 }
 
 const millis = (value) => (value && typeof value.toMillis === 'function' ? value.toMillis() : null);
+
+// The founder confirms one recorded request. A later one, even under the same ticket, is another request.
+function requireConfirmedRequest(data, requestId) {
+  if (data.requestId !== requestId) {
+    throw refuse('failed-precondition', 'This is not the request you confirmed. Check status and confirm again.');
+  }
+  if (data.state === 'withdrawn') throw refuse('failed-precondition', 'This request was withdrawn.');
+}
+
+// Before anything has been erased: the request is waiting and its hold has been served.
+function requireHoldServed(data) {
+  if (data.method === 'owner_started') throw refuse('failed-precondition', 'No deletion is in progress.');
+  if (data.state !== 'waiting') throw refuse('failed-precondition', 'This request can no longer be used. Check status.');
+  const eligibleAt = millis(data.requestedAt) + HOLD_MS;
+  if (Date.now() < eligibleAt) {
+    throw refuse('failed-precondition', `The ${HOLD_DAYS}-day hold ends ${new Date(eligibleAt).toISOString()}.`);
+  }
+}
 
 function refs(db, uid) {
   return {
@@ -114,6 +138,7 @@ function publicRequest(data) {
   if (!data) return null;
   return {
     state: data.state,
+    requestId: data.requestId,
     ticket: data.ticket,
     method: data.method,
     requestedAt: millis(data.requestedAt),
@@ -179,6 +204,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       const recordedMethod = ownerStarted ? 'owner_started' : method;
       const requestedAt = Timestamp.now();
       tx.set(doc.request, {
+        requestId: randomUUID(),
         ticket,
         method: recordedMethod,
         state: 'waiting',
@@ -220,41 +246,53 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     return status(db, uid);
   }
 
-  async function erase(db, request, { userId: uid, ticket }) {
+  async function erase(db, request, { userId: uid, ticket, requestId }) {
+    if (uid === request.auth.uid) throw refuse('failed-precondition', 'You cannot erase your own account here.');
     const doc = refs(db, uid);
     const [snap, job, fence] = await Promise.all([doc.request.get(), doc.job.get(), doc.fence.get()]);
     const open = snap.exists ? snap.data() : null;
     if (!open || open.ticket !== ticket) throw refuse('not-found', 'No deletion request with this ticket.');
-    if (open.state === 'withdrawn') throw refuse('failed-precondition', 'This request was withdrawn.');
+    requireConfirmedRequest(open, requestId);
     if (job.exists && job.data().state === 'completed') {
       return open.state === 'completed' ? status(db, uid) : finish(db, request, uid, open);
     }
     // Once the fence exists the account is already being erased, and only finishing is left.
     const resuming = fence.exists;
-    if (!resuming) {
-      if (open.method === 'owner_started') throw refuse('failed-precondition', 'No deletion is in progress.');
-      const eligibleAt = millis(open.requestedAt) + HOLD_MS;
-      if (Date.now() < eligibleAt) {
-        throw refuse('failed-precondition', `The ${HOLD_DAYS}-day hold ends ${new Date(eligibleAt).toISOString()}.`);
-      }
-    }
+    if (!resuming) requireHoldServed(open);
     await checkRateLimit(request.auth.uid, 'adminEraseAccount', { limit: DAILY_ERASE_LIMIT, windowSec: 86400 });
 
+    // Set from the Auth record that checkTarget is given, and judged in gate after the hold.
+    let signInEnabled = false;
     try {
       await eraseAccount(uid, {
         operator: {
           resuming,
-          checkTarget: refuseStaff,
-          // Runs inside the transaction that accepts the deletion, so the hold cannot be
-          // lifted between this check and the fence.
+          // Read from Auth, under the admin-role lock, just before acceptance.
+          checkTarget: (account) => {
+            refuseStaff(account);
+            signInEnabled = account.disabled !== true;
+          },
+          // Runs inside the transaction that accepts the deletion: everything that made the request
+          // eligible is read again here, so none of it can change between the check and the fence.
           gate: async (tx, { fenced }) => {
             const current = await openRequest(db, tx, uid, ticket);
-            if (current.state === 'withdrawn') throw refuse('failed-precondition', 'This request was withdrawn.');
+            requireConfirmedRequest(current, requestId);
             if (!fenced) {
-              const [user, moderation] = await Promise.all([tx.get(doc.user), tx.get(doc.moderation)]);
-              if (holdIn(user, moderation) !== millis(current.holdSuspendedAt)) {
+              requireHoldServed(current);
+              const [user, moderation, change] = await Promise.all(
+                [tx.get(doc.user), tx.get(doc.moderation), suspensionChangeState(tx, uid)]);
+              if (change === 'busy') {
+                throw refuse('aborted', 'A suspension change is in progress for this account. Retry when it has finished.');
+              }
+              if (change === 'restoring' || holdIn(user, moderation) !== millis(current.holdSuspendedAt)) {
                 throw refuse('failed-precondition',
                   'The suspension was lifted or replaced since the request. Withdraw it and start again.');
+              }
+              if (signInEnabled) {
+                throw refuse('failed-precondition', 'Suspend the account first (Admin > Users). Its sign-in is enabled.');
+              }
+              if (current.method === 'account_email' && user.data().emailVerified !== true) {
+                throw refuse('failed-precondition', 'This account no longer has a verified e-mail address.');
               }
             }
             return () => {

@@ -21,7 +21,7 @@ const screen = () => JSON.stringify(view.toJSON());
 
 const answer = (status: string, state = 'waiting', { suspended = true, holdIntact = true } = {}) => ({
   data: {
-    request: { state, ticket: 'DEL-1', method: 'carrier_proof', requestedAt: 0, eligibleAt: 0, holdIntact },
+    request: { state, requestId: 'req-1', ticket: 'DEL-1', method: 'carrier_proof', requestedAt: 0, eligibleAt: 0, holdIntact },
     suspended,
     deletion: { status, stepsDone: [] },
   },
@@ -33,10 +33,13 @@ describe('AccountErasureModal', () => {
     act(() => { view = TestRenderer.create(<AccountErasureModal isOpen onClose={() => {}} />); });
   });
 
-  it('enables erasing only when the confirmation names the same account', async () => {
+  it('enables erasing only for a request on screen, confirmed with the same account', async () => {
     type('erasure-user', 'abc123');
     type('erasure-ticket', 'DEL-1');
+    type('erasure-confirm', 'ERASE abc123');
     expect(button('Erase account').props.disabled).toBe(true);
+    mockCallable.mockResolvedValue(answer('not_started'));
+    await press('Check status');
     type('erasure-confirm', 'ERASE abc124');
     expect(button('Erase account').props.disabled).toBe(true);
     type('erasure-confirm', 'ERASE abc123');
@@ -44,7 +47,8 @@ describe('AccountErasureModal', () => {
 
     mockCallable.mockResolvedValue(answer('complete', 'completed'));
     await press('Erase account');
-    expect(mockCallable).toHaveBeenCalledWith({ action: 'erase', userId: 'abc123', ticket: 'DEL-1', confirm: 'ERASE abc123' });
+    expect(mockCallable).toHaveBeenCalledWith(
+      { action: 'erase', userId: 'abc123', ticket: 'DEL-1', requestId: 'req-1', confirm: 'ERASE abc123' });
     expect(screen()).toContain('Erasure complete.');
     expect(button('Erase account').props.disabled).toBe(true);
   });
@@ -62,6 +66,36 @@ describe('AccountErasureModal', () => {
     await press('Erase account');
     expect(screen()).toContain('Erasure is NOT complete');
     expect(screen()).not.toContain('Erasure complete.');
+  });
+
+  const held = () => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+    return { promise, resolve, reject };
+  };
+
+  it.each([
+    ['another account', 'erasure-user', 'other9'],
+    ['another ticket', 'erasure-ticket', 'DEL-2'],
+  ])('does not show an answer that arrives after the form moved to %s', async (_label, field, value) => {
+    for (const settle of ['resolve', 'reject'] as const) {
+      type('erasure-user', 'abc123');
+      type('erasure-ticket', 'DEL-1');
+      const pending = held();
+      mockCallable.mockReturnValue(pending.promise);
+      let pressed: unknown;
+      act(() => { pressed = button('Check status').props.onClick(); });
+      type(field, value);
+      await act(async () => {
+        if (settle === 'resolve') pending.resolve(answer('complete', 'completed'));
+        else pending.reject(new Error('Erasure is NOT complete. Run it again to resume.'));
+        await pressed;
+      });
+      expect(screen()).not.toContain('Erasure complete.');
+      expect(screen()).not.toContain('NOT complete');
+      expect(screen()).not.toContain('Request DEL-1');
+    }
   });
 
   it('records nothing until the operator says how ownership was verified', async () => {

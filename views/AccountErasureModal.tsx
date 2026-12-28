@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { getApp } from 'firebase/app';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 
@@ -9,6 +9,7 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 interface ErasureStatus {
   request: null | {
     state: 'waiting' | 'withdrawn' | 'erasing' | 'completed';
+    requestId: string;
     ticket: string;
     method: string;
     requestedAt: number;
@@ -51,16 +52,22 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
   const [status, setStatus] = useState<ErasureStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Which account and ticket the form shows. An answer belongs to the one that asked for it.
+  const subject = useRef(0);
 
   if (!isOpen) return null;
 
   const id = userId.trim();
   const reference = ticket.trim();
 
-  // Whatever was shown belonged to the previous account or ticket.
-  const clear = () => { setStatus(null); setError(null); setConfirm(''); };
+  // Whatever was shown, or is still on its way, belonged to the previous account or ticket.
+  const clear = () => { subject.current += 1; setStatus(null); setError(null); setConfirm(''); };
+
+  // Erasing confirms the request on screen, so it has to be on screen and be for this ticket.
+  const shown = status?.request?.ticket === reference ? status.request : null;
 
   const send = async (data: Record<string, string>) => {
+    const asked = subject.current;
     setBusy(true);
     setError(null);
     setStatus(null);
@@ -69,9 +76,11 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
         getFunctions(getApp(), 'us-central1'), 'adminEraseAccount',
       );
       const result = await fn(data);
-      setStatus(result.data);
+      if (subject.current === asked) setStatus(result.data);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'The request failed. Check the status before retrying.');
+      if (subject.current === asked) {
+        setError(e instanceof Error ? e.message : 'The request failed. Check the status before retrying.');
+      }
     } finally {
       setBusy(false);
     }
@@ -113,13 +122,17 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
         </div>
 
         <label className="block text-sm font-semibold text-gray-700 mb-1" htmlFor="erasure-confirm">
-          To erase, type <span className="font-mono">ERASE {id || '<account ID>'}</span>
+          To erase, check status, then type <span className="font-mono">ERASE {id || '<account ID>'}</span>
         </label>
         <input id="erasure-confirm" className={`${field} mb-3 font-mono`} value={confirm}
           onChange={(e) => setConfirm(e.target.value)} />
         <button type="button" className={`${button} w-full bg-red-600 text-white`}
-          disabled={busy || !id || !reference || confirm !== `ERASE ${id}`}
-          onClick={() => { setConfirm(''); send({ action: 'erase', userId: id, ticket: reference, confirm: `ERASE ${id}` }); }}>
+          disabled={busy || !id || !reference || !shown || confirm !== `ERASE ${id}`}
+          onClick={() => {
+            if (!shown) return;
+            setConfirm('');
+            send({ action: 'erase', userId: id, ticket: reference, requestId: shown.requestId, confirm: `ERASE ${id}` });
+          }}>
           Erase account
         </button>
 

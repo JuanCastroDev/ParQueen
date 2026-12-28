@@ -23,7 +23,10 @@ All of: a current admin (live role, not revoked, not disabled); the one account 
 | --- | --- |
 | `request` | The account is suspended (access blocked and sign-in disabled), is not staff and is not the caller. `account_email` also needs a verified e-mail on the profile. One open request per account. |
 | `withdraw` | Erasure has not started. |
-| `erase` | Same ticket, `ERASE <account ID>` typed, **14 days** since the request, and the same suspension still in place (lifting it, even if re-applied, means starting again). At most 5 a day. |
+| `erase` | The request that `status` showed (its ID is sent with the confirmation), the same ticket, `ERASE <account ID>` typed, **14 days** since that request, and the same suspension still in place (lifting it, even if re-applied, means starting again) with sign-in still disabled. `account_email` also needs the address still verified. At most 5 a day. |
+
+Everything that makes a request eligible is read again inside the transaction that accepts the deletion, so a request
+withdrawn and recorded again, even under the same ticket, has to be checked and confirmed again.
 
 A deletion that the owner started with a fresh sign-in and could not finish may be recorded and completed without a
 suspension or a wait: the account is already unusable.
@@ -38,6 +41,8 @@ provisional design decision, pending legal review.**
 - **Restore access:** Users > Unsuspend, as a separate step, only once the person has shown the account is theirs, and
   not if it is also suspended for another reason. If the number now belongs to someone else, leave it suspended.
 - Lifting a suspension without withdrawing leaves a request that cannot be used. The screen says so; withdraw it.
+- Unsuspend and erase exclude each other. Erase is refused while a suspension change is running, and after an
+  unsuspend that did not finish. Once erasure is accepted, an unsuspend restores nothing, including one already running.
 - A new request starts a new 14 days. Earlier requests stay in the audit log.
 - After `erase` has started there is nothing to cancel or restore.
 
@@ -52,7 +57,7 @@ provisional design decision, pending legal review.**
 
 ## What is recorded
 
-`accountErasureRequests/{accountId}`: ticket, method, state, timestamps, founder ID. `adminAuditLog`: one entry per
+`accountErasureRequests/{accountId}`: request ID, ticket, method, state, timestamps, founder ID. `adminAuditLog`: one entry per
 event (`user.erase.request`, `start`, `partial`, `complete`, `withdraw`) with the account ID, ticket, method and
 founder ID. No name, number, e-mail, document or free text. Clients cannot read either collection.
 

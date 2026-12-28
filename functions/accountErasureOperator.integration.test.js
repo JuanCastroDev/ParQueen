@@ -5,10 +5,15 @@
 
 require('./isolatedEmulatorGuard').assertIsolatedEmulator({ services: ['firestore', 'auth', 'storage'] });
 
+const { randomUUID } = require('node:crypto');
+
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { getStorage } = require('firebase-admin/storage');
-const { adminEraseAccount, adminSuspendUser, adminUnsuspendUser, deleteAccount } = require('./index');
+const {
+  adminEraseAccount, adminSuspendUser, adminUnsuspendUser, deleteAccount,
+  _suspensionConcurrencyHooks: suspensionHooks,
+} = require('./index');
 const { HOLD_MS, DAILY_ERASE_LIMIT } = require('./accountErasureOperator');
 
 const PROJECT = 'demo-parkqueen-parking-fence-iso';
@@ -107,7 +112,11 @@ async function eligible(label, profile, ticket = 'DEL-1') {
   return uid;
 }
 
-const erase = (uid, ticket = 'DEL-1', options) => call({ action: 'erase', userId: uid, ticket, confirm: `ERASE ${uid}` }, options);
+// Confirms the request on record, as the founder does after checking status.
+const erase = async (uid, ticket = 'DEL-1', options) => call({
+  action: 'erase', userId: uid, ticket, confirm: `ERASE ${uid}`,
+  requestId: (await requestDoc(uid))?.requestId ?? randomUUID(),
+}, options);
 const requestDoc = async (uid) => (await db.doc(`accountErasureRequests/${uid}`).get()).data();
 const fenced = async (uid) => (await db.doc(`accountLifecycle/${uid}`).get()).exists;
 const auditEvents = async (uid) => (await db.collection('adminAuditLog').where('targetUserId', '==', uid).get())
@@ -125,6 +134,34 @@ async function failing(target, method, when, run) {
     target[method] = original;
   }
 }
+
+const unsuspend = (uid) => adminUnsuspendUser.run(request(founder, { userId: uid }, { role: 'admin' }));
+const userDoc = async (uid) => (await db.doc(`users/${uid}`).get()).data();
+const signInDisabled = async (uid) => (await auth.getUser(uid)).disabled;
+
+// Runs `during` once, inside the first sign-in lookup of this account. That is after a call has made its
+// entry checks and before it has written anything, so another call can be placed exactly in between.
+async function atSignInLookup(uid, during, run) {
+  const original = auth.getUser.bind(auth);
+  let ran = false;
+  auth.getUser = async (id) => {
+    if (id === uid && !ran) {
+      ran = true;
+      await during();
+    }
+    return original(id);
+  };
+  try {
+    return await run();
+  } finally {
+    auth.getUser = original;
+    expect(ran).toBe(true);
+  }
+}
+
+// Accepts the erasure and stops it before the profile is removed.
+const acceptAndInterrupt = (uid) => failing(db, 'recursiveDelete', (ref) => ref.path.startsWith('users/'),
+  () => erase(uid).catch((err) => err));
 
 describe('operator erasure', () => {
   beforeEach(async () => {
@@ -339,6 +376,129 @@ describe('operator erasure', () => {
       const extra = await eligible('limit_extra');
       await expect(erase(extra)).rejects.toMatchObject({ code: 'resource-exhausted' });
       await untouched(extra);
+    });
+  });
+
+  describe('restoring access and erasing exclude each other', () => {
+    afterEach(() => {
+      suspensionHooks.afterLockAcquired = null;
+      suspensionHooks.afterAuthRpc = null;
+    });
+
+    it('an unsuspend already past its entry check restores nothing once erasure is accepted', async () => {
+      const uid = await eligible('x_entry');
+      await expect(atSignInLookup(uid, () => acceptAndInterrupt(uid), () => unsuspend(uid)))
+        .rejects.toThrow(/being deleted/);
+      expect(await fenced(uid)).toBe(true);
+      expect(await signInDisabled(uid)).toBe(true);
+      expect(await userDoc(uid)).toMatchObject({ status: 'Suspended', productAccessBlocked: true });
+    });
+
+    it('erasure is not accepted while an unsuspend is in progress', async () => {
+      const uid = await eligible('x_lock');
+      let outcome;
+      suspensionHooks.afterLockAcquired = async ({ userId }) => {
+        if (userId === uid) outcome = await erase(uid).then(() => 'accepted', (err) => err.message);
+      };
+      await unsuspend(uid);
+      expect(outcome).toMatch(/suspension change is in progress/);
+      expect(await fenced(uid)).toBe(false);
+      expect(await signInDisabled(uid)).toBe(false);
+      expect(await userDoc(uid)).toMatchObject({ status: 'Active' });
+    });
+
+    it('an unsuspend that finds a deletion underway at completion keeps the access block', async () => {
+      const uid = await eligible('x_complete');
+      // As the owner\u2019s own deletion would, between the sign-in change and the completion write.
+      suspensionHooks.afterAuthRpc = async ({ userId }) => {
+        if (userId === uid) await db.doc(`accountLifecycle/${uid}`).set({ decision: 'delete' });
+      };
+      await expect(unsuspend(uid)).rejects.toBeTruthy();
+      expect(await userDoc(uid)).toMatchObject({ productAccessBlocked: true });
+    });
+
+    it('a retried unsuspend does not hand back sign-in once a deletion is underway', async () => {
+      const uid = await eligible('x_retry');
+      await failing(auth, 'updateUser', (id) => id === uid, () => expect(unsuspend(uid)).rejects.toBeTruthy());
+      expect(await signInDisabled(uid)).toBe(true);
+      await expect(erase(uid)).rejects.toThrow(/lifted or replaced|suspension/);
+      await expect(atSignInLookup(uid, () => db.doc(`accountLifecycle/${uid}`).set({ decision: 'delete' }),
+        () => unsuspend(uid))).rejects.toBeTruthy();
+      expect(await signInDisabled(uid)).toBe(true);
+    });
+  });
+
+  describe('a half-finished unsuspend and a deletion', () => {
+    afterEach(() => { suspensionHooks.afterAuthRpc = null; });
+
+    it('does not re-enable sign-in while cleaning up after losing its lock', async () => {
+      const uid = await eligible('x_compensate');
+      suspensionHooks.afterAuthRpc = async ({ userId }) => {
+        if (userId !== uid) return;
+        await db.doc(`accountLifecycle/${uid}`).set({ decision: 'delete' });
+        await db.doc(`users/${uid}/private/suspensionLock`).update({ ownerOperationId: 'someone-else' });
+        await auth.updateUser(uid, { disabled: true });
+      };
+      await expect(unsuspend(uid)).rejects.toBeTruthy();
+      expect(await signInDisabled(uid)).toBe(true);
+    });
+  });
+
+  describe('the deletion accepted is the one that was eligible', () => {
+    async function refusedAndUntouched(uid, call_, message) {
+      await expect(call_).rejects.toThrow(message);
+      expect(await fenced(uid)).toBe(false);
+      expect((await db.doc(`accountDeletionJobs/${uid}`).get()).exists).toBe(false);
+      expect(await userDoc(uid)).toBeTruthy();
+    }
+
+    it('not a request recorded after this call was checked, even under the same ticket', async () => {
+      const uid = await eligible('b_replaced');
+      const replace = async () => {
+        await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
+        await call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' });
+      };
+      await refusedAndUntouched(uid, atSignInLookup(uid, replace, () => erase(uid)), /not the request|hold/);
+      expect((await requestDoc(uid)).state).toBe('waiting');
+    });
+
+    it('not one whose 14 days have not passed when it is accepted', async () => {
+      const uid = await eligible('b_hold');
+      const restart = () => db.doc(`accountErasureRequests/${uid}`).update({ requestedAt: Timestamp.now() });
+      await refusedAndUntouched(uid, atSignInLookup(uid, restart, () => erase(uid)), /14-day hold/);
+    });
+
+    it('not one whose sign-in was re-enabled outside the admin screen', async () => {
+      const uid = await eligible('b_enabled');
+      await auth.updateUser(uid, { disabled: false });
+      await refusedAndUntouched(uid, erase(uid), /Suspend the account/);
+    });
+
+    it('not an e-mail verified request once the address is no longer verified', async () => {
+      const uid = await createAccount('b_email', { emailVerified: true });
+      await suspend(uid);
+      await call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'account_email' });
+      await endHold(uid);
+      await db.doc(`users/${uid}`).update({ emailVerified: false });
+      await refusedAndUntouched(uid, erase(uid), /verified e-mail/);
+    });
+  });
+
+  describe('confirming a request', () => {
+    it('erases only the request the operator was shown', async () => {
+      const uid = await eligible('c_shown');
+      const shown = (await call({ action: 'status', userId: uid })).request.requestId;
+      await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
+      const next = (await call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' })).request;
+      expect(next.requestId).not.toBe(shown);
+      await endHold(uid);
+      const confirm = { action: 'erase', userId: uid, ticket: 'DEL-1', confirm: `ERASE ${uid}` };
+      await expect(call({ ...confirm, requestId: shown })).rejects.toThrow(/not the request/);
+      for (const requestId of [undefined, '', 'DEL-1']) {
+        await expect(call({ ...confirm, requestId })).rejects.toMatchObject({ code: 'invalid-argument' });
+      }
+      expect(await fenced(uid)).toBe(false);
+      expect((await call({ ...confirm, requestId: next.requestId })).deletion.status).toBe('complete');
     });
   });
 

@@ -100,6 +100,26 @@ function userRef(userId) {
   return db().doc(`users/${userId}`);
 }
 
+// Restoring access and accepting a deletion exclude each other. Every write that restores reads the
+// deletion fence in its own transaction, and accepting an operator deletion reads the lock and the
+// intent in its transaction (suspensionChangeState), so one of the two always sees the other.
+function deletionFenceRef(userId) {
+  return db().doc(`accountLifecycle/${userId}`);
+}
+
+function beingDeleted() {
+  const error = new HttpsError('failed-precondition', 'This account is being deleted and cannot be unsuspended.');
+  error.deletionUnderway = true;
+  return error;
+}
+
+// 'busy': a suspension change holds the lock. 'restoring': the last change asked for sign-in back.
+async function suspensionChangeState(tx, userId) {
+  const [lock, intent] = await Promise.all([tx.get(suspensionLockRef(userId)), tx.get(authIntentRef(userId))]);
+  if (lock.exists && leaseIsLive(lock.data() || {}, Timestamp.now().toMillis())) return 'busy';
+  return intent.exists && (intent.data() || {}).desiredDisabled === false ? 'restoring' : 'held';
+}
+
 function suspensionLockBody(existing, ownerOperationId, now, generation) {
   const kept = existing && Number.isInteger(existing.generation) ? existing.generation : 0;
   return {
@@ -168,7 +188,7 @@ async function setProductBlockedIfCurrent(userId, expectedGeneration) {
   return wrote;
 }
 
-async function withUserSuspensionLock(userId, fn, mode, resumeGeneration) {
+async function withUserSuspensionLock(userId, fn, mode, resumeGeneration, { restoring = false } = {}) {
   const lockRef = suspensionLockRef(userId);
   const intentRef = authIntentRef(userId);
   const ownerOperationId = randomUUID();
@@ -182,6 +202,7 @@ async function withUserSuspensionLock(userId, fn, mode, resumeGeneration) {
     generation = await db().runTransaction(async (tx) => {
       const snap = await tx.get(lockRef);
       const intentSnap = await tx.get(intentRef);
+      if (restoring && (await tx.get(deletionFenceRef(userId))).exists) throw beingDeleted();
       const now = Timestamp.now();
       const data = snap.exists ? (snap.data() || {}) : null;
       if (data && leaseIsLive(data, now.toMillis()) && data.ownerOperationId !== ownerOperationId) return null;
@@ -228,13 +249,14 @@ async function renewSuspensionLock(userId, ownerOperationId, generation) {
   });
 }
 
-async function commitOwnedSuspensionRecords(userId, ownerOperationId, generation, write, expectIntent) {
+async function commitOwnedSuspensionRecords(userId, ownerOperationId, generation, write, expectIntent, { restoring = false } = {}) {
   const lockRef = suspensionLockRef(userId);
   const intentRef = authIntentRef(userId);
   try {
     await db().runTransaction(async (tx) => {
       const snap = await tx.get(lockRef);
       const intentSnap = await tx.get(intentRef);
+      if (restoring && (await tx.get(deletionFenceRef(userId))).exists) throw beingDeleted();
       const data = snap.exists ? (snap.data() || {}) : null;
       const intent = intentSnap.exists ? (intentSnap.data() || {}) : null;
       if (!data || data.ownerOperationId !== ownerOperationId || data.generation !== generation) {
@@ -253,6 +275,7 @@ async function commitOwnedSuspensionRecords(userId, ownerOperationId, generation
     });
     return { outcome: 'committed' };
   } catch (err) {
+    if (err && err.deletionUnderway) return { outcome: 'deleting', error: err };
     if (err && (err.code === 'suspension/lock-lost' || err.message === 'suspension lock lost')) {
       return { outcome: 'lost' };
     }
@@ -288,6 +311,8 @@ async function compensateTowardLatest(userId) {
   if (observed.disabled === intent.desiredDisabled) return { matched: true, intent };
   const again = await readIntent(userId);
   if (!again || again.generation !== intent.generation) return { matched: false, superseded: true };
+  // Never hand sign-in back to an account whose deletion has been accepted.
+  if (again.desiredDisabled === false && await deletionFencePresent(userId)) return { matched: false, superseded: true };
   const sent = await sendAndConfirm(userId, again.desiredDisabled);
   const after = await readIntent(userId);
   if (!after || after.generation !== again.generation) return { matched: false, superseded: true };
@@ -375,7 +400,7 @@ async function reconcileStoredIntent(userId, requestedDesiredDisabled) {
         throw repairNotApplied(requestedDesiredDisabled, sent, kept);
       }
       return true;
-    }, 'resume', intent.generation);
+    }, 'resume', intent.generation, { restoring: requestedDesiredDisabled === false });
   } catch (err) {
     if (!suspensionLockBusy(err)) throw err;
     const latest = await readIntent(userId);
@@ -520,7 +545,8 @@ async function finishUnsuspend(request, userId, generation) {
         action: 'user.unsuspend',
         ...auditBase(request, userId, now),
       });
-    }, true);
+    }, true, { restoring: true });
+    if (completed.outcome === 'deleting') throw completed.error;
     if (completed.outcome !== 'committed') {
       await setProductBlockedIfCurrent(userId, heldGeneration);
       throw new HttpsError(
@@ -530,7 +556,7 @@ async function finishUnsuspend(request, userId, generation) {
       );
     }
     return { success: true };
-  }, 'resume', generation);
+  }, 'resume', generation, { restoring: true });
 }
 
 async function onAuthSettled(userId, generation, desiredDisabled, sent) {
@@ -756,9 +782,7 @@ async function adminUnsuspendUser(request) {
 
   if (!(await userRef(userId).get()).exists) throw new HttpsError('not-found', 'User not found.');
   // A deletion that has begun is never undone, so sign-in is not handed back.
-  if (await deletionFencePresent(userId)) {
-    throw new HttpsError('failed-precondition', 'This account is being deleted and cannot be unsuspended.');
-  }
+  if (await deletionFencePresent(userId)) throw beingDeleted();
   try {
     await getAuth().getUser(userId);
   } catch (err) {
@@ -800,7 +824,8 @@ async function adminUnsuspendUser(request) {
         productAccessBlocked: true,
         recordWritten: true,
       });
-    });
+    }, false, { restoring: true });
+    if (wrote.outcome === 'deleting') throw wrote.error;
     if (wrote.outcome !== 'committed') {
       const pub = await userRef(userId).get().catch(() => null);
       const data = pub && pub.exists ? pub.data() : null;
@@ -880,7 +905,8 @@ async function adminUnsuspendUser(request) {
         action: 'user.unsuspend',
         ...auditBase(request, userId, now),
       });
-    }, true);
+    }, true, { restoring: true });
+    if (completed.outcome === 'deleting') throw completed.error;
     if (completed.outcome !== 'committed') {
       await setProductBlockedIfCurrent(userId, generation).catch(() => {});
       throw new HttpsError(
@@ -890,12 +916,13 @@ async function adminUnsuspendUser(request) {
       );
     }
     return { success: true };
-  }, 'increment');
+  }, 'increment', undefined, { restoring: true });
 }
 
 module.exports = {
   hooks,
   SUSPENSION_CALL_TIMEOUT_SEC,
+  suspensionChangeState,
   adminSuspendUser,
   adminUnsuspendUser,
 };
