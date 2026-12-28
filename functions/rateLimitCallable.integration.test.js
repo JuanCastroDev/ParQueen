@@ -21,6 +21,13 @@ const { initializeApp, getApps } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const fs = require('fs');
 const path = require('path');
+const { randomInt } = require('node:crypto');
+
+// claimUsername refuses blocked and reserved words and reads some digits as letters, so a name built from the clock is
+// refused at certain instants. The random part here has no vowels, s, x or y, so it cannot spell a filtered word, and
+// the "2" keeps it from completing one with the prefix.
+const NAME_LETTERS = 'bcdfghjklmnpqrtvwz';
+const testName = (prefix) => `${prefix}_2${Array.from({ length: 8 }, () => NAME_LETTERS[randomInt(NAME_LETTERS.length)]).join('')}`;
 
 let indexModule;
 try {
@@ -717,7 +724,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('RL-U2: normal first claim succeeds', async () => {
         if (!indexModule) return;
-        const name = `rlu2_${Date.now()}`.slice(0, 20);
+        const name = testName('rlu2');
         const { result, error } = await callDirect(indexModule.claimUsername, uid, {}, { username: name });
         expect(error).toBeUndefined();
         expect(result.success).toBe(true);
@@ -729,7 +736,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('RL-U3: same-UID idempotent retry on an orphaned reservation succeeds without triggering cooldown', async () => {
         if (!indexModule) return;
-        const name = `rlu3_${Date.now()}`.slice(0, 20);
+        const name = testName('rlu3');
         const normalized = name.toLowerCase();
         // Simulate a reservation this exact uid already owns (e.g. from a
         // failed saveUserProfile) — no users/{uid} doc exists yet.
@@ -753,7 +760,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
         const BURST = 5;
         const results = await Promise.allSettled(
             Array.from({ length: BURST }, (_, i) =>
-                callDirect(indexModule.claimUsername, uid, {}, { username: `burst${i}_${Date.now()}`.slice(0, 20) }),
+                callDirect(indexModule.claimUsername, uid, {}, { username: testName(`burst${i}`) }),
             ),
         );
         const outcomes = results.map(r => r.value);
@@ -770,7 +777,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('RL-U6: an unavailable (already-taken) username attempt still consumes rate-limit quota', async () => {
         if (!indexModule) return;
-        const name = `rlu6_${Date.now()}`.slice(0, 20);
+        const name = testName('rlu6');
         const normalized = name.toLowerCase();
         await db.collection('usernames').doc(normalized).set({ uid: 'someone-else', claimedAt: Timestamp.now() });
         const { error } = await callDirect(indexModule.claimUsername, uid, {}, { username: name });
@@ -793,7 +800,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('RL-U8: the username uniqueness transaction remains correct — a different UID cannot steal a claimed name', async () => {
         if (!indexModule) return;
-        const name = `rlu8_${Date.now()}`.slice(0, 20);
+        const name = testName('rlu8');
         const normalized = name.toLowerCase();
         const first = await callDirect(indexModule.claimUsername, uid, {}, { username: name });
         expect(first.result.success).toBe(true);
@@ -811,13 +818,13 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('RL-U9: the 30-day rename cooldown is preserved and is independent of the rate limiter', async () => {
         if (!indexModule) return;
-        const oldName = `rlu9old_${Date.now()}`.slice(0, 20);
+        const oldName = testName('rlu9old');
         await db.collection('usernames').doc(oldName.toLowerCase()).set({ uid, claimedAt: Timestamp.now() });
         await db.collection('users').doc(uid).set({
             username: oldName,
             usernameChangedAt: Timestamp.fromMillis(Date.now() - 5 * 24 * 60 * 60 * 1000), // 5 days ago
         });
-        const { error } = await callDirect(indexModule.claimUsername, uid, {}, { username: `rlu9new_${Date.now()}`.slice(0, 20) });
+        const { error } = await callDirect(indexModule.claimUsername, uid, {}, { username: testName('rlu9new') });
         expect(error.code).toBe('failed-precondition');
         expect(error.message).toMatch(/\d+ days/);
         await db.collection('usernames').doc(oldName.toLowerCase()).delete();
@@ -826,7 +833,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
     it('RL-U10: exhausting the rate limit never creates a stray usernames document', async () => {
         if (!indexModule) return;
         seededDocId = await seedCounter(OP, uid, WIN, LIMIT);
-        await callDirect(indexModule.claimUsername, uid, {}, { username: `rlu10_${Date.now()}`.slice(0, 20) });
+        await callDirect(indexModule.claimUsername, uid, {}, { username: testName('rlu10') });
         const un = await db.collection('usernames').where('uid', '==', uid).get();
         expect(un.empty).toBe(true); // no partial/orphaned reservation from a rejected attempt
     });
@@ -839,7 +846,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it("PI-10/11: a brand-new account's first claim atomically creates the reservation, the users/{uid} doc, and its private/social + private/preferences siblings", async () => {
         if (!indexModule) return;
-        const name = `pi10_${Date.now()}`.slice(0, 20);
+        const name = testName('pi10');
         const { result, error } = await callDirect(indexModule.claimUsername, uid, {}, { username: name });
         expect(error).toBeUndefined();
         expect(result.success).toBe(true);
@@ -870,7 +877,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('PI-12: bootstrap is atomic — no partial state (reservation without account, or account without private docs) is ever observable', async () => {
         if (!indexModule) return;
-        const name = `pi12_${Date.now()}`.slice(0, 20);
+        const name = testName('pi12');
         await callDirect(indexModule.claimUsername, uid, {}, { username: name });
         const [userDoc, socialDoc, prefsDoc, reservation] = await Promise.all([
             db.collection('users').doc(uid).get(),
@@ -889,7 +896,7 @@ describe('RL-U claimUsername — callable behavioral tests', () => {
 
     it('PI-13/self-heal: a reservation orphaned before an account doc was ever created is idempotently self-healed on retry, not left permanently stuck', async () => {
         if (!indexModule) return;
-        const name = `pi13_${Date.now()}`.slice(0, 20);
+        const name = testName('pi13');
         // Simulate the pre-migration orphaned state found in the production
         // data audit: a reservation exists for this uid, but no users/{uid}
         // doc was ever created (e.g. an interruption before this callable
