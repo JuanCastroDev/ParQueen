@@ -67,13 +67,28 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     const end = await snapshotOf(s);
     expect(R.deniedOccurrences(end)).toEqual([]);
     expect(fnRow(end, 'sendMessage')).toEqual(fnRow(mid, 'sendMessage'));
-    expect(fnRow(end, 'generateSmartReplies').runtime.secrets).toEqual([]);
+    // The pinned CLI does not clear a binding the source stops declaring: it stays, unchanged and unused.
+    expect(fnRow(end, 'generateSmartReplies').runtime.secrets).toEqual(fnRow(before, 'generateSmartReplies').runtime.secrets);
     expect(s.launch.calls.map(c => c.args)).toEqual([
       // Round 2: simulation argv carries an option the real CLI rejects ("unknown option").
       ['deploy', '--project', PID, '--only', 'functions:sendMessage', '--non-interactive', P.SIMULATION_ONLY_ARG],
       ['deploy', '--project', PID, '--only', 'functions:generateSmartReplies', '--non-interactive', P.SIMULATION_ONLY_ARG],
     ]);
     expect(R.status(s.deps).attempts.map(x => [x.operation, x.status])).toEqual([['A', 'verified'], ['B', 'verified']]);
+  }, 60000);
+
+  it('accepts a cleared Gemini binding after B, and refuses any other change of secrets', async () => {
+    for (const [secretsAfter, status] of [
+      [() => [], 'verified'],
+      [secrets => secrets.map(x => ({ ...x, version: '99' })), 'failed'],
+      [secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }], 'failed'],
+    ]) {
+      const s = setup({ behaviour: { secretsAfter } });
+      expect((await runA(s)).status).toBe('verified');
+      const b = await runB(s);
+      expect(b.status).toBe(status);
+      if (status === 'failed') expect(b.problems).toEqual(['generateSmartReplies secrets are not exactly the policy\'s']);
+    }
   }, 60000);
 
   it('refuses B first, before any launch', async () => {

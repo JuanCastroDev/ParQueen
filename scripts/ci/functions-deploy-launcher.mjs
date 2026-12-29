@@ -3,10 +3,10 @@
 // It is the only code in the guard that can start a CLI against production, and it refuses to be
 // built while PRODUCTION_EXECUTION_ENABLED is false. The runner asks for it only on the protected
 // runner, after every other refusal. Its arguments, directory and environment are the ones the
-// runner sealed for this attempt; it adds one variable, the path of the federated credential. On the
-// protected runner the CLI's output goes to the private store: the workflow log is public.
+// runner sealed for this attempt; it adds the path of the federated credential and of the CLI's debug
+// log. On the protected runner the CLI's output goes to the private store: the workflow log is public.
 import { spawn } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PRODUCTION_EXECUTION_ENABLED, PRODUCTION_EXECUTION_BLOCKERS, SIMULATION_ONLY_ARG, PROJECT } from './functions-deploy-policy.mjs';
 
 export class LauncherError extends Error {
@@ -48,6 +48,12 @@ export function processRun(nodePath, script, args, { cwd, env, timeoutMs, record
   });
 }
 
+// The pinned CLI needs two settings beside the credential. Its debug log goes beside the sealed workspace,
+// where the predeploy hook refuses any file it does not know. The CLI's own permission forecast asks for a
+// right this identity must not have, so it is off; Google still checks every request.
+export const launchEnvironment = (env, { cwd, credentialsFile }) => ({ ...env, GOOGLE_APPLICATION_CREDENTIALS: credentialsFile,
+  FIREBASE_DEBUG_PATH: join(dirname(cwd), 'cli-log', 'firebase-debug.log'), FIREBASE_SKIP_INFORMATIONAL_IAM: '1' });
+
 export function productionLauncher({ toolchain, credentialsFile, record = null }) {
   if (!PRODUCTION_EXECUTION_ENABLED) fail('production-execution-disabled', PRODUCTION_EXECUTION_BLOCKERS.join('; '));
   if (!credentialsFile) fail('launcher-credentials', 'no federated credential');
@@ -55,6 +61,6 @@ export function productionLauncher({ toolchain, credentialsFile, record = null }
   return async (args, { cwd, env, timeoutMs }) => {
     const problems = launchArgumentProblems(args);
     if (problems.length) fail('launcher-arguments', problems.join('; '));
-    return processRun(toolchain.nodePath, script, args, { cwd, env: { ...env, GOOGLE_APPLICATION_CREDENTIALS: credentialsFile }, timeoutMs, record });
+    return processRun(toolchain.nodePath, script, args, { cwd, env: launchEnvironment(env, { cwd, credentialsFile }), timeoutMs, record });
   };
 }

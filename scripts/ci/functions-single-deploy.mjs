@@ -232,8 +232,9 @@ const svcOf = (snap, f) => snap.services.find(s => s.name === f.runtime.service)
 export function deniedOccurrences(snap) {
   const out = new Set();
   const denyRev = r => r && P.DENIED.revisions.includes(String(r).split('/').pop());
+  const recorded = f => P.DENIED_LABEL_SIBLINGS.some(s => f.region === P.REGION && s.function === f.id && s.hash === f.hash && s.revision === f.runtime.revision);
   for (const f of snap.functions) {
-    if (P.DENIED.hashes.includes(f.hash)) out.add(`${f.name}#hash`);
+    if (P.DENIED.hashes.includes(f.hash) && !recorded(f)) out.add(`${f.name}#hash`);
     if (denyRev(f.runtime.revision)) out.add(`${f.name}#revision`);
   }
   for (const s of snap.services) {
@@ -327,8 +328,9 @@ export function afterProblems(op, before, after, { predictedHash }) {
     if (['revision', 'secrets'].includes(k)) continue;
     if (stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${op.function}.${k} changed`);
   }
-  const keptSecrets = tb.runtime.secrets.filter(s => !op.secretsRemovable.includes(s.split('=')[0]));
-  if (stableJson(ta.runtime.secrets) !== stableJson(keptSecrets) || stableJson(ta.runtime.secrets) !== stableJson(op.runtime.secrets)) p.push(`${op.function} secrets are not exactly the policy's`);
+  // Either exactly the policy's bindings, or the removable ones exactly as they were (see secretsRemovable).
+  const removable = tb.runtime.secrets.every(s => op.secretsRemovable.includes(s.split('=')[0]));
+  if (!removable || ![op.runtime.secrets, tb.runtime.secrets].some(s => stableJson(ta.runtime.secrets) === stableJson(s))) p.push(`${op.function} secrets are not exactly the policy's`);
   if (ta.runtime.serviceAccountEmail !== op.runtime.serviceAccountEmail || ta.runtime.maxInstanceCount !== op.runtime.maxInstanceCount) p.push(`${op.function} runtime is not the policy's`);
   p.push(...servingProblems(after, ta, ta.runtime.revision));
   const sb = svcOf(before, tb); const sa = svcOf(after, ta);
@@ -346,7 +348,7 @@ export function plannedDelta(op, before, predictedHash) {
     operation: op.id, project: P.PROJECT.id, region: P.REGION, function: t.name,
     change: {
       hash: { from: t.hash, to: predictedHash }, revision: { from: t.runtime.revision, to: 'new revision, 100% of traffic' },
-      secrets: { from: t.runtime.secrets.map(s => s.split('=')[0]), to: op.runtime.secrets },
+      secrets: { from: t.runtime.secrets.map(s => s.split('=')[0]), to: op.runtime.secrets, ...(t.runtime.secrets.length ? { orKept: 'unchanged and unused: the pinned CLI does not clear a binding the source stops declaring' } : {}) },
     },
     unchanged: `every other field of ${op.function}, the other ${before.functions.length - 1} functions and the other ${before.services.length - 1} Cloud Run services`,
     deniedLeftAfter: op.pendingAfter ? `${op.pendingAfter.function} ${op.pendingAfter.revision} (Operation B)` : 'none',
@@ -618,6 +620,14 @@ export function workspaceConfigProblems(bytesOf) {
   if (!Object.values(rc.projects || {}).every(v => v === P.PROJECT.id)) p.push('.firebaserc maps an alias to another project');
   return p;
 }
+// The one file of the guard's own in the workspace (policy: SDK_SHIM). It is sealed with the
+// dependencies, so the predeploy hook verifies it too.
+function writeSdkShim(root) {
+  const { path, text } = P.SDK_SHIM;
+  const file = join(root, ...path.split('/')); mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { flag: 'wx', mode: 0o755 });
+  return { path, size: Buffer.byteLength(text), sha256: sha256(Buffer.from(text)), dependency: true };
+}
 async function buildWorkspace(deps, cache, main, toolchain) {
   const parent = mkdtempSync(join(deps.stateDir, 'workspaces', 'ws-'));
   const root = join(parent, 'ws'); mkdirSync(root);
@@ -631,7 +641,7 @@ async function buildWorkspace(deps, cache, main, toolchain) {
   // Every installed byte against the lockfile's own tarballs, before any dependency code runs.
   const locked = verifyLockedInstall(join(root, P.FUNCTIONS_SOURCE), bytesOf('functions/package-lock.json'), { cacheDir: deps.npmCacheDir });
   problemsOr('dependencies-not-locked', locked.problems);
-  const dependencies = { schema: 'parqueen-functions-deploy-dependencies/v1', entries: locked.entries.map(e => ({ ...e, path: `${P.FUNCTIONS_SOURCE}/${e.path}`, dependency: true })) };
+  const dependencies = { schema: 'parqueen-functions-deploy-dependencies/v1', entries: [...locked.entries.map(e => ({ ...e, path: `${P.FUNCTIONS_SOURCE}/${e.path}`, dependency: true })), writeSdkShim(root)] };
   const dependenciesPath = join(parent, 'dependencies.json');
   writeFileSync(dependenciesPath, stableJson(dependencies), { flag: 'wx' });
   const ws = verifyWorkspace(root, manifest, { dependencies });

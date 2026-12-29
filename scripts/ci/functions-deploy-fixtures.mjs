@@ -349,10 +349,14 @@ export function releaseCloudSpec(spec, over = {}) {
     event: spec.trigger === 'event', schedule: spec.schedule || null, private: spec.trigger !== 'callable', ...(event ? { eventTrigger: event } : {}), ...over,
   };
 }
-// Production before stage R1: A and B at their denied starts and every function the manifest says exists.
+// The recorded start state before stage R1: A and B at their denied starts and every function the manifest
+// says exists, with the label siblings of the policy and the replaced accounts of the manifest.
 export function releaseFleet() {
   const updates = Object.values(P.RELEASE_STAGES).flatMap(s => s.functions).filter(f => f.mode === 'update');
-  return [...defaultFleet().filter(f => ['sendMessage', 'generateSmartReplies'].includes(f.id)), ...updates.map(f => releaseCloudSpec(f))];
+  const recorded = id => { const s = P.DENIED_LABEL_SIBLINGS.find(x => x.function === id); return s ? { hash: s.hash, rev: s.revision } : {}; };
+  return [...defaultFleet().filter(f => ['sendMessage', 'generateSmartReplies'].includes(f.id)),
+    ...updates.map(f => releaseCloudSpec(f, { ...recorded(f.name), ...(f.replacesServiceAccount ? { sa: f.replacesServiceAccount } : {}) })),
+    { id: 'generateListingDescription', ...recorded('generateListingDescription'), sa: sa('parqueen-ai'), max: 20, secrets: [] }];
 }
 // What discovery reports for the release functions.
 export function releaseDiscovery() {
@@ -566,9 +570,12 @@ export function fakeCli(cloud, behaviour = {}) {
         cloud.addFunction(releaseCloudSpec(P.releaseSpec(id), { hash: 'a'.repeat(40), rev: `${id.toLowerCase()}-00000-new` }));
         fn = cloud.fns.get(fnFull(id));
       }
+      // The real CLI sends the declared account with every update.
+      if (!behaviour.keepAccount && P.releaseSpec(id)) fn.serviceConfig.serviceAccountEmail = P.releaseSpec(id).serviceAccount;
       const secrets = fn.serviceConfig.secretEnvironmentVariables || [];
       const versions = Object.fromEntries(secrets.filter(x => id !== 'generateSmartReplies').map(x => [x.secret, x.version]));
-      cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2, versions), upload, secrets: id === 'generateSmartReplies' ? [] : secrets });
+      // The real CLI leaves a binding the source no longer declares out of its update mask, so it stays.
+      cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2, versions), upload, secrets: id === 'generateSmartReplies' && behaviour.secretsAfter ? behaviour.secretsAfter(secrets) : secrets });
     }
     if (behaviour.result) return behaviour.result;
     return { code: 0, signal: null };

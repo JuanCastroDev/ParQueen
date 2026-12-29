@@ -60,7 +60,7 @@ export function declaredProblems(op, discovered) {
     for (const [k, v] of Object.entries(o)) if (!allowed.has(k) && !isReset(v)) p.push(`${want.name} declares option ${k}`);
     if (o.labels && stableJson(o.labels) !== '{}') p.push(`${want.name} declares labels`);
     const declared = specOf(ep);
-    const reviewed = Object.fromEntries(Object.entries(want).filter(([k]) => k !== 'mode'));
+    const reviewed = Object.fromEntries(Object.entries(want).filter(([k]) => !['mode', 'replacesServiceAccount'].includes(k)));
     if (stableJson(declared) !== stableJson(reviewed)) p.push(`${want.name} source declaration differs from the reviewed release manifest`);
   }
   return p;
@@ -69,6 +69,10 @@ export function declaredProblems(op, discovered) {
 const mib = (text) => { const m = /^(\d+)(Mi|Gi|M|G)$/.exec(String(text)); return m ? Number(m[1]) * (m[2].startsWith('G') ? 1024 : 1) : NaN; };
 const secretKeys = row => row.runtime.secrets.map(s => s.split('=')[0]).sort();
 
+// The account an existing target may run under before its stage writes: the declared one, or the old one
+// the manifest names. (After a partial attempt some targets already have the declared one.)
+const accountBefore = (want, row) => (want.replacesServiceAccount && row.runtime.serviceAccountEmail === want.replacesServiceAccount
+  ? { ...want, serviceAccount: want.replacesServiceAccount } : want);
 // Declared identity and runtime against one live row. Used before (a deploy must not silently change
 // anything) and after.
 export function runtimeProblems(want, row) {
@@ -161,7 +165,7 @@ export function beforeProblems(op, snap, { predecessorReceipt, state, h }) {
   }
   for (const want of op.functions.filter(f => state.present.includes(f.name))) {
     const row = snap.functions.find(f => f.id === want.name);
-    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(want, row));
+    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(accountBefore(want, row), row));
   }
   return p;
 }
@@ -200,7 +204,9 @@ export function afterProblems(op, before, after, { predictedHashes, envSha256, j
       if (ta.runtime.revision === tb.runtime.revision) p.push(`${id} revision not replaced`);
       if (ta.build.name === tb.build.name) p.push(`${id} build not replaced`);
       for (const k of ['labelsSha256', 'environment']) if (ta[k] !== tb[k]) p.push(`${id}.${k} changed`);
-      for (const k of Object.keys(tb.runtime)) if (k !== 'revision' && stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${id}.${k} changed`);
+      // runtimeProblems above already required the declared account; only a recorded old one may give way.
+      const mayChange = ['revision', ...(tb.runtime.serviceAccountEmail === want.replacesServiceAccount ? ['serviceAccountEmail'] : [])];
+      for (const k of Object.keys(tb.runtime)) if (!mayChange.includes(k) && stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${id}.${k} changed`);
       const sb = h.svcOf(before, tb);
       if (sa) for (const k of ['name', 'uri', 'ingress', 'iamSha256', 'invokerPublic', 'invokerSha256']) if (stableJson(sa[k]) !== stableJson(sb[k])) p.push(`${id} service ${k} changed`);
     } else if (sa) {
@@ -219,6 +225,7 @@ export function plannedDelta(op, before, predictedHashes, { force }) {
     functions: op.functions.map((f) => {
       const row = before.functions.find(x => x.id === f.name);
       return { name: f.name, change: row ? 'update' : 'create', trigger: f.trigger, serviceAccount: f.serviceAccount,
+        ...(row && row.runtime.serviceAccountEmail !== f.serviceAccount ? { serviceAccountBefore: row.runtime.serviceAccountEmail } : {}),
         hash: { from: row ? row.hash : null, to: predictedHashes[f.name] } };
     }),
     force,

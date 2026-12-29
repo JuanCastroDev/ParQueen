@@ -1,6 +1,8 @@
 // Part of the Functions deploy runner suite: release stages R1..Rn, after Operations A and B.
 // Disposable repositories, ephemeral keys and a fake cloud reached through the runner's real GET
 // adapter. Nothing here touches the network or production.
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
@@ -92,6 +94,64 @@ describe('release sequence', () => {
   });
   it('lets the real source through the waitlist guard for every stage', () => {
     for (const stage of Object.values(P.RELEASE_STAGES)) expect(waitlistDecide({ project: P.PROJECT.id, only: selectorOf(stage), source: REPO }).ok).toBe(true);
+  });
+});
+
+describe('the recorded start state', () => {
+  const denied = /^start-state: .*unexpected denied state/;
+  it('records exactly three functions that share a denied label, none of them an operation', () => {
+    expect(P.DENIED_LABEL_SIBLINGS.map(s => s.function)).toEqual(['analyzeSign', 'generateListingDescription', 'exchangePhoneAuthSession']);
+    for (const s of P.DENIED_LABEL_SIBLINGS) {
+      expect(P.DENIED.hashes).toContain(s.hash);
+      expect(P.DENIED.revisions).not.toContain(s.revision);
+      expect(s.revision.startsWith(`${s.function.toLowerCase()}-`)).toBe(true);
+    }
+  });
+  it('accepts them only as recorded: another revision, label or function with a denied label refuses A', async () => {
+    const [sign, listing, phone] = P.DENIED_LABEL_SIBLINGS.map(s => s.function);
+    for (const change of [
+      c => { const f = fn(c, sign); f.serviceConfig.revision = 'analyzesign-00016-new'; },
+      c => { fn(c, listing).labels['firebase-functions-hash'] = P.DENIED.hashes[0]; },
+      c => { fn(c, phone).labels['firebase-functions-hash'] = P.DENIED.hashes[1]; },
+      c => { fn(c, 'claimSpot').labels['firebase-functions-hash'] = P.DENIED.hashes[0]; },
+    ]) {
+      const s = setup(); change(s.cloud);
+      expect(await refusal(R.inspect(input('A'), s.deps))).toMatch(denied);
+      expect(s.cloud.state.mutations).toBe(0);
+    }
+  });
+  it('seals the SDK shim with the workspace: the hook refuses a changed one, and nothing is written', async () => {
+    const seen = [];
+    const s = setup({ behaviour: { before: ({ cwd }) => {
+      const shim = join(cwd, ...P.SDK_SHIM.path.split('/')); seen.push(readFileSync(shim, 'utf8'));
+      chmodSync(shim, 0o644); writeFileSync(shim, `${P.SDK_SHIM.text}// edited`);
+    } } });
+    expect((await run(s, 'A')).status).toBe('not-applied');
+    expect(seen).toEqual([P.SDK_SHIM.text]);
+    expect(s.cloud.state.mutations).toBe(0);
+  });
+  it('moves the two suspension functions off their recorded account in R5, and accepts no other account', async () => {
+    const holder = {};
+    const s = setup({ behaviour: holder });
+    await through(s, 'A', 'B', 'R1', 'R2', 'R3', 'R4');
+    const [from, to] = ['parqueen-admin-write', 'parqueen-admin-auth'].map(n => `${n}@${PID}.iam.gserviceaccount.com`);
+    const accounts = () => ['adminSuspendUser', 'adminUnsuspendUser'].map(id => fn(s.cloud, id).serviceConfig.serviceAccountEmail);
+    expect(accounts()).toEqual([from, from]);
+    const row = fn(s.cloud, 'adminSuspendUser').serviceConfig;
+    row.serviceAccountEmail = `parqueen-user@${PID}.iam.gserviceaccount.com`;
+    expect(await refusal(R.inspect(input('R5'), s.deps))).toMatch(/^start-state.*adminSuspendUser service account differs/);
+    row.serviceAccountEmail = from;
+    const shown = (await R.inspect(input('R5'), s.deps)).delta.functions;
+    expect(shown.filter(f => f.serviceAccountBefore).map(f => [f.name, f.serviceAccountBefore, f.serviceAccount]))
+      .toEqual([['adminSuspendUser', from, to], ['adminUnsuspendUser', from, to]]);
+    holder.keepAccount = true;
+    const kept = await run(s, 'R5');
+    expect(kept.status).toBe('failed');
+    expect(kept.problems.join(';')).toMatch(/adminSuspendUser service account differs from the reviewed one/);
+    holder.keepAccount = false;
+    const retry = await run(s, 'R5', { resolves: [kept.attemptId] });
+    expect({ status: retry.status, problems: retry.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    expect(accounts()).toEqual([to, to]);
   });
 });
 

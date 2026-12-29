@@ -533,7 +533,8 @@
      "memoryMb": null,
      "timeoutSeconds": 60,
      "secrets": [],
-     "mode": "update"
+     "mode": "update",
+     "replacesServiceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com"
     },
     {
      "name": "adminUnsuspendUser",
@@ -543,7 +544,8 @@
      "memoryMb": null,
      "timeoutSeconds": 60,
      "secrets": [],
-     "mode": "update"
+     "mode": "update",
+     "replacesServiceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com"
     },
     {
      "name": "adminEraseAccount",
