@@ -121,6 +121,20 @@ describe('T15 Hosting baselines and the narrow route', () => {
   });
 });
 
+describe('switched-off features', () => {
+  it('names the setting the erasure function actually reads', () => {
+    expect(P.DISABLED_SETTINGS.map(s => `${s.function}:${s.key}`)).toContain('adminEraseAccount:OPERATOR_DELETION_FOUNDER_UID');
+    expect(read('functions/accountErasureOperator.js')).toContain('process.env.OPERATOR_DELETION_FOUNDER_UID');
+  });
+  it('are not turned on by a committed environment file', () => {
+    const files = readdirSync(join(REPO_ROOT, 'functions')).filter(f => /^\.env(\.|$)/.test(f));
+    expect(files).toContain(`.env.${P.PROJECT.id}`);
+    for (const f of files) {
+      for (const { key } of P.DISABLED_SETTINGS) expect(read(`functions/${f}`)).not.toMatch(new RegExp(`^\\s*(export\\s+)?${key}\\s*=`, 'm'));
+    }
+  });
+});
+
 describe('PR gate wiring', () => {
   it('runs every deploy-guard suite through the guard config, with the signing variable empty', async () => {
     const { DEPLOY_GUARD_SUITES } = await import('./functions-deploy.vitest.config.mjs');

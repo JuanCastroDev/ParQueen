@@ -39,11 +39,12 @@ trigger, runtime service account, limits, secrets, event path and retry, or sche
 | R6 to R9 | The 38 functions whose own code did not change (their dependencies did), so production matches one commit | No |
 
 **Operator-assisted erasure stays off.** `adminEraseAccount` refuses every call until `OPERATOR_DELETION_FOUNDER_UID` is
-in the deployed environment. A stage refuses an environment that differs from the live one (`env-would-change`), so no
-stage can add that value. Turning the feature on therefore needs its own reviewed change to this guard or another
-approved route, plus a separate founder authorization. `docs/OPERATOR_ACCOUNT_DELETION.md` does not provide one.
-`adminEraseAccount` shares R5 with `adminUnsuspendUser`, whose new version is what keeps unsuspend and erase apart: do
-not turn the feature on unless R5 ended `verified`.
+in its deployed environment. The guard refuses every operation and stage (`disabled-setting`) while that name is in the
+environment to be deployed, even empty, or set on the live function as a variable or a secret. The list is
+`DISABLED_SETTINGS` in `scripts/ci/functions-deploy-policy.mjs`. Setting the value by hand therefore stops every later
+guarded deployment, urgent ones included, until it is removed. Turning the feature on needs its own reviewed change;
+see "Activation" in `docs/OPERATOR_ACCOUNT_DELETION.md`. `adminEraseAccount` shares R5 with `adminUnsuspendUser`, whose
+new version is what keeps unsuspend and erase apart: do not turn the feature on unless R5 ended `verified`.
 
 `sendMessage` and `generateSmartReplies` are never in a stage. `generateListingDescription` is left out: no screen
 reaches it.

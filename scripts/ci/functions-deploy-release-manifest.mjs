@@ -17,8 +17,8 @@ export const MANIFEST_SCHEMA = 'parqueen-functions-release/v1';
 // Order is the deployment order; R1 follows Operation B. R1-R5 are what version 1.0 needs. R6-R9
 // redeploy functions whose own code did not change, so that production matches one commit.
 // adminEraseAccount stays in the same stage as the adminUnsuspendUser that excludes it, never an earlier
-// one. It refuses every call until OPERATOR_DELETION_FOUNDER_UID is in the deployed environment, and a
-// stage refuses an environment that differs from the live one, so no stage can turn it on.
+// one. It refuses every call until OPERATOR_DELETION_FOUNDER_UID is in the deployed environment, and the
+// guard refuses to run while it is (DISABLED_SETTINGS in functions-deploy-policy.mjs).
 export const GROUPS = Object.freeze([
   ['R1', 'New callables', 'openConversation startRequest submitReport discoverPings'],
   ['R2', 'New record triggers', 'recordConversationEvents syncBlockAuthority syncPublicProfile screenClientReport screenClientChat'],

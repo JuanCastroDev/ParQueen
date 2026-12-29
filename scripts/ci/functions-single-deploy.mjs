@@ -613,6 +613,20 @@ export function predictLabel({ sourceHash, userEnv, liveHashedEnv, secretVersion
   return sha1([sourceHash, sha1(JSON.stringify(env)), sha1(JSON.stringify(secretVersions))].filter(Boolean).join(''));
 }
 
+// A switched-off feature stays off: refused while its setting is supplied to the deploy (even empty),
+// or set as a variable or a secret on the live function that reads it, in any region.
+async function refuseDisabledSettings(deps, before, userEnv) {
+  for (const { key, function: id, feature } of P.DISABLED_SETTINGS) {
+    if (Object.hasOwn(userEnv, key)) refuse('disabled-setting', `${key} is in the environment to be deployed: ${feature} stays off`);
+    for (const row of before.functions.filter(f => f.id === id)) {
+      const live = await deps.live.hashedEnv(row.name);
+      if (Object.hasOwn(live, key) || row.runtime.secrets.some(x => x.startsWith(`${key}=`))) {
+        refuse('disabled-setting', `${key} is set on the live ${id}: ${feature} stays off`);
+      }
+    }
+  }
+}
+
 // ── What would change ─────────────────────────────────────────────────────────────────────────────
 // The env the CLI would deploy must already be the env each existing target runs with.
 async function liveEnvOf(deps, row, userEnv) {
@@ -740,6 +754,7 @@ export async function prepare(input, deps) {
     predecessorReceipt = latest.terminal.receipt;
   }
   const { snapshot: before, sha256: beforeSha256 } = await deps.live.stableSnapshot();
+  await refuseDisabledSettings(deps, before, await deps.userEnv(ws.root, toolchain));
   const assess = op.release ? assessStage : assessOperation;
   const change = await assess(op, deps, { journal, before, predecessorReceipt, fleet: R.effectiveFleet(fleet, journal.attempts()), ws, toolchain, discovered });
 

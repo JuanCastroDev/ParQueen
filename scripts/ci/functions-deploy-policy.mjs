@@ -38,6 +38,13 @@ export const PRODUCTION_EXECUTION_BLOCKERS = Object.freeze([
 // before it reads any configuration ("unknown option"), so a simulation can never drive a real CLI.
 export const SIMULATION_ONLY_ARG = '--parqueen-simulation-only';
 
+// Switched-off features stay off. Each setting here turns one on, so no operation or stage runs while
+// it is in the environment to be deployed, or set on the live function that reads it. Removing an
+// entry is the activation decision: a reviewed change to this file, with its own founder authorization.
+export const DISABLED_SETTINGS = Object.freeze([
+  Object.freeze({ key: 'OPERATOR_DELETION_FOUNDER_UID', function: 'adminEraseAccount', feature: 'operator-assisted account erasure' }),
+]);
+
 // Revisions that must never serve again, identified by firebase-functions-hash label and by
 // Cloud Run revision name. A label match under any revision name is denied too.
 export const DENIED = Object.freeze({

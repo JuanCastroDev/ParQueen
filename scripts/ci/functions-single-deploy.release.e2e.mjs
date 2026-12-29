@@ -100,10 +100,30 @@ describe('release refusals before anything is written', () => {
   beforeAll(async () => { s = setup(); await through(s, 'A', 'B'); }, 600000);
   const written = () => s.cloud.state.mutations;
 
+  const withSetting = value => async (...args) => ({ ...await s.deps.userEnv(...args), OPERATOR_DELETION_FOUNDER_UID: value });
   it('refuses an environment that would turn operator erasure on', async () => {
-    const userEnv = async (...args) => ({ ...await s.deps.userEnv(...args), OPERATOR_DELETION_FOUNDER_UID: 'synthetic-founder' });
     const configured = setup({ cloud: s.cloud, stateDir: s.deps.stateDir });
-    expect(await refusal(R.inspect(input('R1'), { ...configured.deps, userEnv }))).toMatch(/^env-would-change/);
+    for (const value of ['synthetic-founder', '']) {
+      expect(await refusal(R.inspect(input('R1'), { ...configured.deps, userEnv: withSetting(value) }))).toMatch(/^disabled-setting: .*OPERATOR_DELETION_FOUNDER_UID/);
+    }
+    expect(written()).toBe(2);
+  });
+  it('refuses Operation A too while the erasure setting would be deployed', async () => {
+    const fresh = setup();
+    expect(await refusal(R.inspect(input('A'), { ...fresh.deps, userEnv: withSetting('synthetic-founder') }))).toMatch(/^disabled-setting/);
+    expect(fresh.cloud.state.mutations).toBe(0);
+  });
+  it('refuses while the erasure setting is live on the function, as a variable or a secret', async () => {
+    for (const set of [
+      c => { c.environmentVariables.OPERATOR_DELETION_FOUNDER_UID = 'synthetic-founder'; },
+      c => { c.secretEnvironmentVariables = [{ key: 'OPERATOR_DELETION_FOUNDER_UID', secret: 'synthetic', version: '1' }]; },
+    ]) {
+      s.cloud.addFunction(releaseCloudSpec(P.releaseSpec('adminEraseAccount')));
+      set(fn(s.cloud, 'adminEraseAccount').serviceConfig);
+      expect(await refusal(R.inspect(input('R1'), s.deps))).toMatch(/^disabled-setting: .*live adminEraseAccount/);
+      s.cloud.fns.delete(fnName('adminEraseAccount'));
+      s.cloud.svcs.delete(`projects/${PID}/locations/${P.REGION}/services/admineraseaccount`);
+    }
     expect(written()).toBe(2);
   });
   it('refuses a release decision signed over another predecessor receipt', async () => {
