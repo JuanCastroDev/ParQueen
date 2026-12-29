@@ -123,6 +123,10 @@ export function verifyDecision(text, { anchor, environment, now, expected }) {
   }
   if ((p.prerequisites.deviceProofSha256 !== null) !== op.requiresDeviceProof) fail('authority-prerequisite', 'device proof');
   if ((p.prerequisites.predecessorReceiptSha256 !== null) !== Boolean(op.predecessor)) fail('authority-prerequisite', 'predecessor receipt');
+  // Well formed is not enough: the founder signs over the exact proof and receipt this run uses.
+  for (const k of ['deviceProofSha256', 'predecessorReceiptSha256']) {
+    if (p.prerequisites[k] !== expected.prerequisites[k]) fail('authority-binding', `prerequisites.${k}`);
+  }
   if (!Array.isArray(p.resolves) || p.resolves.some(r => typeof r !== 'string') || new Set(p.resolves).size !== p.resolves.length) fail('authority-field', 'resolves');
   // The backend HOLD exception is its own clause: one operation, its own id and expiry, a real statement.
   exact(p.holdException, ['id', 'operation', 'function', 'statement', 'expiresAt'], 'holdException');

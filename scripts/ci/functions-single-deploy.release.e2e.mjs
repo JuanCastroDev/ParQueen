@@ -106,6 +106,13 @@ describe('release refusals before anything is written', () => {
     expect(await refusal(R.inspect(input('R1'), { ...configured.deps, userEnv }))).toMatch(/^env-would-change/);
     expect(written()).toBe(2);
   });
+  it('refuses a release decision signed over another predecessor receipt', async () => {
+    const ins = await R.inspect(input('R1'), s.deps);
+    const other = { ...ins.expected, prerequisites: { ...ins.expected.prerequisites, predecessorReceiptSha256: 'e'.repeat(64) } };
+    expect(await refusal(R.execute({ ...input('R1'), decision: signDecision(other, key, { now: t }).text }, s.deps)))
+      .toMatch(/^authority-binding: .*prerequisites\.predecessorReceiptSha256/);
+    expect(written()).toBe(2);
+  });
   it('refuses a stage out of order', async () => {
     expect(await refusal(R.inspect(input('R2'), s.deps))).toMatch(/^predecessor-missing/);
     expect(written()).toBe(2);

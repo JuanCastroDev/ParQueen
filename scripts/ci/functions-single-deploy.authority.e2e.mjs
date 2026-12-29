@@ -60,6 +60,23 @@ describe('T05 founder authority at the runner', () => {
     expect(await refusal(R.execute({ ...inputA({ deviceProof: p }), decision: signDecision(ins2.expected, key, { now: t, hold: { statement: '        ' } }).text }, s.deps))).toBe('authority-hold');
     expect(s.cloud.state.mutations).toBe(0);
   }, 60000);
+  it('refuses a decision signed over another device proof than the one presented', async () => {
+    const s = setup();
+    const signed = proof(); const presented = proof();
+    const ins = await R.inspect(inputA({ deviceProof: signed }), s.deps);
+    const decision = signDecision(ins.expected, key, { now: t }).text;
+    await expect(R.execute({ ...inputA({ deviceProof: presented }), decision }, s.deps)).rejects.toThrow(/prerequisites\.deviceProofSha256/);
+    expect(s.cloud.state.mutations).toBe(0);
+    expect(openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' }).attempts()).toEqual([]);
+  }, 60000);
+  it('refuses a decision signed over another Operation A receipt than the one in the journal', async () => {
+    const s = setup();
+    expect((await runA(s)).status).toBe('verified');
+    const sign = exp => signDecision({ ...exp, prerequisites: { ...exp.prerequisites, predecessorReceiptSha256: 'e'.repeat(64) } }, key, { now: t }).text;
+    await expect(runB(s, { sign })).rejects.toThrow(/prerequisites\.predecessorReceiptSha256/);
+    expect(s.cloud.state.mutations).toBe(1);
+    expect(openJournal(join(s.deps.stateDir, 'journal-simulation'), { environment: 'simulation' }).attempts().map(a => a.operation)).toEqual(['A']);
+  }, 60000);
   it('refuses a decision once production changed after it was bound', async () => {
     const s = setup();
     const p = proof();

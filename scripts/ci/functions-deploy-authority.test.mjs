@@ -52,6 +52,28 @@ describe('T05 deployment decision', () => {
     }
     expect(code(() => verifyDecision(signDecision({ ...expected, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } }, key, { now }).text, ctx()))).toBe('authority-prerequisite');
   });
+  // Signed over one value, computed another: each prerequisite, in each direction.
+  const signedOver = prerequisites => signDecision({ ...expected, prerequisites }, key, { now }).text;
+  const refusal = (text, o) => { try { verifyDecision(text, ctx(o)); } catch (e) { return e.message; } return 'accepted'; };
+  const forB = { ...expected, operation: 'B', prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: h('6') } };
+  it('refuses a signed device proof hash that is not the proof this run holds', () => {
+    expect(refusal(signedOver({ deviceProofSha256: h('9'), predecessorReceiptSha256: null }))).toBe('authority-binding: prerequisites.deviceProofSha256');
+  });
+  it('refuses a signed device proof hash when this run holds no proof', () => {
+    const none = { ...expected, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } };
+    expect(refusal(signDecision(expected, key, { now }).text, { expected: none })).toBe('authority-binding: prerequisites.deviceProofSha256');
+  });
+  it('refuses a signed predecessor receipt hash that is not the receipt in the journal', () => {
+    const text = signDecision({ ...forB, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: h('9') } }, key, { now }).text;
+    expect(refusal(text, { expected: forB })).toBe('authority-binding: prerequisites.predecessorReceiptSha256');
+  });
+  it('refuses a signed predecessor receipt hash when this run has no receipt', () => {
+    const none = { ...forB, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } };
+    expect(refusal(signDecision(forB, key, { now }).text, { expected: none })).toBe('authority-binding: prerequisites.predecessorReceiptSha256');
+  });
+  it('accepts the exact predecessor receipt hash', () => {
+    expect(refusal(signDecision(forB, key, { now }).text, { expected: forB })).toBe('accepted');
+  });
   it('requires a real, operation-bound HOLD exception with its own expiry', () => {
     const hold = o => code(() => verifyDecision(signDecision(expected, key, { now, hold: o }).text, ctx()));
     expect(hold({ statement: '        ' })).toBe('authority-hold');
