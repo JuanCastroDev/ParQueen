@@ -10,6 +10,10 @@
 // every successor operation until `reconcile` (and, for a failed attempt, a founder decision that
 // names it) resolves it. Nothing is retried automatically.
 //
+// FD-G2 disposition. An attempt whose outcome can never be established is closed only as `abandoned`,
+// only directly after a `disposition` record holding the founder's signed document, and it keeps
+// blocking exactly like a failed one until a later decision names it. Its records are kept.
+//
 // Integrity, and its limit. Records are checked on every read:
 //   - each attempt's records form a hash chain whose first record is anchored in the decision file;
 //   - stages follow the allowed transitions, and a terminal status must agree with the observation
@@ -39,9 +43,11 @@ export class JournalError extends Error {
 const fail = (code, detail) => { throw new JournalError(code, detail); };
 const ID = /^[0-9A-Za-z][0-9A-Za-z._-]{7,120}$/;
 export const TERMINAL_OK = Object.freeze(['verified', 'not-applied']);
-export const TERMINAL_ALL = Object.freeze(['verified', 'not-applied', 'failed']);
+export const TERMINAL_ALL = Object.freeze(['verified', 'not-applied', 'failed', 'abandoned']);
+// Finished, and still blocking until a later verified attempt whose founder decision named it.
+export const NEEDS_DECISION = Object.freeze(['failed', 'abandoned']);
 export const STAGES = Object.freeze(['intent', 'launch', 'session-consumed', 'exit', 'after-unavailable', 'after-unchanged', 'pending-operation',
-  'ambiguous-operation', 'observation', 'no-write', 'reconcile', 'terminal']);
+  'ambiguous-operation', 'observation', 'no-write', 'reconcile', 'disposition', 'terminal']);
 export const LEDGER_SCHEMA = 'parqueen-functions-deploy-ledger/v1';
 
 function writeExclusive(path, text) {
@@ -82,6 +88,12 @@ export function transitionProblems(id, recs, environment) {
   const before = recs.slice(0, ti);
   const lastObservation = [...before].reverse().find(r => r.stage === 'observation') || null;
   if (!TERMINAL_ALL.includes(t.status)) p.push(`terminal status ${t.status}`);
+  const previous = before[before.length - 1];
+  if (t.status === 'abandoned' && (previous?.stage !== 'disposition' || !/^[0-9a-f]{64}$/.test(previous.documentSha256 || '')
+    || t.dispositionSha256 !== previous.documentSha256 || t.resolvedBy !== 'disposition')) {
+    p.push('abandoned without the signed disposition record before it');
+  }
+  if (t.status !== 'abandoned' && t.resolvedBy === 'disposition') p.push('a disposition can only abandon');
   if (t.status === 'verified') {
     const r = t.receipt;
     if (!launched) p.push('verified without a launch');
@@ -197,11 +209,11 @@ export function openJournal(dir, { environment }) {
     all.forEach((a, i) => { if (a.sequence !== i + 1) fail('journal-sequence', `${a.id} has sequence ${a.sequence}, expected ${i + 1}`); });
     return all;
   };
-  // Attempts that block: never finished, or finished `failed` and not yet resolved by a later
-  // verified attempt whose founder decision named them.
+  // Attempts that block: never finished, or finished `failed` or `abandoned` and not yet resolved by
+  // a later verified attempt whose founder decision named them.
   const blockingOf = (all) => {
     const resolved = new Set(all.filter(a => a.status === 'verified').flatMap(a => a.intent.resolves || []));
-    return all.filter(a => a.status === 'unresolved' || (a.status === 'failed' && !resolved.has(a.id)));
+    return all.filter(a => a.status === 'unresolved' || (NEEDS_DECISION.includes(a.status) && !resolved.has(a.id)));
   };
   const blocking = () => blockingOf(attempts());
 
@@ -218,8 +230,18 @@ export function openJournal(dir, { environment }) {
     return rec;
   };
 
+  // Terminal: verified and not-applied release the lock; failed and abandoned release it but keep
+  // blocking until a founder decision names the attempt. Unknown outcomes are never terminal.
+  const finish = (id, status, body, token, { resolvedBy = null } = {}) => {
+    if (!TERMINAL_ALL.includes(status)) fail('journal-status', status);
+    const rec = append(id, 'terminal', { status, resolvedBy, ...body }, token);
+    ledgerAppend('terminal', id, rec);
+    if (currentLock()?.token === token) unlinkSync(lockPath);
+    return rec;
+  };
+
   return Object.freeze({
-    environment, dir, records, status, attempts, blocking, currentLock,
+    environment, dir, records, status, attempts, blocking, currentLock, finish,
     ledgerHead() { const all = ledger(); return all.length ? { n: all.length, sha256: digestOf(all[all.length - 1]) } : { n: 0, sha256: null }; },
     // Reserve: lock; then, under the lock, blockers and the caller's prerequisites; then the
     // decision; then the intent and its ledger entry. Any failure leaves no lock behind.
@@ -230,7 +252,7 @@ export function openJournal(dir, { environment }) {
       if (!writeExclusive(lockPath, stableJson({ token, attemptId, operation }))) fail('journal-locked', currentLock()?.attemptId || 'unknown holder');
       try {
         const all = attempts();
-        const blockers = blockingOf(all).filter(a => !(a.status === 'failed' && resolves.includes(a.id)));
+        const blockers = blockingOf(all).filter(a => !(NEEDS_DECISION.includes(a.status) && resolves.includes(a.id)));
         if (blockers.length) fail('journal-unresolved', blockers.map(a => `${a.id} ${a.status}`).join(', '));
         if (underLock) underLock(Object.freeze({ attempts: all }));
         const rec = { environment, attemptId, seq: 0, stage: 'intent', at: new Date().toISOString(), prev: null, token, decisionId, operation,
@@ -247,14 +269,13 @@ export function openJournal(dir, { environment }) {
     },
     append,
     observe: (id, body, token) => append(id, 'observation', body, token),
-    // Terminal: verified and not-applied release the lock; failed releases it but keeps blocking
-    // until a founder decision names the attempt. Unknown outcomes are never terminal.
-    finish(id, status, body, token, { resolvedBy = null } = {}) {
-      if (!TERMINAL_ALL.includes(status)) fail('journal-status', status);
-      const rec = append(id, 'terminal', { status, resolvedBy, ...body }, token);
-      ledgerAppend('terminal', id, rec);
-      if (currentLock()?.token === token) unlinkSync(lockPath);
-      return rec;
+    // The founder's disposition, already verified by the caller: its id is consumed like a
+    // decision's (so `revoke` burns it too), the signed text is retained, and the attempt closes.
+    abandon(id, { dispositionId, documentSha256, document, observed }, token) {
+      if (!ID.test(dispositionId)) fail('journal-id', dispositionId);
+      if (!writeExclusive(join(dir, 'decisions', dispositionId), stableJson({ attemptId: id, documentSha256 }))) fail('journal-decision-consumed', dispositionId);
+      append(id, 'disposition', { dispositionId, documentSha256, document, observed }, token);
+      return finish(id, 'abandoned', { dispositionSha256: documentSha256 }, token, { resolvedBy: 'disposition' });
     },
     receipt(id) {
       const s = status(id);

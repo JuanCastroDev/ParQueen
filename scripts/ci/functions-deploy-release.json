@@ -1,0 +1,1056 @@
+{
+ "schema": "parqueen-functions-release/v1",
+ "stages": [
+  {
+   "id": "R1",
+   "title": "New callables",
+   "functions": [
+    {
+     "name": "openConversation",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 10,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    },
+    {
+     "name": "startRequest",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 10,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    },
+    {
+     "name": "submitReport",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 10,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    },
+    {
+     "name": "discoverPings",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 10,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    }
+   ]
+  },
+  {
+   "id": "R2",
+   "title": "New record triggers",
+   "functions": [
+    {
+     "name": "recordConversationEvents",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spots/{spotId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "syncBlockAuthority",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "users/{userId}/private/social",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "syncPublicProfile",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "users/{userId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "screenClientReport",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "reports/{reportId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "screenClientChat",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "chats/{chatId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    }
+   ]
+  },
+  {
+   "id": "R3",
+   "title": "New push triggers",
+   "functions": [
+    {
+     "name": "notifyNewMessage",
+     "trigger": "event",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "chats/{chatId}/messages/{messageId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "pushHandoffProgress",
+     "trigger": "event",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.updated",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spots/{spotId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    },
+    {
+     "name": "pushHandoffNotice",
+     "trigger": "event",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spotNotifications/{notificationId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "create"
+    }
+   ]
+  },
+  {
+   "id": "R4",
+   "title": "Handoff chain",
+   "functions": [
+    {
+     "name": "completeHandoffSuccess",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    },
+    {
+     "name": "awardCrowns",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spotFeedback/{feedbackId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    },
+    {
+     "name": "updateTrustOnFeedback",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spotFeedback/{feedbackId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    },
+    {
+     "name": "cleanupAbandonedArrivedHandoffs",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-cleanup@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 1 hours",
+      "timeZone": "America/Toronto"
+     },
+     "mode": "update"
+    }
+   ]
+  },
+  {
+   "id": "R5",
+   "title": "Changed functions",
+   "functions": [
+    {
+     "name": "deleteAccount",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "analyzeSign",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-ai@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [
+      "GEMINI_API_KEY"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "adminUpdateReport",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "expireStaleWaitlistSignups",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-cleanup@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every day 04:30",
+      "timeZone": "America/New_York"
+     },
+     "mode": "update"
+    },
+    {
+     "name": "initUserPrivateAccount",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "users/{userId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    },
+    {
+     "name": "notifyNearbyUsers",
+     "trigger": "event",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spots/{spotId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": false
+     },
+     "mode": "update"
+    },
+    {
+     "name": "processScheduledClaims",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 5 minutes",
+      "timeZone": "America/Toronto"
+     },
+     "mode": "update"
+    },
+    {
+     "name": "adminSuspendUser",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": 60,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminUnsuspendUser",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": 60,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminEraseAccount",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-account@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 1,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "create"
+    }
+   ]
+  },
+  {
+   "id": "R6",
+   "title": "Alignment 1 of 4 (optional)",
+   "functions": [
+    {
+     "name": "adminAddCleaningRule",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminAddSegment",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminAddSuspension",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminArchiveSuspension",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminBackfillStreetIntelligence",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminDeleteSpot",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminReadView",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-read@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminReopenParseFailure",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminResolveParseFailure",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "adminSupersedeRule",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    }
+   ]
+  },
+  {
+   "id": "R7",
+   "title": "Alignment 2 of 4 (optional)",
+   "functions": [
+    {
+     "name": "adminUpdateSegmentStatus",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-write@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "bootstrapAdmin",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "reconcileLegacyAdminSingleton",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "setStaffRole",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-admin-auth@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "createSegmentFromSweepNYC",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-curb-caller@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [
+      "CURB_SIDE_CONFIRMATION_HMAC_KEY",
+      "SOCRATA_APP_TOKEN"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "checkHydrantDistance",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [
+      "SOCRATA_APP_TOKEN"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "scheduleCleaningReminders",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-messaging@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 15 minutes",
+      "timeZone": null
+     },
+     "mode": "update"
+    },
+    {
+     "name": "moderateAvatarUpload",
+     "trigger": "event",
+     "serviceAccount": "parqueen-avatar-moderator@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 512,
+     "timeoutSeconds": 120,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.storage.object.v1.finalized",
+      "filters": [
+       {
+        "attribute": "bucket",
+        "value": "$DEFAULT_BUCKET",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    }
+   ]
+  },
+  {
+   "id": "R8",
+   "title": "Alignment 3 of 4 (optional)",
+   "functions": [
+    {
+     "name": "claimSpot",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "cancelClaim",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "prepareClaimIntent",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "revokeClaimIntent",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "finderCancelSpot",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-cancel@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "claimUsername",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "updateDisplayName",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "deleteChat",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "exchangePhoneAuthSession",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-auth-bridge@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    },
+    {
+     "name": "cleanupExpiredHolds",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-cleanup@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 1 minutes",
+      "timeZone": "America/Toronto"
+     },
+     "mode": "update"
+    }
+   ]
+  },
+  {
+   "id": "R9",
+   "title": "Alignment 4 of 4 (optional)",
+   "functions": [
+    {
+     "name": "cleanupExpiredInterests",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-cleanup@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 1 minutes",
+      "timeZone": "America/Toronto"
+     },
+     "mode": "update"
+    },
+    {
+     "name": "cleanupExpiredSpotsHourly",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-cleanup@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 1 hours",
+      "timeZone": "America/Toronto"
+     },
+     "mode": "update"
+    },
+    {
+     "name": "cleanAvatarOrphans",
+     "trigger": "schedule",
+     "serviceAccount": "parqueen-avatar@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "schedule": {
+      "schedule": "every 24 hours",
+      "timeZone": null
+     },
+     "mode": "update"
+    },
+    {
+     "name": "incrementTotalSpotsPinged",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spots/{spotId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    },
+    {
+     "name": "updateTrustOnSpotDelete",
+     "trigger": "event",
+     "serviceAccount": "parqueen-system-events@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "event": {
+      "eventType": "google.cloud.firestore.document.v1.deleted",
+      "filters": [
+       {
+        "attribute": "database",
+        "value": "(default)",
+        "operator": null
+       },
+       {
+        "attribute": "document",
+        "value": "spots/{spotId}",
+        "operator": "match-path-pattern"
+       },
+       {
+        "attribute": "namespace",
+        "value": "(default)",
+        "operator": null
+       }
+      ],
+      "retry": true
+     },
+     "mode": "update"
+    },
+    {
+     "name": "joinWaitlist",
+     "trigger": "https",
+     "serviceAccount": "parqueen-email@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 20,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [
+      "SENDGRID_API_KEY",
+      "TURNSTILE_SECRET_KEY",
+      "WAITLIST_ID_PEPPER",
+      "WAITLIST_RATE_LIMIT_PEPPER"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "confirmWaitlist",
+     "trigger": "https",
+     "serviceAccount": "parqueen-email@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 20,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [
+      "WAITLIST_ID_PEPPER",
+      "WAITLIST_RATE_LIMIT_PEPPER"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "unsubscribeWaitlist",
+     "trigger": "https",
+     "serviceAccount": "parqueen-email@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": 20,
+     "memoryMb": 256,
+     "timeoutSeconds": null,
+     "secrets": [
+      "WAITLIST_RATE_LIMIT_PEPPER"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "generateEmailOTP",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-email@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [
+      "EMAIL_RATE_LIMIT_PEPPER",
+      "SENDGRID_API_KEY"
+     ],
+     "mode": "update"
+    },
+    {
+     "name": "verifyEmailOTP",
+     "trigger": "callable",
+     "serviceAccount": "parqueen-user@parkqueen-46475363-ccf36.iam.gserviceaccount.com",
+     "maxInstances": null,
+     "memoryMb": null,
+     "timeoutSeconds": null,
+     "secrets": [],
+     "mode": "update"
+    }
+   ]
+  }
+ ]
+}

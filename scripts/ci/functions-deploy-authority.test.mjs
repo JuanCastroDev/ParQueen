@@ -1,7 +1,8 @@
 // T05/T06: founder deployment decisions and device proofs. Verification only; ephemeral keys.
 import { describe, it, expect } from 'vitest';
-import { verifyDecision, verifyDeviceProof, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, signedBytes } from './functions-deploy-authority.mjs';
-import { makeKey, makeAnchor, signDecision, signDeviceProof, envelope } from './functions-deploy-fixtures.mjs';
+import { verifyDecision, verifyDeviceProof, loadDeployAnchor, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, signedBytes } from './functions-deploy-authority.mjs';
+import { makeKey, makeAnchor, makeDeployAnchor, signDecision, signDeviceProof, envelope } from './functions-deploy-fixtures.mjs';
+import { readFileSync } from 'node:fs';
 import { sign } from 'node:crypto';
 
 const key = makeKey('sim-founder-01');
@@ -13,7 +14,7 @@ const expected = {
   artifact: { manifestSha256: h('2'), dependenciesSha256: h('5') }, inventory: { beforeSha256: h('3') }, delta: { sha256: h('4') },
   prerequisites: { deviceProofSha256: h('5'), predecessorReceiptSha256: null },
 };
-const ctx = (o = {}) => ({ anchor: makeAnchor(key), environment: 'simulation', now, expected, ...o });
+const ctx = (o = {}) => ({ anchor: makeDeployAnchor(key), environment: 'simulation', now, expected, ...o });
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return 'accepted'; };
 
 describe('T05 deployment decision', () => {
@@ -26,12 +27,12 @@ describe('T05 deployment decision', () => {
     const other = makeKey('sim-founder-01');
     expect(code(() => verifyDecision(signDecision(expected, other, { now }).text, ctx()))).toBe('authority-bad-signature');
     expect(code(() => verifyDecision(signDecision(expected, makeKey('unknown-key'), { now }).text, ctx()))).toBe('authority-unknown-key');
-    expect(code(() => verifyDecision(signDecision(expected, key, { now }).text, ctx({ anchor: makeAnchor({ ...key, status: 'revoked' }) })))).toBe('authority-revoked-key');
+    expect(code(() => verifyDecision(signDecision(expected, key, { now }).text, ctx({ anchor: makeDeployAnchor({ ...key, status: 'revoked' }) })))).toBe('authority-revoked-key');
     const { payload } = signDecision(expected, key, { now });
     // A signature over the device-proof domain never verifies as a decision, even with the schema field swapped.
-    const crossDomain = JSON.stringify({ schema: DECISION_SCHEMA, keyId: key.id, payload, signature: sign(null, signedBytes(DEVICE_PROOF_SCHEMA, payload), key.privateKey).toString('base64') });
+    const crossDomain = JSON.stringify({ schema: DECISION_SCHEMA, keyId: key.deploy.id, payload, signature: sign(null, signedBytes(DEVICE_PROOF_SCHEMA, payload), key.deploy.privateKey).toString('base64') });
     expect(code(() => verifyDecision(crossDomain, ctx()))).toBe('authority-bad-signature');
-    expect(code(() => verifyDecision(envelope(DEVICE_PROOF_SCHEMA, payload, key), ctx()))).toBe('authority-schema');
+    expect(code(() => verifyDecision(envelope(DEVICE_PROOF_SCHEMA, payload, key.deploy), ctx()))).toBe('authority-schema');
   });
   it('refuses expired, future, over-long, wrong purpose, audience or environment', () => {
     expect(code(() => verifyDecision(signDecision(expected, key, { now: now - 2 * 3600_000 }).text, ctx()))).toBe('authority-expired');
@@ -51,6 +52,28 @@ describe('T05 deployment decision', () => {
     }
     expect(code(() => verifyDecision(signDecision({ ...expected, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } }, key, { now }).text, ctx()))).toBe('authority-prerequisite');
   });
+  // Signed over one value, computed another: each prerequisite, in each direction.
+  const signedOver = prerequisites => signDecision({ ...expected, prerequisites }, key, { now }).text;
+  const refusal = (text, o) => { try { verifyDecision(text, ctx(o)); } catch (e) { return e.message; } return 'accepted'; };
+  const forB = { ...expected, operation: 'B', prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: h('6') } };
+  it('refuses a signed device proof hash that is not the proof this run holds', () => {
+    expect(refusal(signedOver({ deviceProofSha256: h('9'), predecessorReceiptSha256: null }))).toBe('authority-binding: prerequisites.deviceProofSha256');
+  });
+  it('refuses a signed device proof hash when this run holds no proof', () => {
+    const none = { ...expected, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } };
+    expect(refusal(signDecision(expected, key, { now }).text, { expected: none })).toBe('authority-binding: prerequisites.deviceProofSha256');
+  });
+  it('refuses a signed predecessor receipt hash that is not the receipt in the journal', () => {
+    const text = signDecision({ ...forB, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: h('9') } }, key, { now }).text;
+    expect(refusal(text, { expected: forB })).toBe('authority-binding: prerequisites.predecessorReceiptSha256');
+  });
+  it('refuses a signed predecessor receipt hash when this run has no receipt', () => {
+    const none = { ...forB, prerequisites: { deviceProofSha256: null, predecessorReceiptSha256: null } };
+    expect(refusal(signDecision(forB, key, { now }).text, { expected: none })).toBe('authority-binding: prerequisites.predecessorReceiptSha256');
+  });
+  it('accepts the exact predecessor receipt hash', () => {
+    expect(refusal(signDecision(forB, key, { now }).text, { expected: forB })).toBe('accepted');
+  });
   it('requires a real, operation-bound HOLD exception with its own expiry', () => {
     const hold = o => code(() => verifyDecision(signDecision(expected, key, { now, hold: o }).text, ctx()));
     expect(hold({ statement: '        ' })).toBe('authority-hold');
@@ -61,7 +84,7 @@ describe('T05 deployment decision', () => {
     expect(hold({ expiresAt: new Date(now + 5 * 3600_000).toISOString() })).toBe('authority-hold');
     const { payload: withHold } = signDecision(expected, key, { now });
     const { holdException: _omitted, ...noHold } = withHold;
-    expect(code(() => verifyDecision(envelope(DECISION_SCHEMA, noHold, key), ctx()))).toBe('authority-shape');
+    expect(code(() => verifyDecision(envelope(DECISION_SCHEMA, noHold, key.deploy), ctx()))).toBe('authority-shape');
   });
   it('refuses duplicate keys, extra fields and the unsigned template', () => {
     const { text, payload } = signDecision(expected, key, { now });
@@ -72,7 +95,7 @@ describe('T05 deployment decision', () => {
 });
 
 describe('T06 physical device proof', () => {
-  const pctx = { anchor: makeAnchor(key), environment: 'simulation', now };
+  const pctx = { anchor: makeDeployAnchor(key), environment: 'simulation', now };
   it('accepts a fresh physical TestFlight App Attest proof', () => {
     expect(verifyDeviceProof(signDeviceProof(key, { now }).text, pctx).app.bundleId).toBe('app.parqueen');
   });
@@ -87,5 +110,38 @@ describe('T06 physical device proof', () => {
       [{ environment: 'production' }, 'proof-environment'],
     ];
     for (const [variant, want] of cases) expect(code(() => verifyDeviceProof(signDeviceProof(key, { now, ...variant }).text, pctx))).toBe(want);
+  });
+});
+
+describe('separate deployment key (FD-G1)', () => {
+  const provenance = makeAnchor(key);
+  const file = (keys, over = {}) => JSON.stringify({ schema: 'parqueen-deploy-trust-anchor/v1', repository: 'JuanCastroDev/ParQueen', purpose: 'functions-deploy', keys, ...over });
+  const entry = (k, over = {}) => ({ id: k.id, publicKey: k.pem, status: k.status, ...over });
+  const load = text => loadDeployAnchor(text, { provenance });
+  it('does not accept a decision or device proof signed with the provenance key', () => {
+    const { payload } = signDecision(expected, key, { now });
+    expect(code(() => verifyDecision(envelope(DECISION_SCHEMA, payload, key), ctx()))).toBe('authority-unknown-key');
+    expect(code(() => verifyDecision(envelope(DECISION_SCHEMA, payload, { ...key, id: key.deploy.id }), ctx()))).toBe('authority-bad-signature');
+    expect(code(() => verifyDeviceProof(envelope(DEVICE_PROOF_SCHEMA, signDeviceProof(key, { now }).payload, key), { anchor: makeDeployAnchor(key), environment: 'simulation', now }))).toBe('authority-unknown-key');
+  });
+  it('does not accept the provenance anchor in place of the deploy anchor', () => {
+    expect(code(() => verifyDecision(signDecision(expected, key, { now }).text, ctx({ anchor: provenance })))).toBe('authority-anchor');
+  });
+  it('refuses a deploy anchor that reuses a provenance key or key id', () => {
+    expect(code(() => load(file([entry(key, { id: 'another-id' })])))).toBe('authority-key-reused');
+    expect(code(() => load(file([entry(key.deploy, { id: key.id })])))).toBe('authority-key-reused');
+    expect(load(file([entry(key.deploy)])).keys.map(k => k.id)).toEqual([key.deploy.id]);
+  });
+  it('refuses a malformed, private or foreign deploy anchor', () => {
+    for (const bad of ['x', file([entry(key.deploy)], { purpose: 'other' }), file([entry(key.deploy)], { repository: 'a/b' }),
+      file([entry(key.deploy, { status: 'retired' })]), file([entry(key.deploy), entry(key.deploy)]),
+      file([entry(key.deploy, { publicKey: '-----BEGIN PRIVATE KEY-----' })]), file([entry(key.deploy)], { extra: 1 })]) {
+      expect(['deploy-anchor', 'authority-shape']).toContain(code(() => load(bad)));
+    }
+  });
+  it('ships with no deploy key: nothing can be authorized until the founder commits one', () => {
+    const shipped = load(readFileSync(new URL('./functions-deploy-trust-anchor.json', import.meta.url), 'utf8'));
+    expect(shipped.keys).toEqual([]);
+    expect(code(() => verifyDecision(signDecision(expected, key, { now }).text, ctx({ anchor: shipped })))).toBe('authority-unknown-key');
   });
 });

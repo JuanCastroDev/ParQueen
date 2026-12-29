@@ -121,6 +121,20 @@ describe('T15 Hosting baselines and the narrow route', () => {
   });
 });
 
+describe('switched-off features', () => {
+  it('names the setting the erasure function actually reads', () => {
+    expect(P.DISABLED_SETTINGS.map(s => `${s.function}:${s.key}`)).toContain('adminEraseAccount:OPERATOR_DELETION_FOUNDER_UID');
+    expect(read('functions/accountErasureOperator.js')).toContain('process.env.OPERATOR_DELETION_FOUNDER_UID');
+  });
+  it('are not turned on by a committed environment file', () => {
+    const files = readdirSync(join(REPO_ROOT, 'functions')).filter(f => /^\.env(\.|$)/.test(f));
+    expect(files).toContain(`.env.${P.PROJECT.id}`);
+    for (const f of files) {
+      for (const { key } of P.DISABLED_SETTINGS) expect(read(`functions/${f}`)).not.toMatch(new RegExp(`^\\s*(export\\s+)?${key}\\s*=`, 'm'));
+    }
+  });
+});
+
 describe('PR gate wiring', () => {
   it('runs every deploy-guard suite through the guard config, with the signing variable empty', async () => {
     const { DEPLOY_GUARD_SUITES } = await import('./functions-deploy.vitest.config.mjs');
@@ -138,7 +152,7 @@ describe('PR gate wiring', () => {
     expect(node).not.toMatch(/^\s+if:/m);
     const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci'))
       .filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.(test|e2e)\.mjs$/.test(f)).map(f => `scripts/ci/${f}`);
-    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(12);
+    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(15);
     expect([...DEPLOY_GUARD_SUITES].sort()).toEqual([...suites, 'scripts/release-preflight/waitlist-deploy-guard.test.mjs'].sort());
   });
   it('keeps the end-to-end suites out of the root suite (they do not match *.test.*)', () => {
@@ -147,6 +161,12 @@ describe('PR gate wiring', () => {
 });
 
 describe('T13 legacy route and execution switch', () => {
+  it('the legacy route refuses to start a deploy (FD-G5)', async () => {
+    const legacy = await import('./parqueen-handoff-runner.mjs');
+    expect(legacy.LEGACY_ROUTE_PROHIBITED).toBe(true);
+    await expect(legacy.executeStage({ stage: 'callable', project: P.PROJECT.id }, `FOUNDER GO ${P.PROJECT.id} callable functions:completeHandoffSuccess`))
+      .rejects.toThrow('prohibited (FD-G5)');
+  });
   it('the legacy handoff manifest offers no A/B path', () => {
     const manifest = JSON.parse(read('scripts/ci/parqueen-handoff-release.json'));
     expect(P.legacyRouteProblems(manifest)).toEqual([]);

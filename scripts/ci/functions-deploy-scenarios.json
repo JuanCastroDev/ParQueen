@@ -143,7 +143,27 @@
     },
     {
       "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > accepts the exact predecessor receipt hash"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
       "title": "T05 deployment decision > refuses a decision for another operation or any different bound identity"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed device proof hash that is not the proof this run holds"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed device proof hash when this run holds no proof"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed predecessor receipt hash that is not the receipt in the journal"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed predecessor receipt hash when this run has no receipt"
     },
     {
       "file": "scripts/ci/functions-deploy-authority.test.mjs",
@@ -170,6 +190,26 @@
       "title": "T06 physical device proof > refuses stale, simulator, wrong app, build, project, provider or callable"
     },
     {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > does not accept a decision or device proof signed with the provenance key"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > does not accept the provenance anchor in place of the deploy anchor"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > refuses a deploy anchor that reuses a provenance key or key id"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > refuses a malformed, private or foreign deploy anchor"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "separate deployment key (FD-G1) > ships with no deploy key: nothing can be authorized until the founder commits one"
+    },
+    {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > S4-01 grammar: not-applied after a launch needs no-write proof that the gate stayed closed, and never follows session-consumed"
     },
@@ -180,6 +220,10 @@
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
       "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > Stage 6 grammar (S6-R1): not-applied without a launch record is only the refusal of the runner that owned the attempt, never a reconcile inference"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-journal.test.mjs",
+      "title": "Stage 3 D3 / G12 round 2: transitions, ledger and the limit of local detection > abandons only through a signed disposition, keeps every record and still blocks until a verified attempt names it"
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",
@@ -272,6 +316,18 @@
     {
       "file": "scripts/ci/functions-deploy-live.test.mjs",
       "title": "T10 complete, strict inventory > records IAM drift and keeps env values out of rows"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > refuses a short or missing head and pull request number"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > writes eleven plans, each accepted by the runner's own plan check"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > writes nothing unless asked to"
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
@@ -379,6 +435,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "T13 legacy route and execution switch > the legacy route refuses to start a deploy (FD-G5)"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
       "title": "T15 Hosting baselines and the narrow route > baseline 4b0fab57: three historical blob and digest pins match its commit, and current policy matches this tree"
     },
     {
@@ -394,6 +454,90 @@
       "title": "T15 Hosting baselines and the narrow route > keeps the narrow route narrow: headers only"
     },
     {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "switched-off features > are not turned on by a committed environment file"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "switched-off features > names the setting the erasure function actually reads"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > asks for only these permissions, pins every action by commit and holds no secret"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > is manual only, from main, behind the protected environment, one run at a time"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > never puts an input into script text, and names the reviewed identity"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "captured launcher output > sends the CLI output to the record and nowhere else"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "command line > reports success for an execute only when the deployment was verified"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "command line > takes the credential and toolchain together or not at all"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > accepts the reviewed pool and account and binds the principal to the account"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > refuses a key file, a user login, another account or pool, and any other token source"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "federated deploy identity > uses the federation file with no stored login, and refuses when the CLI has one"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > cannot be built while production execution is disabled"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > passes the arguments and environment through, and reports exit, failure to start and timeout"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "launcher > starts only a scoped functions deploy of the pinned project, never a simulation argument"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "locked toolchain > locks the pinned CLI with a registry source and an integrity for every package"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > creates only if absent: a precondition failure is a refusal, not an error"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > exchanges the workflow token and impersonates only the reviewed account"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > lists every page, reads an object and refuses a name outside its three folders"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "private journal store > runs each request in a child and never passes the child error text on"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "protected environment > accepts only the reviewed workflow on main, on a GitHub-hosted Windows runner"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "protected environment > allows only the public API address GitHub sets itself, and only on the protected runner"
+    },
+    {
       "file": "scripts/ci/functions-deploy-scenarios.test.mjs",
       "title": "G14 round 2 required-scenario gate > fails on a deleted test, a skipped or todo test, a failed file, a missing suite and a malformed manifest"
     },
@@ -404,6 +548,70 @@
     {
       "file": "scripts/ci/functions-deploy-scenarios.test.mjs",
       "title": "G14 round 2 required-scenario gate > the committed manifest names scenarios only from the guard suites, including every Stage 3 reproduction"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > builds a disposition from a dispose report, with its own statement and a warning when production changed"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > keeps keys out of repositories and refuses to run unattended"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > lets a decision name an abandoned attempt"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > makes an encrypted private key and a public anchor entry the guard accepts"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > names a failed attempt only from the command line, and shows it before signing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > refuses a wrong passphrase, a key the anchor does not list, and other documents"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > signs a device proof payload"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > turns an inspect report into a decision the verifier accepts, and only for two hours"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > counts cases that share a title, so one of the two cannot go missing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails on a missing or failed report, a skipped or absent required test, and no head"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails on a missing or malformed inventory, or one that does not cover exactly the required files"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails when an inventoried case is deleted or renamed although everything that ran passed"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > is fed by both CI runners and required by the deploy runner as a step that ran"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > passes when every report passed and every required file ran in full"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > prints an inventory that the same reports then satisfy"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > uses the reviewed inventory by default, which names cases for every required file"
     },
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
@@ -423,6 +631,14 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
+      "title": "T05 founder authority at the runner > refuses a decision signed over another Operation A receipt than the one in the journal"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
+      "title": "T05 founder authority at the runner > refuses a decision signed over another device proof than the one presented"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
       "title": "T05 founder authority at the runner > refuses an A decision for B"
     },
     {
@@ -432,6 +648,42 @@
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
       "title": "T05 founder authority at the runner > refuses when the decision expires between preparation and dispatch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > a crash before the launch: not before the quiet window, then only with a signature, and it still blocks until a decision names it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > a revoked disposition id cannot be used"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > accepts only a current founder signature over exactly this history and this observation, once"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > never treats elapsed time as proof: the launching run must be reported finished"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > production changed with no launch record: the signature must cover the state actually observed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > records the launching run with the intent, and the signature covers how it ended"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > refuses whenever reconcile can still decide the attempt, or an operation may still be running"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > the command line reports, then applies; neither launches, and a report is a green run"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "title": "FD-G2: abandoning an attempt that can never be resolved > the gate opened and no result ever surfaced: disposable after the window"
     },
     {
       "file": "scripts/ci/functions-single-deploy.evidence.e2e.mjs",
@@ -560,6 +812,82 @@
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
       "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > requires the device proof for A and refuses one for B"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > carries attempts, consumed decisions and the lock to the next machine"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > closes the attempt as not applied when the launch record cannot be published"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > is never created implicitly, and a journal without its first commit is refused"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > keeps a create that reached the store although it reported failure"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > leaves a run that died mid-launch unresolved on every other machine"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > lets exactly one of two runs that start from the same state reserve"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > never mixes environments, and the founder genesis file is the first commit"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > refuses a chain that rewrote, removed or lost a record"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > refuses a store that cannot be listed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "shared journal > says so when a finished attempt cannot be published, and others still see it unfinished"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > has no inbox outside the protected runner"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > logs only the code of a refusal and keeps the detail in the store"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > reads signed documents by name from the inbox and logs only the outcome and the report name"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > runs on a hosted runner, which always sets GITHUB_API_URL, and nowhere else with it set"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > abandons an attempt in one commit, and leaves it unresolved if the store does not accept it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > does not launch when the launch record cannot be published"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > fails an attempt whose serving image is not one its build produced"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > publishes the whole attempt, with the build tied to the serving image"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the runner on the shared journal > refuses a production execute on a machine-local journal even if execution were enabled"
     },
     {
       "file": "scripts/ci/functions-single-deploy.provenance.e2e.mjs",
@@ -696,6 +1024,94 @@
     {
       "file": "scripts/ci/functions-single-deploy.recovery.e2e.mjs",
       "title": "T12 interrupted operations and recovery > requires confirmation that the CLI is gone after a crash between launch and exit"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > fails an attempt that changes an unrelated function, and blocks what follows"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > leaves an unreadable result unresolved until reconcile, and never relaunches"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > records a partial deploy as failed, and retries it only with a decision that names it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > refuses a replayed decision"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > refuses an existing function whose runtime identity, or scheduler job, is not the reviewed one"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > refuses when an earlier stage result changed since its receipt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > requires a cleanup policy before it adds --force"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release manifest > covers every function once, after A and B, and never the two operations"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release manifest > never deploys operator erasure before the unsuspend that excludes it"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses Operation A too while the erasure setting would be deployed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a decision for another stage, project, commit or function list"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a function production has and the reviewed fleet does not"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a missing prerequisite operation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a new function that already exists"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a release decision signed over another predecessor receipt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a selector that would also reach another exported function"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a source declaration that differs from the reviewed manifest"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a stage out of order"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses an environment that would turn operator erasure on"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses while the erasure setting is live on the function, as a variable or a secret"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release sequence > lets the real source through the waitlist guard for every stage"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release sequence > runs A, B and every stage in order, and changes only the named functions"
     },
     {
       "file": "scripts/ci/functions-single-deploy.scope.e2e.mjs",

@@ -63,15 +63,29 @@ founder ID. No name, number, e-mail, document or free text. Clients cannot read 
 
 Not handled: an account whose sign-in was deleted by hand before any erasure started. Never do that.
 
-## Activation (separate founder approval; none of this is done)
+## Deploying it switched off (the deploy guard's route)
 
-1. Independent review and merge, then founder provenance signing of the merged commit.
-2. Deploy through the reviewed rollout. This is a **new** function: it needs a place in a release stage, the
-   `parqueen-account` runtime identity it shares with `deleteAccount`, and App Check enforcement.
-3. After it exists in production, add it to `scripts/ci/functions-deploy-fleet.json` from
+1. Deploy through the reviewed rollout. This is a **new** function: release stage R5 creates it, with the
+   `parqueen-account` runtime identity it shares with `deleteAccount` and App Check enforcement. Every call is refused.
+2. After it exists in production, add it to `scripts/ci/functions-deploy-fleet.json` from
    `docs/release/operator-deletion-fleet-additions.json`.
-4. Put `OPERATOR_DELETION_FOUNDER_UID=<your account ID>` in `functions/.env.<project>` and deploy. That account needs
-   the admin role. Leaving the value out turns the function off again.
-5. Deploy Hosting for the admin button.
-6. Approve the verification rules and timelines in the written procedure (counsel).
-7. Rehearse once on a synthetic account before the first real request.
+
+## Activation (separate founder approval; not authorized, and no route exists yet)
+
+The deploy guard keeps this feature off. It refuses every operation and release stage while
+`OPERATOR_DELETION_FOUNDER_UID` is in the environment to be deployed, or set on the live `adminEraseAccount` as a
+variable or secret. Do not set it in the console or with `firebase deploy`: neither is an approved route, and every
+later guarded deployment would be refused until it is removed.
+
+Turning it on needs all of:
+
+1. R5 ended `verified`, so the unsuspend that excludes erasure is live.
+2. Approved verification rules and timelines in the written procedure (counsel).
+3. A reviewed, provenance-signed change that removes the entry from `DISABLED_SETTINGS` in
+   `scripts/ci/functions-deploy-policy.mjs` **and** provides a reviewed way to set the value on this one function. The
+   guard cannot do that today: it also refuses any environment that differs from the live one.
+4. The founder's explicit authorization. The named account needs the admin role; removing the value turns the
+   feature off again.
+5. A rehearsal on a synthetic account before the first real request.
+
+The admin screen ships with Hosting. While the feature is off, every call it makes is refused.

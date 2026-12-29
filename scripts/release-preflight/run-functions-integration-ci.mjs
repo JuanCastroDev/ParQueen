@@ -82,7 +82,12 @@ function firebaseLaunch() {
   };
 }
 
-const vitestCommand = 'node node_modules/vitest/vitest.mjs run --config vite.functions.config.ts';
+// On GitHub Actions each vitest pass also writes its JSON report, the input of the required-evidence
+// step (scripts/ci/functions-test-evidence.mjs). The workflow step that runs this is unchanged.
+const reportFlags = name => (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_TEMP
+  ? ` --reporter=default --reporter=json --outputFile="${process.env.RUNNER_TEMP}/parqueen-test-evidence/${name}.json"`
+  : '');
+const vitestCommand = `node node_modules/vitest/vitest.mjs run --config vite.functions.config.ts${reportFlags('integration')}`;
 const script = process.platform === 'win32'
   ? vitestCommand
   : `sh -c 'echo FUNCTIONS_VITEST_START; ${vitestCommand}'`;

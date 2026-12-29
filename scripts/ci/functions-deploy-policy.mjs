@@ -7,6 +7,8 @@
 // and only after a verified Operation A. Both start from the contained revisions listed in DENIED.
 // See docs/FUNCTIONS_SINGLE_DEPLOY.md.
 
+import { readFileSync } from 'node:fs';
+
 export const REPOSITORY = 'JuanCastroDev/ParQueen';
 export const CANONICAL_GIT_URL = 'https://github.com/JuanCastroDev/ParQueen.git';
 export const GITHUB_API = 'https://api.github.com';
@@ -20,20 +22,28 @@ export const PLAN_SCHEMA = 'parqueen-functions-single-deploy-plan/v2';
 // Production execution needs founder decisions that this repository cannot make for itself:
 // FD-G1 deployment-decision and device-evidence signing, FD-G2 a cross-machine journal, FD-G3 a
 // protected controller, FD-G4 deploy identity and audit, FD-G5 the legacy Stage A route. While this
-// is false, the module contains no production launcher at all: `execute` in production refuses
-// before it reads any authority or makes any request, and the predeploy hook refuses every
-// production session. Activation is a reviewed change that adds the launcher; never a flag flip.
+// is false, `execute` in production refuses before it reads any authority or makes any request, the
+// launcher (functions-deploy-launcher.mjs) refuses to be built, and the predeploy hook refuses every
+// production session. Activation is a reviewed change to this flag and the hook's, made only after
+// the founder decisions and a read-only dry run.
 export const PRODUCTION_EXECUTION_ENABLED = false;
 export const PRODUCTION_EXECUTION_BLOCKERS = Object.freeze([
-  'FD-G1: founder approval of how deployment decisions and device evidence are signed and verified',
-  'FD-G2: a cross-machine journal with conditional creation and an external ledger anchor (or an approved single-controller policy)',
-  'FD-G3: a protected execution environment for the controller, with the launcher added by review',
-  'FD-G4: a constrained deploy identity, bypass denial and audit reconciliation',
-  'FD-G5: the legacy Stage A deploy route retired or brought under this journal',
+  'FD-G1 (design approved): no deploy signing key is committed to the deploy trust anchor',
+  'FD-G2 (design approved): the private journal store is not set up',
+  'FD-G3 (design approved): the protected environment is not set up and the launcher is not reviewed',
+  'FD-G4 (design approved): the federated deploy identity, bypass denial and audit alerting are not set up',
+  'FD-G5 (design approved): the legacy Stage A route stays prohibited until it is retired after the first verified deployment',
 ]);
 // Appended to the CLI arguments in simulation. The pinned Firebase CLI rejects unknown options
 // before it reads any configuration ("unknown option"), so a simulation can never drive a real CLI.
 export const SIMULATION_ONLY_ARG = '--parqueen-simulation-only';
+
+// Switched-off features stay off. Each setting here turns one on, so no operation or stage runs while
+// it is in the environment to be deployed, or set on the live function that reads it. Removing an
+// entry is the activation decision: a reviewed change to this file, with its own founder authorization.
+export const DISABLED_SETTINGS = Object.freeze([
+  Object.freeze({ key: 'OPERATOR_DELETION_FOUNDER_UID', function: 'adminEraseAccount', feature: 'operator-assisted account erasure' }),
+]);
 
 // Revisions that must never serve again, identified by firebase-functions-hash label and by
 // Cloud Run revision name. A label match under any revision name is denied too.
@@ -145,8 +155,21 @@ export const OPERATIONS = Object.freeze({
   }),
 });
 
+// Release stages R1..Rn: reviewed batches of named functions that follow Operation B, in order.
+// Listed in functions-deploy-release.json. `function` is the exact comma-joined name list: it is what
+// the plan names, the founder decision binds and the HOLD statement must quote.
+const RELEASE_MANIFEST = JSON.parse(readFileSync(new URL('./functions-deploy-release.json', import.meta.url), 'utf8'));
+export const RELEASE_STAGES = Object.freeze(Object.fromEntries(RELEASE_MANIFEST.stages.map((s, i) => [s.id, Object.freeze({
+  id: s.id, release: true, title: s.title, predecessor: i === 0 ? 'B' : RELEASE_MANIFEST.stages[i - 1].id,
+  requiresDeviceProof: false, requiredTests: Object.freeze([]),
+  functions: Object.freeze(s.functions.map(f => Object.freeze(f))), function: s.functions.map(f => f.name).join(','),
+})])));
+
+export const releaseSpec = name => Object.values(RELEASE_STAGES).flatMap(s => s.functions).find(f => f.name === name) || null;
+export const findOperation = id => (Object.hasOwn(OPERATIONS, id) ? OPERATIONS[id] : Object.hasOwn(RELEASE_STAGES, id) ? RELEASE_STAGES[id] : null);
+
 export function operation(id) {
-  const op = Object.hasOwn(OPERATIONS, id) ? OPERATIONS[id] : null;
+  const op = findOperation(id);
   if (!op) throw new Error(`unknown operation: ${String(id)}`);
   return op;
 }
@@ -161,7 +184,8 @@ const GATE = '.github/workflows/pr-gate.yml'; const PROVENANCE = '.github/workfl
 export const REQUIRED_WORKFLOWS = Object.freeze({
   source: Object.freeze([
     Object.freeze({ path: GATE, event: 'pull_request', job: 'gate', steps: Object.freeze([
-      'FUNCTIONS — Run Functions integration tests (Linux)', 'FUNCTIONS — Run isolated parking fence tests (Linux)', 'DEPLOY GUARD — Functions deploy guard tests']) }),
+      'FUNCTIONS — Run Functions integration tests (Linux)', 'FUNCTIONS — Run isolated parking fence tests (Linux)', 'FUNCTIONS — Verify required test evidence',
+      'DEPLOY GUARD — Functions deploy guard tests']) }),
     Object.freeze({ path: PROVENANCE, event: 'pull_request_target', job: 'private provenance required', steps: Object.freeze([]) }),
   ]),
   plan: Object.freeze([
@@ -191,15 +215,25 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/ci/functions-deploy-policy.mjs',
   'scripts/ci/functions-deploy-authority.mjs',
   'scripts/ci/functions-deploy-journal.mjs',
+  'scripts/ci/functions-deploy-journal-remote.mjs',
+  'scripts/ci/functions-deploy-journal-gcs.mjs',
+  'scripts/ci/functions-deploy-credentials.mjs',
+  'scripts/ci/functions-deploy-launcher.mjs',
+  'scripts/ci/deploy-toolchain/package.json',
+  'scripts/ci/deploy-toolchain/package-lock.json',
   'scripts/ci/functions-deploy-artifact.mjs',
   'scripts/ci/functions-deploy-live.mjs',
   'scripts/ci/functions-deploy-discover.cjs',
+  'scripts/ci/functions-deploy-release.mjs',
+  'scripts/ci/functions-deploy-release.json',
   'scripts/ci/functions-deploy-session-guard.mjs',
   'scripts/ci/provenance-evidence.mjs',
   'scripts/ci/provenance-change-guard.mjs',
   'scripts/release-preflight/waitlist-deploy-guard.mjs',
 ]);
 export const TRUST_ANCHOR_PATH = 'scripts/ci/provenance-trust-anchor.json';
+// The deploy key's public half. Separate from the provenance anchor on purpose (FD-G1).
+export const DEPLOY_ANCHOR_PATH = 'scripts/ci/functions-deploy-trust-anchor.json';
 
 // The deploy workspace: exact blobs from verified main, nothing else. Functions dependencies are
 // the only accounted-for addition, installed from the lockfile.
@@ -217,7 +251,10 @@ export const FUNCTIONS_SOURCE = 'functions';
 // Toolchain pinned by content, not by version string. Updating any of them is a reviewed change.
 export const TOOLCHAIN = Object.freeze({
   node: Object.freeze({ version: 'v22.23.3', sha256: '9c9245166b4a8e182e0b797da9c20136117ff24368eaff1fec8343a123c8db0e' }),
-  firebaseTools: Object.freeze({ version: '15.31.0', treeSha256: 'a59d361df530c2d1306a0a661513ee8064ace56b4d112479a89ec5d85a65fbf4' }),
+  // treeSha256: the founder machine's global install. lockedTreeSha256: `npm ci` of
+  // scripts/ci/deploy-toolchain with a nested layout, which a clean runner reproduces.
+  firebaseTools: Object.freeze({ version: '15.31.0', treeSha256: 'a59d361df530c2d1306a0a661513ee8064ace56b4d112479a89ec5d85a65fbf4',
+    lockedTreeSha256: 'e9f8c31805862f0f40e26e49bf5d8a472602692f376b07135f2ce20501199d17' }),
   npm: Object.freeze({ version: '11.20.0', treeSha256: '647e79f0d69d1230d85ceca24566affc9a840cded3cc80532d139eb919853cda' }),
 });
 
@@ -237,7 +274,34 @@ export const REFUSED_ENV_PATTERNS = Object.freeze([
   /^NODE_OPTIONS$/i, /^NODE_EXTRA_CA_CERTS$/i, /^NODE_TLS_REJECT_UNAUTHORIZED$/i, /^NODE_PATH$/i,
   /^XDG_CONFIG_HOME$/i, /^GH_HOST$/i, /^GITHUB_API_URL$/i, /^SSL_CERT_(FILE|DIR)$/i, /^PARQUEEN_FUNCTIONS_DEPLOY_SESSION$/i,
 ]);
-export const ambientProblems = env => Object.keys(env || {}).filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k))).sort();
+// `hosted` allows one variable every GitHub-hosted runner sets itself, and only at its public value.
+export const ambientProblems = (env, { hosted = false } = {}) => Object.keys(env || {})
+  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)).sort();
+
+// The private journal store (FD-G2): one bucket the deploy identity may only create and read in.
+export const JOURNAL_STORE = Object.freeze({
+  bucket: 'parqueen-46475363-ccf36-deploy-journal', journal: 'journal/', inbox: 'inbox/', reports: 'reports/',
+});
+// FD-G3: the only workflow and environment a protected run comes from.
+export const DEPLOY_WORKFLOW = '.github/workflows/backend-deploy.yml';
+export const DEPLOY_ENVIRONMENT = 'production-backend';
+// These variables are a consistency check, not a boundary: anyone can set them. The boundary is the
+// credential, which only the protected environment's OIDC token can obtain.
+export function protectedEnvironmentProblems(env) {
+  const want = {
+    GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: REPOSITORY, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: `refs/heads/${MAIN_BRANCH}`,
+    GITHUB_WORKFLOW_REF: `${REPOSITORY}/${DEPLOY_WORKFLOW}@refs/heads/${MAIN_BRANCH}`, RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Windows',
+  };
+  return Object.entries(want).filter(([k, v]) => env?.[k] !== v).map(([k, v]) => `${k} is not ${v}`);
+}
+
+// The run's colour. An execute is green only when the deployment was verified: `not-applied` is a safe
+// end, but nothing was deployed. For reconcile it is a successful resolution.
+export function exitCode(mode, status) {
+  if (['inspect', 'status', 'fleet', 'revoke'].includes(mode)) return 0;
+  const good = { execute: ['verified'], dispose: ['disposable', 'abandoned'] }[mode] || ['verified', 'not-applied', 'lock-cleared'];
+  return good.includes(status) ? 0 : 1;
+}
 
 // Decision and proof freshness, by the trusted clock (GitHub's Date header).
 export const LIMITS = Object.freeze({
@@ -257,6 +321,9 @@ export const LIMITS = Object.freeze({
   // Stage 5 (S4-02): elapsed time is measured on BOTH the monotonic and the wall clock from the start
   // of the dispatch phase; if they disagree by more than this the readings are untrustworthy.
   clockAgreementMs: 2000,
+  // FD-G2: how long after an attempt last could have submitted anything before it may be abandoned.
+  // Far beyond the launcher timeout and the workflow's job limit.
+  dispositionQuietMs: 24 * 60 * 60 * 1000,
 });
 
 // The legacy Stage A handoff runner deploys from its own manifest. It must never be a route to

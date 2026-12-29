@@ -25,14 +25,17 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROJECT, REGION, LIMITS, TOOLCHAIN } from './functions-deploy-policy.mjs';
 import { digestOf } from './functions-deploy-artifact.mjs';
+import { parseFederationCredential } from './functions-deploy-credentials.mjs';
 
 const FUNCTIONS_API = 'https://cloudfunctions.googleapis.com/v2';
 const RUN_API = 'https://run.googleapis.com/v2';
 const CRM_API = 'https://cloudresourcemanager.googleapis.com/v1';
 const BUILD_API = 'https://cloudbuild.googleapis.com/v1';
 const STORAGE_API = 'https://storage.googleapis.com/storage/v1';
+const SCHEDULER_API = 'https://cloudscheduler.googleapis.com/v1';
+const ARTIFACT_API = 'https://artifactregistry.googleapis.com/v1';
 export const ALLOWED_HOSTS = Object.freeze(['cloudfunctions.googleapis.com', 'run.googleapis.com', 'cloudresourcemanager.googleapis.com',
-  'cloudbuild.googleapis.com', 'storage.googleapis.com']);
+  'cloudbuild.googleapis.com', 'storage.googleapis.com', 'cloudscheduler.googleapis.com', 'artifactregistry.googleapis.com']);
 const MAX_PAGES = 50;
 // Variables the platform or the CLI sets. They are not the user env the dotenv files define.
 export const PLATFORM_ENV = Object.freeze(['EVENTARC_CLOUD_EVENT_SOURCE', 'FUNCTION_REGION', 'FUNCTION_TARGET', 'LOG_EXECUTION_ID',
@@ -74,6 +77,17 @@ export function userEnvOf(fn) {
   return Object.fromEntries(Object.entries(hashedEnvOf(fn)).filter(([k]) => !CLI_ENV.includes(k)));
 }
 
+// The event trigger of a function, or null. Release stages compare it with the reviewed declaration.
+function eventTriggerRow(t, id) {
+  if (!t) return null;
+  if (!isStr(t.eventType) || !Array.isArray(t.eventFilters ?? [])) fail('metadata-incomplete', `${id}.eventTrigger`);
+  return {
+    eventType: t.eventType, retry: t.retryPolicy === 'RETRY_POLICY_RETRY', serviceAccountEmail: t.serviceAccountEmail || null,
+    filters: (t.eventFilters || []).map(f => ({ attribute: f.attribute, value: f.value, operator: f.operator || null }))
+      .sort((a, b) => (a.attribute < b.attribute ? -1 : 1)),
+  };
+}
+
 // One Cloud Function, fully qualified, required fields enforced, raw units kept.
 export function functionRow(fn) {
   const m = FN_NAME.exec(fn?.name || '');
@@ -101,6 +115,7 @@ export function functionRow(fn) {
   return {
     name: fn.name, id, region, state: fn.state, environment: fn.environment, hash,
     callable: labels['deployment-callable'] === 'true',
+    eventTrigger: eventTriggerRow(fn.eventTrigger, id),
     labelsSha256: digestOf(Object.fromEntries(Object.entries(labels).filter(([k]) => k !== 'firebase-functions-hash'))),
     updateTime: fn.updateTime,
     build: { name: bc.build, runtime: bc.runtime, entryPoint: bc.entryPoint,
@@ -290,7 +305,10 @@ export function liveAdapters({ get }) {
     if (s.bucket !== p.bucket || s.object !== p.object || s.generation !== p.generation) fail('linkage-source', 'provenance differs from source');
     const bytes = await get(`${STORAGE_API}/b/${encodeURIComponent(s.bucket)}/o/${encodeURIComponent(s.object)}?alt=media&generation=${s.generation}`, { bytes: true });
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) fail('linkage-upload', 'no bytes');
-    return { buildStatus: build.status, buildCreateTime: build.createTime || null, upload: bytes };
+    // The image digests the build reports, if it reports any.
+    const buildImages = (build.results?.images || []).map(i => i?.digest).filter(d => /^sha256:[0-9a-f]{64}$/.test(d || ''));
+    return { buildStatus: build.status, buildCreateTime: build.createTime || null, upload: bytes,
+      buildId: build.id, sourceGeneration: s.generation, buildImages };
   };
 
   // The env the CLI hashed for one function (user env, then the CLI's own), values in memory only,
@@ -302,7 +320,29 @@ export function liveAdapters({ get }) {
     return hashedEnvOf(fn);
   };
 
-  return Object.freeze({ project, snapshot, stableSnapshot, linkage, hashedEnv, operations });
+  // Every Cloud Scheduler job in the region, without request bodies or headers.
+  const schedules = async () => {
+    const parent = `projects/${PROJECT.id}/locations/${REGION}/jobs/`;
+    const raw = await pages(`${SCHEDULER_API}/${parent.slice(0, -1)}`, 'jobs');
+    const rows = raw.map((j) => {
+      if (typeof j?.name !== 'string' || !j.name.startsWith(parent)) fail('metadata-parent', String(j?.name));
+      for (const k of ['schedule', 'state']) req(j[k], 'metadata-incomplete', `${j.name}.${k}`);
+      return { name: j.name, schedule: j.schedule, timeZone: j.timeZone || null, state: j.state,
+        targetSha256: digestOf({ uri: j.httpTarget?.uri ?? null, topic: j.pubsubTarget?.topicName ?? null }) };
+    }).sort((a, b) => (a.name < b.name ? -1 : 1));
+    if (new Set(rows.map(r => r.name)).size !== rows.length) fail('metadata-duplicate', 'scheduler job');
+    return rows;
+  };
+
+  // The image repository the CLI writes to: only whether it already has a cleanup policy.
+  const artifactRepository = async () => {
+    const name = `projects/${PROJECT.id}/locations/${REGION}/repositories/gcf-artifacts`;
+    const repo = await get(`${ARTIFACT_API}/${name}`);
+    if (repo?.name !== name) fail('metadata-inconsistent', name);
+    return { hasCleanupPolicy: Object.keys(repo.cleanupPolicies || {}).length > 0, optedOut: repo.labels?.['firebase-functions-cleanup-opted-out'] === 'true' };
+  };
+
+  return Object.freeze({ project, snapshot, stableSnapshot, linkage, hashedEnv, operations, schedules, artifactRepository });
 }
 
 // Only GETs to the fixed hosts leave this module; any other URL is refused before a request.
@@ -324,13 +364,30 @@ export async function cliGet(toolsRoot) {
   const account = getGlobalDefaultAccount();
   if (!account?.user?.email) fail('metadata-auth', 'no stored login');
   await requireAuth({ project: PROJECT.id, user: account.user, tokens: account.tokens });
+  return { get: clientGet(Client), principalSha256: sha256(`firebase-cli-login:${account.user.email.toLowerCase()}`) };
+}
+
+function clientGet(Client) {
   const clients = new Map();
-  const get = restrictedGet(async (origin, pathname, queryParams, { bytes }) => {
+  return restrictedGet(async (origin, pathname, queryParams, { bytes }) => {
     if (!clients.has(origin)) clients.set(origin, new Client({ urlPrefix: origin, auth: true }));
     if (!bytes) return (await clients.get(origin).get(pathname, { queryParams })).body;
     const res = await clients.get(origin).request({ method: 'GET', path: pathname, queryParams, responseType: 'stream', resolveOnHTTPError: false });
     const chunks = []; for await (const c of res.body) chunks.push(Buffer.from(c));
     return Buffer.concat(chunks);
   });
-  return { get, principalSha256: sha256(`firebase-cli-login:${account.user.email.toLowerCase()}`) };
+}
+
+// The same GET-only client on a clean runner: application default credentials from the federation
+// file. There is no stored login, and the CLI is told to find none.
+export async function federatedGet(toolsRoot, credentialsFile, { env = process.env } = {}) {
+  const pkg = JSON.parse(readFileSync(join(toolsRoot, 'package.json'), 'utf8'));
+  if (pkg.version !== TOOLCHAIN.firebaseTools.version) fail('cli-version');
+  const { principalSha256 } = parseFederationCredential(readFileSync(credentialsFile, 'utf8'));
+  const r = createRequire(join(toolsRoot, 'package.json'));
+  const { requireAuth } = r('./lib/requireAuth.js'); const { Client } = r('./lib/apiv2.js'); const { getGlobalDefaultAccount } = r('./lib/auth.js');
+  if (getGlobalDefaultAccount()) fail('metadata-auth', 'a stored login would take precedence over the deploy identity');
+  env.GOOGLE_APPLICATION_CREDENTIALS = credentialsFile;
+  await requireAuth({ project: PROJECT.id });
+  return { get: clientGet(Client), principalSha256 };
 }

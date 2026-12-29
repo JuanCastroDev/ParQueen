@@ -1,0 +1,112 @@
+name: Backend deploy (guarded)
+
+# The protected runner of the Functions deploy guard (docs/FUNCTIONS_SINGLE_DEPLOY.md).
+# Manual only, from main only, behind the production-backend environment and its required reviewer.
+# While PRODUCTION_EXECUTION_ENABLED is false, `execute` is refused; the other modes only read
+# production (reconcile, dispose and revoke also write the deploy journal).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        required: true
+        options: [inspect, execute, reconcile, dispose, status, fleet, revoke]
+      operation:
+        type: string
+        required: false
+      plan:
+        type: string
+        required: false
+      plan_pr:
+        type: string
+        required: false
+      decision:
+        description: 'Name of the signed decision in the private inbox (execute)'
+        type: string
+        required: false
+      device_proof:
+        description: 'Name of the signed iPhone App Check proof in the private inbox'
+        type: string
+        required: false
+      attempt:
+        type: string
+        required: false
+      process_gone:
+        type: boolean
+        required: false
+      decision_id:
+        type: string
+        required: false
+      disposition:
+        description: 'Name of the signed disposition in the private inbox (dispose; empty to get the report)'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  id-token: write # the short-lived Google identity
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: backend-deploy
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: guarded backend deploy
+    if: github.ref == 'refs/heads/main'
+    environment: production-backend
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.23.3
+      - name: Pinned npm
+        shell: pwsh
+        run: npm install -g npm@11.20.0 --ignore-scripts --no-audit --no-fund
+      - name: Locked Firebase CLI
+        shell: pwsh
+        working-directory: scripts/ci/deploy-toolchain
+        run: npm ci --install-strategy=nested --ignore-scripts --omit=dev --no-bin-links --no-audit --no-fund
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/768131391875/locations/global/workloadIdentityPools/parqueen-deploy/providers/github
+          service_account: parqueen-deployer@parkqueen-46475363-ccf36.iam.gserviceaccount.com
+          export_environment_variables: false
+      - name: Run the guard
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREDENTIALS: ${{ steps.auth.outputs.credentials_file_path }}
+          MODE: ${{ inputs.mode }}
+          OPERATION: ${{ inputs.operation }}
+          PLAN: ${{ inputs.plan }}
+          PLAN_PR: ${{ inputs.plan_pr }}
+          DECISION: ${{ inputs.decision }}
+          DEVICE_PROOF: ${{ inputs.device_proof }}
+          ATTEMPT: ${{ inputs.attempt }}
+          PROCESS_GONE: ${{ inputs.process_gone }}
+          DECISION_ID: ${{ inputs.decision_id }}
+          DISPOSITION: ${{ inputs.disposition }}
+        run: |
+          # Inputs reach the guard as arguments and files, never as script text.
+          $arguments = @($env:MODE)
+          if ($env:OPERATION) { $arguments += '--operation', $env:OPERATION }
+          if ($env:PLAN) { $arguments += '--plan', $env:PLAN }
+          if ($env:PLAN_PR) { $arguments += '--plan-pr', $env:PLAN_PR }
+          # Signed documents are named, never pasted: this log is public.
+          if ($env:DECISION) { $arguments += '--decision', "inbox:$($env:DECISION)" }
+          if ($env:DEVICE_PROOF) { $arguments += '--device-proof', "inbox:$($env:DEVICE_PROOF)" }
+          if ($env:ATTEMPT) { $arguments += '--attempt', $env:ATTEMPT }
+          if ($env:PROCESS_GONE -eq 'true') { $arguments += '--process-gone' }
+          if ($env:DECISION_ID) { $arguments += '--decision-id', $env:DECISION_ID }
+          if ($env:DISPOSITION) { $arguments += '--disposition', "inbox:$($env:DISPOSITION)" }
+          node scripts/ci/functions-single-deploy.mjs @arguments --credentials-file $env:CREDENTIALS --toolchain-dir scripts/ci/deploy-toolchain
+          exit $LASTEXITCODE

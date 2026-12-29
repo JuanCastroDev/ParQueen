@@ -60,7 +60,7 @@ describe('T11 entry point and launch environment', () => {
   it('refuses production execute before any read, and ambient credentials before any work', async () => {
     const s = setup();
     const gh = fakeGithub(repo, clock);
-    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, github: gh };
+    const prod = { ...s.deps, environment: 'production', simulationAnchor: undefined, simulationDeployAnchor: undefined, github: gh };
     expect(await R.main(['execute', '--operation', 'A', '--plan', repo.planA, '--plan-pr', '11', '--decision', 'd.json'], { deps: prod, readText: () => '{}', print: () => {} })).toBe(1);
     expect(gh.calls).toEqual([]);
     for (const k of ['FIREBASE_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS', 'NODE_OPTIONS', 'HTTPS_PROXY', 'FIREBASE_FUNCTIONS_V2_URL', 'PARQUEEN_FUNCTIONS_DEPLOY_SESSION', 'XDG_CONFIG_HOME']) {
@@ -135,7 +135,7 @@ describe('Stage 3 D4 / G11 round 2: the disabled build has no production launch 
     for (const k of ['productionDeps', 'productionReadDeps', 'runControlled', 'launch', 'spawnCli']) expect(Object.keys(R)).not.toContain(k);
     expect(Object.keys(R).sort()).toEqual([
       'DEFAULTED_OPTIONS', 'DISCOVER_SCRIPT', 'HOOKS', 'MODES', 'NPM_CI_ARGS', 'RECEIPT_SCHEMA', 'REPO_ROOT', 'Refusal', 'SESSION_ENV', 'USAGE', 'afterProblems',
-      'beforeProblems', 'childEnv', 'declaredProblems', 'deniedOccurrences', 'execute', 'fleet', 'fleetFromSnapshot', 'inspect', 'inventoryProblems', 'isolatedEnv',
+      'beforeProblems', 'childEnv', 'declaredProblems', 'deniedOccurrences', 'dispose', 'execute', 'fleet', 'fleetFromSnapshot', 'inspect', 'inventoryProblems', 'isolatedEnv',
       'liveRuntimeProblems', 'main', 'mainRuleProblems', 'npmEnv', 'onlyFunction', 'parseArgs', 'parseFleet', 'plannedDelta', 'predictLabel', 'prepare', 'readFleet',
       'readPlan', 'reconcile', 'refuse', 'requireWorkflows', 'requiredTestProblems', 'revoke', 'selectorFor', 'sourceInvariantProblems', 'status', 'trustedMain',
       'verifiedPr', 'verifyController', 'verifyToolchain', 'workspaceConfigProblems']);
