@@ -1,7 +1,7 @@
 // Functions deployment runner: Operations A and B, then release stages R1..Rn. The one entry point.
 //
-//   node scripts/ci/functions-single-deploy.mjs inspect   --operation A|B|R<n> --plan <path> --plan-pr <n> [--device-proof <file>]
-//   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B|R<n> --plan <path> --plan-pr <n> --decision <file> [--device-proof <file>]
+//   node scripts/ci/functions-single-deploy.mjs inspect   --operation A|B|R<n> --plan <path> --plan-pr <n> [--transition-prs <n>[,<n>]] [--device-proof <file>]
+//   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B|R<n> --plan <path> --plan-pr <n> --decision <file> [--transition-prs <n>[,<n>]] [--device-proof <file>]
 //   node scripts/ci/functions-single-deploy.mjs reconcile --attempt <id> [--process-gone]
 //   node scripts/ci/functions-single-deploy.mjs dispose   --attempt <id> [--disposition <file>]
 //   node scripts/ci/functions-single-deploy.mjs status
@@ -23,8 +23,9 @@
 //      cache (no local refs, no replacement objects), tree id checked, trusted clock from GitHub;
 //   3. controller: every guard module and the trust anchor equal main's blobs byte for byte;
 //   4. provenance: the plan's PR and the source PR each resolved from the API, merged into main,
-//      founder evidence verified with CI's exact semantics, covered paths mapped into main,
-//      required CI checks successful;
+//      founder evidence verified with CI's exact semantics (or its newest renewal), against its
+//      protected mirrors, covered paths mapped into main, required CI checks successful; every
+//      other workspace file that changed since the source is covered by a named transition PR;
 //   5. artifact: a disposable workspace of main's exact blobs, a locked dependency install, a
 //      sealed path-aware manifest; discovery runs only now, inside it;
 //   6. policy: one target (a release stage: its reviewed list), one region, one project, the runtime and
@@ -59,7 +60,9 @@ import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
 import { gcsStore, mailbox } from './functions-deploy-journal-gcs.mjs';
 import { verifyDecision, verifyDeviceProof, verifyDisposition, decisionTemplate, dispositionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
 import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
-import { verifyFounderEvidence, loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX, EVIDENCE_FILE } from './provenance-evidence.mjs';
+import { loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX } from './provenance-evidence.mjs';
+import { loadWithdrawals, mergeProblems, readHistory, recoveryProblems, verifyHistory, MIRROR_TAG_PREFIX, RENEWAL_REF_PREFIX, WITHDRAWALS_PATH } from './provenance-renewal.mjs';
+import { assertNoRollback, coverWorkspace, evidenceSet, mirrorRuleProblems, readMirrorRules, trustFileProblems, workspaceChanges } from './functions-deploy-evidence.mjs';
 import { decisionForPath, pathsFromNameStatus } from './provenance-change-guard.mjs';
 import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
 import { SESSION_ENV, BINDING_KEYS } from './functions-deploy-session-guard.mjs';
@@ -403,8 +406,15 @@ function cacheGit(deps) {
     const bytes = ids.length ? readBlobs(dir, ids) : new Map();
     return new Map(paths.map(p => [p, index(commit).has(p) ? bytes.get(index(commit).get(p)) : null]));
   };
+  // Strict UTF-8, so that a digest of the text is a digest of the bytes.
+  const text = args => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(run(args, { encoding: 'buffer' }));
   return {
-    dir,
+    dir, text,
+    // The cache outlives a run. What the remote no longer has must not be answered from it.
+    forget: (prefixes) => {
+      const refs = run(['for-each-ref', '--format=%(refname)', ...prefixes]).split('\n').filter(Boolean);
+      if (refs.length) run(['update-ref', '--stdin'], { input: refs.map(r => `delete ${r}\n`).join('') });
+    },
     fetch: (refspecs) => { try { run(['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', deps.canonicalUrl, ...refspecs]); } catch (e) { refuse('canonical-fetch', `${refspecs.join(' ')}: ${gitFailure(e)}`); } },
     rev: ref => tryRun(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]),
     tree: (commit, path = '') => tryRun(['rev-parse', '--verify', '--quiet', path ? `${commit}:${path}` : `${commit}^{tree}`]),
@@ -476,16 +486,38 @@ function deployAnchorFor(deps, cache, main, provenance) {
   if (deps.simulationDeployAnchor) refuse('anchor-override', 'production uses the anchor on verified main only');
   return loadDeployAnchor(cache.blob(main.commit, P.DEPLOY_ANCHOR_PATH).toString('utf8'), { provenance });
 }
-function readEvidence(cache, head) {
-  const ref = `${EVIDENCE_REF_PREFIX}${head}`;
-  const commit = cache.rev(ref);
-  if (!commit) refuse('evidence-missing', head);
-  const listing = rawGit(cache.dir, ['ls-tree', '-r', `${commit}^{tree}`]).split('\n').filter(Boolean);
-  const m = listing.length === 1 ? new RegExp(`^100644 blob ([0-9a-f]{40})\\t${EVIDENCE_FILE}$`).exec(listing[0]) : null;
-  if (!m) refuse('evidence-unexpected-tree', head);
-  let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(rawGit(cache.dir, ['cat-file', 'blob', m[1]], { encoding: 'buffer' })); } catch { refuse('evidence-malformed', head); }
-  return text;
+// The evidence history of one head (the original, its renewals and their mirrors) accepted for now.
+function acceptedEvidence(cache, facts) {
+  let history;
+  try {
+    history = readHistory(cache.text, facts.head);
+    return verifyHistory(history, { ...facts, isAncestor: cache.isAncestor, hashAt: (commit, path) => { const x = cache.blob(commit, path); return x && sha256(x); } });
+  } catch (e) { return refuse(e.reason || 'evidence-malformed', `PR ${facts.pr}: ${e.reason ? e.message : facts.head}`); }
 }
+const withdrawalsOn = (cache, main) => {
+  try { return loadWithdrawals(cache.blob(main.commit, WITHDRAWALS_PATH).toString('utf8')); } catch (e) { return refuse(e.reason || 'withdrawals-missing'); }
+};
+// Every evidence-bearing pull request of one run: the plan's, the source, and the named transitions.
+// Used by prepare and again, with fresh reads, by dispatch.
+async function verifiedEvidence(deps, cache, { planPr, planPath, source, transitionPrs, anchor, main }) {
+  if (new Set(transitionPrs).size !== transitionPrs.length || transitionPrs.includes(planPr) || transitionPrs.includes(source.pr)) refuse('transition-duplicate', 'a pull request is named twice');
+  // Which paths later pull requests changed, by their merge identity alone; everything else about
+  // them is verified below, before any of it is relied on.
+  const covered = new Set();
+  const transitions = [];
+  for (const pr of transitionPrs) {
+    const b = (await github(deps, `/repos/${P.REPOSITORY}/pulls/${pr}`)).body;
+    if (!H40.test(b.base?.sha || '') || !H40.test(b.merge_commit_sha || '') || !cache.rev(b.base.sha) || !cache.isAncestor(b.merge_commit_sha, main.commit)) refuse('pr-not-merged-to-main', String(pr));
+    for (const f of workspaceChanges(cache.text, { base: b.base.sha, merge: b.merge_commit_sha })) covered.add(f);
+  }
+  const plan = await verifiedPr(deps, cache, { pr: planPr, anchor, main, pinned: [planPath], covered });
+  for (const f of plan.changed) covered.add(f);
+  const src = await verifiedPr(deps, cache, { pr: source.pr, expectHead: source.head, anchor, main, covered });
+  for (const pr of transitionPrs) transitions.push(await verifiedPr(deps, cache, { pr, anchor, main, covered }));
+  return { plan, source: src, transitions };
+}
+// GitHub must still protect the mirrors (IR-A1).
+const mirrorProblems = async deps => mirrorRuleProblems(await readMirrorRules(async path => (await github(deps, path)).body));
 // Behaviour evidence for one exact head: for each required workflow (by file path and event, not
 // display name), the newest run on that head SHA completed successfully, and in its latest attempt
 // the named job succeeded and every named step ran and succeeded (a skipped step is no evidence).
@@ -520,15 +552,18 @@ export async function requireWorkflows(deps, sha, requirements) {
   return Object.freeze(evidence);
 }
 // A merged PR, its founder evidence verified with CI's semantics, and its covered paths mapped
-// byte-for-byte into main.
-export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pinned = [] }) {
+// byte-for-byte into main. `drift` lists deployable paths main changed again since the merge: that
+// refuses, unless the caller goes on to prove that named transition PRs cover them (`covered`).
+export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pinned = [], covered = null }) {
   if (!Number.isSafeInteger(pr) || pr < 1) refuse('pr-number');
   const r = await github(deps, `/repos/${P.REPOSITORY}/pulls/${pr}`); const b = r.body;
   if (b.number !== pr || b.merged !== true || b.base?.ref !== P.MAIN_BRANCH || b.base?.repo?.full_name !== P.REPOSITORY) refuse('pr-not-merged-to-main', String(pr));
   const head = b.head?.sha; const base = b.base?.sha; const merge = b.merge_commit_sha;
   if (![head, base, merge].every(x => H40.test(x || ''))) refuse('pr-unresolved', String(pr));
   if (expectHead && head !== expectHead) refuse('pr-head-mismatch', String(pr));
-  cache.fetch([`+refs/pull/${pr}/head:refs/canonical/pull/${pr}`, `+${EVIDENCE_REF_PREFIX}${head}:${EVIDENCE_REF_PREFIX}${head}`]);
+  cache.forget([EVIDENCE_REF_PREFIX, RENEWAL_REF_PREFIX, MIRROR_TAG_PREFIX].map(prefix => `${prefix}${head}`));
+  cache.fetch([`+refs/pull/${pr}/head:refs/canonical/pull/${pr}`, `+${EVIDENCE_REF_PREFIX}${head}:${EVIDENCE_REF_PREFIX}${head}`,
+    ...[RENEWAL_REF_PREFIX, MIRROR_TAG_PREFIX].map(x => `+${x}${head}/*:${x}${head}/*`)]);
   if (cache.rev(`refs/canonical/pull/${pr}`) !== head) refuse('pr-head-moved', String(pr));
   if (!cache.rev(base) || !cache.isAncestor(merge, main.commit)) refuse('pr-not-in-main', String(pr));
   const changed = pathsFromNameStatus(cache.nameStatus(base, head));
@@ -537,26 +572,25 @@ export async function verifiedPr(deps, cache, { pr, expectHead, anchor, main, pi
   if (undetermined.length) refuse('provenance-undetermined-path', String(pr));
   const critical = changed.files.filter(f => decisionForPath(f) === 'critical').sort();
   const blobSha = path => { const x = cache.blob(head, path); if (!x) refuse('provenance-blob', path); return sha256(x); };
-  const evidenceText = readEvidence(cache, head);
-  const verdict = verifyFounderEvidence(evidenceText, {
-    head, tree: cache.tree(head), base, criticalPaths: critical, runnerSha256: blobSha(RUNNER_PATH), suiteSha256: blobSha(SUITE_PATH),
-    trustAnchor: anchor, now: new Date(main.now),
-  });
-  if (!verdict.ok) refuse('founder-evidence', `PR ${pr}: ${verdict.reason}`);
-  // The verified document's own expiry, so dispatch can hold the evidence valid through the launch.
-  let evidenceExpiresAt = NaN;
-  try { evidenceExpiresAt = Date.parse(JSON.parse(evidenceText).payload.expiresAt); } catch { /* refused below */ }
-  if (!Number.isFinite(evidenceExpiresAt)) refuse('founder-evidence', `PR ${pr}: no readable expiry`);
+  if (!cache.rev(merge)) refuse('pr-merge-unknown', String(pr));
+  const tree = cache.tree(head);
+  const evidence = acceptedEvidence(cache, { pr, head, tree, base, merge, main: main.commit, criticalPaths: critical, runnerSha256: blobSha(RUNNER_PATH),
+    suiteSha256: blobSha(SUITE_PATH), trustAnchor: anchor, now: main.now, withdrawals: withdrawalsOn(cache, main) });
   // Covered paths map into the merge result exactly. Deployable paths (the workspace) and the
   // given `pinned` paths must also be unchanged on main since that merge; later reviewed edits to
   // other paths are not this PR's concern.
-  if (!cache.rev(merge)) refuse('pr-merge-unknown', String(pr));
   const deployable = f => P.WORKSPACE_PATHS.some(w => f === w || f.startsWith(`${w}/`)) || pinned.includes(f);
+  const drift = [];
   for (const f of changed.files) {
     if (cache.blobId(head, f) !== cache.blobId(merge, f)) refuse('pr-mapping', `PR ${pr} ${f}: the merge result is not the reviewed head`);
-    if (deployable(f) && cache.blobId(merge, f) !== cache.blobId(main.commit, f)) refuse('pr-mapping', `PR ${pr} ${f} changed on main after its merge`);
+    if (deployable(f) && cache.blobId(merge, f) !== cache.blobId(main.commit, f)) {
+      if (!covered?.has(f) || pinned.includes(f)) refuse('pr-mapping', `PR ${pr} ${f} changed on main after its merge`);
+      drift.push(f);
+    }
   }
-  return Object.freeze({ pr, head, base, merge, changed: changed.files, critical, attestationId: verdict.attestationId, evidenceExpiresAt });
+  // The merge is exactly the signed base and head joined: a squash, a rebase or an edited merge refuses.
+  problemsOr('pr-merge-identity', mergeProblems(cache.text, { base, head, merge }).map(x => `PR ${pr}: ${x}`));
+  return Object.freeze({ pr, head, base, merge, tree, changed: changed.files, critical, drift, evidence, attestationId: evidence.attestationId, evidenceExpiresAt: evidence.expiresAt });
 }
 export function readPlan(cache, main, planPath) {
   if (typeof planPath !== 'string' || !planPath.startsWith(P.PLAN_DIR) || !/^[A-Za-z0-9._/-]+\.json$/.test(planPath) || planPath.includes('..')) refuse('plan-path');
@@ -700,9 +734,18 @@ async function assessStage(op, deps, { journal, before, predecessorReceipt, flee
 // The journal for this run: the local one, or the one the protected runner shares (FD-G2).
 const journalFor = deps => (deps.openJournal || openJournal)(join(deps.stateDir, `journal-${deps.environment}`), { environment: deps.environment });
 
+// The current workflow evidence of every head. A transition ran the same suites as a plan PR.
+async function requiredWorkflowEvidence(deps, { source, plan, transitions }) {
+  const out = { source: await requireWorkflows(deps, source.head, P.REQUIRED_WORKFLOWS.source), plan: await requireWorkflows(deps, plan.head, P.REQUIRED_WORKFLOWS.plan) };
+  for (const t of transitions) out[`transition-${t.pr}`] = await requireWorkflows(deps, t.head, P.REQUIRED_WORKFLOWS.plan);
+  return Object.freeze(out);
+}
+
 // ── Prepare: everything both modes share, read-only ───────────────────────────────────────────────
-export async function prepare(input, deps) {
-  exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof'], 'input-shape');
+export async function prepare(given, deps) {
+  const input = { transitionPrs: [], ...given };
+  exactKeys(input, ['operation', 'plan', 'planPr', 'transitionPrs', 'deviceProof'], 'input-shape');
+  if (!Array.isArray(input.transitionPrs) || input.transitionPrs.length > P.LIMITS.maxTransitions) refuse('transition-list');
   const op = P.operation(input.operation);
   problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true }).map(k => `${k} is set`));
   const toolchain = await deps.toolchain();
@@ -711,19 +754,21 @@ export async function prepare(input, deps) {
   const main = await trustedMain(deps, cache);
   const controller = verifyController(deps, cache, main);
   problemsOr('main-rules', await mainRuleProblems(deps));
+  problemsOr('mirror-rules', await mirrorProblems(deps));
+  problemsOr('trust-history', trustFileProblems(cache.text, main.commit));
   const anchor = anchorFor(deps, cache, main);
   const deployAnchor = deployAnchorFor(deps, cache, main, anchor);
   const fleet = readFleet(cache, main);
   const plan = readPlan(cache, main, input.plan);
   if (plan.plan.operation !== op.id) refuse('plan-operation', 'plan is for another operation');
-  const planPr = await verifiedPr(deps, cache, { pr: input.planPr, anchor, main, pinned: [plan.path] });
+  const verified = await verifiedEvidence(deps, cache, { planPr: input.planPr, planPath: plan.path, source: plan.plan.sourceEvidence, transitionPrs: input.transitionPrs, anchor, main });
+  const { plan: planPr, source, transitions } = verified;
   if (!planPr.changed.includes(plan.path)) refuse('plan-pr', 'the plan PR did not add or change this plan');
-  const source = await verifiedPr(deps, cache, { pr: plan.plan.sourceEvidence.pr, expectHead: plan.plan.sourceEvidence.head, anchor, main });
   if (cache.tree(source.head, P.FUNCTIONS_SOURCE) !== cache.tree(main.commit, P.FUNCTIONS_SOURCE)) refuse('source-tree', 'functions on main differ from the reviewed source');
-  const workflowEvidence = Object.freeze({
-    source: await requireWorkflows(deps, source.head, P.REQUIRED_WORKFLOWS.source),
-    plan: await requireWorkflows(deps, planPr.head, P.REQUIRED_WORKFLOWS.plan),
-  });
+  problemsOr('workspace-config', workspaceConfigProblems(path => cache.blob(main.commit, path)));
+  coverWorkspace(cache.text, { source, main: main.commit, plan: planPr, transitions });
+  const evidence = evidenceSet(verified);
+  const workflowEvidence = await requiredWorkflowEvidence(deps, verified);
 
   const ws = await buildWorkspace(deps, cache, main, toolchain);
   const discovered = await deps.discover(ws.root, toolchain);
@@ -743,6 +788,7 @@ export async function prepare(input, deps) {
   if (!guarded.ok) refuse('waitlist-guard', guarded.message);
 
   const journal = journalFor(deps);
+  assertNoRollback(evidence.rows, journal.attempts());
   let predecessorReceipt = null;
   if (op.predecessor) {
     // The LATEST predecessor attempt must be the verified one: an older verified receipt never
@@ -768,6 +814,7 @@ export async function prepare(input, deps) {
     main: { commit: main.commit, tree: main.tree },
     plan: { path: plan.path, blob: plan.blob, pr: planPr.pr },
     sourceEvidence: { pr: source.pr, head: source.head },
+    evidence: { sha256: evidence.sha256 },
     artifact: { manifestSha256: ws.manifestSha256, dependenciesSha256: ws.dependenciesSha256 },
     inventory: { beforeSha256 },
     delta: { sha256: digestOf(delta) },
@@ -780,18 +827,18 @@ export async function prepare(input, deps) {
   // Only for a stage that creates a retried event function: see needsForce in the release module.
   if (change.force) args.push('--force');
   if (deps.environment === 'simulation') args.push(P.SIMULATION_ONLY_ARG);
-  return Object.freeze({ op, toolchain, cache, main, controller, anchor, deployAnchor, fleet: change.fleet, plan, planPr, source, ws, only, journal, before, beforeSha256,
+  return Object.freeze({ op, toolchain, cache, main, controller, anchor, deployAnchor, fleet: change.fleet, plan, planPr, source, transitions, evidence, ws, only, journal, before, beforeSha256,
     predictedHash, change, delta, expected, deviceProof, deviceProofText: input.deviceProof, predecessorReceipt, workflowEvidence, args: Object.freeze(args) });
 }
 
 export async function inspect(input, deps) {
   const c = await prepare(input, deps);
-  const pending = [];
+  const pending = [...recoveryProblemsFor(deps, c.anchor)];
   if (c.op.requiresDeviceProof && !c.deviceProof) pending.push('a founder-signed physical iPhone App Check device proof (parqueen-founder-device-proof/v1)');
   if (deps.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) pending.push(...P.PRODUCTION_EXECUTION_BLOCKERS);
   return {
     mode: 'inspect', environment: deps.environment, operation: c.op.id, selector: c.only, args: c.args,
-    main: c.main.commit, delta: c.delta, expected: c.expected, predictedHash: c.predictedHash,
+    main: c.main.commit, evidence: c.evidence.rows, delta: c.delta, expected: c.expected, predictedHash: c.predictedHash,
     blocking: c.journal.blocking().map(a => `${a.id} ${a.status}`), pending,
     // The unsigned decision body: the founder fills decisionId, times and the HOLD exception and
     // signs it with the deploy key (functions-deploy-sign.mjs). This runner never signs.
@@ -1025,7 +1072,7 @@ async function outcome(deps, journal, attemptId, token, intent, launch, { resolv
   const receipt = {
     schema: RECEIPT_SCHEMA, environment: deps.environment, operation: op.id, attemptId, decisionId: intent.decisionId,
     decisionSha256: intent.decisionSha256, main: intent.expected.main, plan: intent.expected.plan, manifestSha256: intent.expected.artifact.manifestSha256,
-    dependenciesSha256: intent.expected.artifact.dependenciesSha256, fleetSha256: intent.fleet.sha256,
+    dependenciesSha256: intent.expected.artifact.dependenciesSha256, evidenceSha256: intent.expected.evidence.sha256, fleetSha256: intent.fleet.sha256,
     beforeSha256: intent.beforeSha256, afterSha256: after.sha256, linkage: link, principalSha256: intent.principalSha256,
     ...(op.release
       ? { created: intent.created, after: { targets: op.functions.map(f => rowsOf(f.name)) } }
@@ -1046,9 +1093,12 @@ function predecessorUnderLock(op, attempts, expectedDigest) {
   if (digestOf(latest.terminal.receipt) !== expectedDigest) refuse('predecessor-changed', `the latest Operation ${op.predecessor} receipt is not the one the decision bound`);
 }
 
+// Production needs a standby provenance key before it relies on this evidence (IR-A4).
+const recoveryProblemsFor = (deps, anchor) => (deps.environment === 'production' || deps.requireRecovery === true ? recoveryProblems(anchor) : []);
+
 // ── Execute ───────────────────────────────────────────────────────────────────────────────────────
 export async function execute(input, deps) {
-  exactKeys(input, ['operation', 'plan', 'planPr', 'deviceProof', 'decision'], 'input-shape');
+  exactKeys({ transitionPrs: [], ...input }, ['operation', 'plan', 'planPr', 'transitionPrs', 'deviceProof', 'decision'], 'input-shape');
   // Production stops here while disabled, before any file, credential, network or journal access.
   if (deps?.environment === 'production' && !P.PRODUCTION_EXECUTION_ENABLED) refuse('production-execution-disabled', P.PRODUCTION_EXECUTION_BLOCKERS.join('; '));
   if (!['simulation', 'production'].includes(deps?.environment)) refuse('environment', 'unknown environment');
@@ -1064,16 +1114,17 @@ export async function execute(input, deps) {
   if (op.requiresDeviceProof && input.deviceProof == null) refuse('device-proof-missing', `Operation ${op.id} needs the physical iPhone App Check proof`);
   const { decision: decisionText, ...prepInput } = input;
   const c = await prepare(prepInput, deps);
+  problemsOr('recovery-not-ready', recoveryProblemsFor(deps, c.anchor));
   const decision = verifyDecision(decisionText, { anchor: c.deployAnchor, environment: deps.environment, now: c.main.now, expected: c.expected });
   for (const id of decision.resolves) if (!NEEDS_DECISION.includes(c.journal.status(id).status)) refuse('decision-resolves', `${id} is not a failed or abandoned attempt`);
 
   const intent = {
     decisionSha256: decision.sha256, holdExceptionId: decision.holdException.id, expected: c.expected, predictedHash: c.predictedHash,
-    before: c.before, beforeSha256: c.beforeSha256, manifest: c.ws.manifest, fleet: c.fleet, ...c.change.targets,
+    evidence: c.evidence.rows, before: c.before, beforeSha256: c.beforeSha256, manifest: c.ws.manifest, fleet: c.fleet, ...c.change.targets,
     principalSha256: deps.principalSha256, args: c.args, runner: deps.runner ?? null,
   };
   const { attemptId, token } = c.journal.reserve({ decisionId: decision.decisionId, operation: op.id, resolves: decision.resolves, intent,
-    underLock: ({ attempts }) => { if (op.predecessor) predecessorUnderLock(op, attempts, c.expected.prerequisites.predecessorReceiptSha256); } });
+    underLock: ({ attempts }) => { assertNoRollback(c.evidence.rows, attempts); if (op.predecessor) predecessorUnderLock(op, attempts, c.expected.prerequisites.predecessorReceiptSha256); } });
   const binding = {
     environment: deps.environment, project: P.PROJECT.id, root: c.ws.root, source: join(c.ws.root, P.FUNCTIONS_SOURCE), manifestPath: c.ws.manifestPath,
     manifestSha256: c.ws.manifestSha256, dependenciesPath: c.ws.dependenciesPath, dependenciesSha256: c.ws.dependenciesSha256, argsSha256: digestOf(c.args), attemptId,
@@ -1098,8 +1149,12 @@ export async function execute(input, deps) {
       proof = verifyDeviceProof(c.deviceProofText, { anchor: c.deployAnchor, environment: deps.environment, now: start.now });
       if (proof.sha256 !== c.expected.prerequisites.deviceProofSha256) refuse('device-proof-changed');
     }
-    const planEvidence = await verifiedPr(deps, c.cache, { pr: c.planPr.pr, anchor: c.anchor, main: start, pinned: [c.plan.path] });
-    const sourceEvidence = await verifiedPr(deps, c.cache, { pr: c.source.pr, expectHead: c.source.head, anchor: c.anchor, main: start });
+    problemsOr('mirror-rules', await mirrorProblems(deps));
+    // Invariant E1 (IR-A2): the evidence read again now is exactly the set the decision signed. A newer
+    // renewal is no exception: it needs a new inspection and a new decision.
+    const again = await verifiedEvidence(deps, c.cache, { planPr: c.planPr.pr, planPath: c.plan.path, source: { pr: c.source.pr, head: c.source.head },
+      transitionPrs: c.transitions.map(x => x.pr), anchor: c.anchor, main: start });
+    if (evidenceSet(again).sha256 !== c.expected.evidence.sha256) refuse('evidence-changed', 'the accepted evidence is no longer the evidence the decision bound');
     await deps.toolchain({ recheck: true });
     const now = await deps.live.stableSnapshot();
     if (now.sha256 !== c.beforeSha256) refuse('inventory-moved', 'production changed after the decision was bound');
@@ -1117,12 +1172,12 @@ export async function execute(input, deps) {
     if (mid.error) refuse('clock-uncertain', mid.error);
     if (last.now > start.now + P.LIMITS.trustedDateResolutionMs + mid.spent + P.LIMITS.clockAgreementMs) refuse('clock-uncertain', 'GitHub time ran ahead of the local clocks');
     // S4-03: the latest required workflow results, as the last remote check before launch.
-    const current = { source: await requireWorkflows(deps, c.source.head, P.REQUIRED_WORKFLOWS.source),
-      plan: await requireWorkflows(deps, c.planPr.head, P.REQUIRED_WORKFLOWS.plan) };
+    const current = await requiredWorkflowEvidence(deps, { source: c.source, plan: c.planPr, transitions: c.transitions });
     if (digestOf(current) !== digestOf(c.workflowEvidence)) refuse('workflow-superseded', 'the required workflow evidence changed after preparation');
     const deadlines = [
       ['decision', Date.parse(decision.expiresAt)], ['hold-exception', Date.parse(decision.holdException.expiresAt)],
-      ['plan-evidence', planEvidence.evidenceExpiresAt], ['source-evidence', sourceEvidence.evidenceExpiresAt],
+      ['plan-evidence', again.plan.evidenceExpiresAt], ['source-evidence', again.source.evidenceExpiresAt],
+      ...again.transitions.map(x => [`transition-${x.pr}-evidence`, x.evidenceExpiresAt]),
     ];
     if (proof) deadlines.push(['device-proof', Math.min(Date.parse(proof.expiresAt), Date.parse(proof.observedAt) + P.LIMITS.deviceProofMaxAgeMs)]);
     for (const [name, at] of deadlines) if (!Number.isFinite(at)) refuse('clock-uncertain', `${name} has no readable deadline`);
@@ -1337,7 +1392,7 @@ export const USAGE = 'usage: node scripts/ci/functions-single-deploy.mjs inspect
 export function parseArgs(argv) {
   const [mode, ...rest] = argv;
   if (!MODES.includes(mode)) return null;
-  const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt',
+  const flags = { '--operation': 'operation', '--plan': 'plan', '--plan-pr': 'planPr', '--transition-prs': 'transitionPrs', '--decision': 'decision', '--device-proof': 'deviceProof', '--attempt': 'attempt',
     '--disposition': 'disposition', '--decision-id': 'decisionId', '--credentials-file': 'credentialsFile', '--toolchain-dir': 'toolsDir' };
   const out = {};
   for (let i = 0; i < rest.length; i++) {
@@ -1347,7 +1402,7 @@ export function parseArgs(argv) {
     out[k] = rest[++i];
   }
   const want = {
-    inspect: [['operation', 'plan', 'planPr'], ['deviceProof']], execute: [['operation', 'plan', 'planPr', 'decision'], ['deviceProof']],
+    inspect: [['operation', 'plan', 'planPr'], ['deviceProof', 'transitionPrs']], execute: [['operation', 'plan', 'planPr', 'decision'], ['deviceProof', 'transitionPrs']],
     reconcile: [['attempt'], ['processGone']], dispose: [['attempt'], ['disposition']], status: [[], []], fleet: [[], []], revoke: [['decisionId'], []],
   }[mode];
   // The protected runner names both its credential and its toolchain, or neither.
@@ -1355,6 +1410,7 @@ export function parseArgs(argv) {
   if ((out.credentialsFile === undefined) !== (out.toolsDir === undefined)) return null;
   if (want[0].some(k => out[k] === undefined) || Object.keys(out).some(k => !want[0].includes(k) && !want[1].includes(k) && !protectedRun.includes(k))) return null;
   if (out.planPr !== undefined) { if (!/^[1-9]\d{0,6}$/.test(out.planPr)) return null; out.planPr = Number(out.planPr); }
+  if (out.transitionPrs !== undefined) { if (!/^[1-9]\d{0,6}(,[1-9]\d{0,6})*$/.test(out.transitionPrs)) return null; out.transitionPrs = out.transitionPrs.split(',').map(Number); }
   return { mode, ...out };
 }
 export async function main(argv, { deps: injected, readText = f => readFileSync(f, 'utf8'), print = s => process.stdout.write(`${s}\n`) } = {}) {
@@ -1385,8 +1441,8 @@ export async function main(argv, { deps: injected, readText = f => readFileSync(
       return deps.mailbox.get(f.slice('inbox:'.length));
     };
     let result;
-    if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof) }, deps);
-    else if (a.mode === 'execute') result = await execute({ operation: a.operation, plan: a.plan, planPr: a.planPr, deviceProof: text(a.deviceProof), decision: text(a.decision) }, deps);
+    if (a.mode === 'inspect') result = await inspect({ operation: a.operation, plan: a.plan, planPr: a.planPr, ...(a.transitionPrs ? { transitionPrs: a.transitionPrs } : {}), deviceProof: text(a.deviceProof) }, deps);
+    else if (a.mode === 'execute') result = await execute({ operation: a.operation, plan: a.plan, planPr: a.planPr, ...(a.transitionPrs ? { transitionPrs: a.transitionPrs } : {}), deviceProof: text(a.deviceProof), decision: text(a.decision) }, deps);
     else if (a.mode === 'reconcile') result = await reconcile({ attempt: a.attempt, processGone: a.processGone === true }, deps);
     else if (a.mode === 'dispose') result = await dispose({ attempt: a.attempt, disposition: text(a.disposition) }, deps);
     else if (a.mode === 'revoke') result = revoke({ decisionId: a.decisionId }, deps);

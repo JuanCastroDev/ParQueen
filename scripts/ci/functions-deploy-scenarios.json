@@ -538,6 +538,154 @@
       "title": "protected environment > allows only the public API address GitHub sets itself, and only on the protected runner"
     },
     {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a completed publication retried changes nothing and is reported as done, before and after fetching it"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a failed push leaves neither ref, whichever ref the server refuses, and succeeds unchanged later"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a signing that cannot be recovered is replaced only after its session was retired, and the retired one never publishes"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted after signing: publication is judged by main and the clock of today, not of the signing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted after signing: verify recovers the same document, also once main has moved, and never signs twice"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted between the local commit and the push: nothing is published, and the same commit is made again"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > only one ref, or two that disagree: nothing accepts it, nothing is overwritten, and only the exact missing half can be added"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > refuses to sign after day 60, whatever is still unexpired"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > renews after an expired renewal, and the last one ends exactly on day 60"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > renews an original that has expired"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "key recovery without the affected key (IR-A4): the unchanged merge guard, isolated repositories > a lost but not stolen key: the standby renews what the lost key signed, without revoking it first"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "key recovery without the affected key (IR-A4): the unchanged merge guard, isolated repositories > enrols a standby, then revokes the stolen key with the standby alone; the stolen key is dead everywhere"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "key recovery without the affected key (IR-A4): the unchanged merge guard, isolated repositories > refuses a private key, another key type, a reused key or id, and a key that already deploys"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "key recovery without the affected key (IR-A4): the unchanged merge guard, isolated repositories > without a standby key, a lost only key cannot be revoked or replaced: the gap this closes"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: accepted history > accepts the original alone, then each newest link, and reports exactly what was accepted"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: accepted history > past validity never authorizes: with every signature good, an expired newest link refuses"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: accepted history > the merge verifier refuses a renewal, and a renewal slot refuses original evidence"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > enforces chronology, the 30-day link limit, non-decreasing expiry and the 60-day total (IR-A5)"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > needs a written reason of one plain line, without an address"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > refuses a missing, extra or altered field, unsigned changes and duplicate keys"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > refuses a withdrawn head or attestation, the original included, and a missing withdrawal list"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > refuses an unknown or revoked key, a key id the payload does not sign, and another key's signature"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: every link is bound to the one before it > refuses the wrong sequence, parent, previous document, original or identity"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: mirrors and history are mandatory (IR-A1) > refuses a deleted newest link while its mirror remains, and any gap in either namespace"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: mirrors and history are mandatory (IR-A1) > refuses a link whose commit holds anything but the one document"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: mirrors and history are mandatory (IR-A1) > refuses a missing, extra, reordered or different mirror"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: one-way trust files > accepts enrolment, revocation and withdrawal; refuses taking any of them back"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: one-way trust files > holds for this repository's own trust anchor"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: the signer > refuses CI, invented results, foreign paths, a key inside the checkout, a wrong key and a wrong main, writing nothing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: the signer > refuses to run when its own bytes are not main's, and clears the key variable first"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: the signer > runs the whole founder procedure on synthetic inputs: prepare, validate, confirm, sign, verify, create-only publication"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: the signer > takes only the exact arguments of each phase"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: what may be renewed > refuses a squash merge, an unmerged head, a change with no critical path and a merge that hides edits"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: what may be renewed > renews source and plan pull requests; refuses superseded source, superseded plans and a changed private suite"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "renewal: what may be renewed > the maker caps the lifetime at 60 days from the original run, then refuses"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "what this change must not touch > the merge guard, the gate and the original verifier know nothing of renewals"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "title": "what this change must not touch > the runner verifies the bytes of every module that decides evidence"
+    },
+    {
       "file": "scripts/ci/functions-deploy-scenarios.test.mjs",
       "title": "G14 round 2 required-scenario gate > fails on a deleted test, a skipped or todo test, a failed file, a missing suite and a malformed manifest"
     },
@@ -1112,6 +1260,58 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release sequence > runs A, B and every stage in order, and changes only the named functions"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "renewed evidence in the runner > ends every history of a revoked key at once, and needs a standby key where recovery is required"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "renewed evidence in the runner > refuses expired evidence, accepts it renewed, and keeps the accepted set in decision, intent and receipt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "renewed evidence in the runner > refuses missing or different mirrors, and a repository that no longer protects them"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "renewed evidence in the runner > refuses withdrawn evidence although it has not expired, and a withdrawal that was taken back"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "the accepted evidence stays the same from inspection to dispatch (IR-A2) > refuses a decision once a newer renewal is accepted, before and during dispatch, and launches nothing"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "the accepted evidence stays the same from inspection to dispatch (IR-A2) > refuses a decision whose signed evidence digest is another one, or missing"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "the accepted evidence stays the same from inspection to dispatch (IR-A2) > refuses a shorter or different history than an earlier attempt recorded, even if every ref agrees"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "title": "the accepted evidence stays the same from inspection to dispatch (IR-A2) > refuses when the newest link would expire during the launch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "title": "the complete sealed workspace (IR-A3) > refuses a workspace file nobody explained, names it, and accepts it once its own signed pull request is named"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "title": "the complete sealed workspace (IR-A3) > refuses direct edits, gaps, unneeded, repeated and unproven transitions"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "title": "the complete sealed workspace (IR-A3) > takes the list only as exact numbers on the command line"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "title": "the planned rollout, end to end, on renewed evidence > a later authorized source needs its own evidence and plans, and then continues after a verified A"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "title": "the planned rollout, end to end, on renewed evidence > runs A, B and every release stage from one source with the enabling change named, renewing halfway"
     },
     {
       "file": "scripts/ci/functions-single-deploy.scope.e2e.mjs",
