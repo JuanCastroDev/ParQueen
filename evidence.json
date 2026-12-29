@@ -1,0 +1,60 @@
+{
+  "schema": "parqueen-founder-provenance-evidence/v1",
+  "evidenceClass": "FOUNDER-EXECUTED",
+  "keyId": "parqueen-founder-20261028-r1",
+  "payload": {
+    "schema": "parqueen-founder-provenance-evidence/v1",
+    "evidenceClass": "FOUNDER-EXECUTED",
+    "repository": "JuanCastroDev/ParQueen",
+    "head": "0b43480087db0f07b6c6d95e60deff838a0ba508",
+    "tree": "e2da79eebd4a222f7f889f97d08815afbc435cce",
+    "base": "0549568c30f79d904ca1841c2d04e6b4243a66a0",
+    "criticalPaths": [
+      "scripts/ci/founder-renewal.mjs",
+      "scripts/ci/founder-workflow-core.mjs",
+      "scripts/ci/functions-deploy-authority.mjs",
+      "scripts/ci/functions-deploy-authority.test.mjs",
+      "scripts/ci/functions-deploy-evidence.mjs",
+      "scripts/ci/functions-deploy-fixtures.mjs",
+      "scripts/ci/functions-deploy-policy.mjs",
+      "scripts/ci/functions-deploy-policy.test.mjs",
+      "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "scripts/ci/functions-deploy-renewal.e2e.mjs",
+      "scripts/ci/functions-deploy-scenarios.json",
+      "scripts/ci/functions-deploy-sign.mjs",
+      "scripts/ci/functions-deploy-sign.test.mjs",
+      "scripts/ci/functions-deploy.vitest.config.mjs",
+      "scripts/ci/functions-single-deploy.disposition.e2e.mjs",
+      "scripts/ci/functions-single-deploy.mjs",
+      "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
+      "scripts/ci/functions-single-deploy.rollout.e2e.mjs",
+      "scripts/ci/provenance-key-recovery.mjs",
+      "scripts/ci/provenance-renewal.mjs",
+      "scripts/ci/provenance-withdrawals.json"
+    ],
+    "runner": {
+      "path": "scripts/ci/private-provenance-suite.mjs",
+      "sha256": "010a5632ccf2492613a6a66baee4ea3682500060df94b11f455069975f2dfb26"
+    },
+    "suite": {
+      "path": "functions/curbIntelligence/provenanceAndConflict.test.cjs",
+      "sha256": "7531ef005ab0357749d12da9a1e91aca4e9cc5b4d43fe0eace08421e298caccc"
+    },
+    "artifact": {
+      "size": 45710043,
+      "sha256": "e1ca91f7ba05e874449f168242509908ab7d587be3fc7f3352c66c0851cbc225"
+    },
+    "tests": {
+      "executed": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0,
+      "exitCode": 0
+    },
+    "founderIdentity": "parqueen-founder",
+    "executedAt": "2026-12-29T14:32:09.679Z",
+    "attestationId": "7521a94f-df54-4633-a4ae-52cdb7daaf7f",
+    "expiresAt": "2027-01-12T14:32:09.679Z"
+  },
+  "signature": "SjXuD+79bFUtOOjzky+rEA/mCka6vZ/NQYJ+l4pBVDhE7dTBTBrV19jvidZYXhe/6FN2w/Rw6Y++BTpClkylDQ=="
+}
