@@ -323,6 +323,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-plans.test.mjs",
+      "title": "deployment plan writer > writes a follow-up plan alone, never with the release plans"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-plans.test.mjs",
       "title": "deployment plan writer > writes eleven plans, each accepted by the runner's own plan check"
     },
     {
@@ -724,6 +728,18 @@
     {
       "file": "scripts/ci/functions-single-deploy.evidence.e2e.mjs",
       "title": "T04 detached provenance > refuses the source PR offered as the plan PR (source-only proof)"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.followup.e2e.mjs",
+      "title": "follow-up E1: operator deletion controls, switched off > also runs with an optional stage done, and refuses while either setting is on the live function"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.followup.e2e.mjs",
+      "title": "follow-up E1: operator deletion controls, switched off > names the two functions the change touches, after R5, both already deployed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.followup.e2e.mjs",
+      "title": "follow-up E1: operator deletion controls, switched off > refuses before R5, then runs from its own source after R5 with every optional stage skipped"
     },
     {
       "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
