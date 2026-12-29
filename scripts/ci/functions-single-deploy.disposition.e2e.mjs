@@ -138,7 +138,7 @@ describe('FD-G2: abandoning an attempt that can never be resolved', () => {
       ['authority-environment', sign(r, { change: p => ({ ...p, environment: 'production' }) })],
       ['authority-binding', foreign],
       ['authority-statement', sign(r, { change: p => ({ ...p, statement: 'fine' }) })],
-      ['authority-schema', signDecision({ ...r.observed, operation: 'A', controller: {}, main: {}, plan: {}, sourceEvidence: {}, artifact: {}, inventory: {}, delta: {}, prerequisites: {} }, key, { now: t }).text],
+      ['authority-schema', signDecision({ ...r.observed, operation: 'A', controller: {}, main: {}, plan: {}, sourceEvidence: {}, evidence: {}, artifact: {}, inventory: {}, delta: {}, prerequisites: {} }, key, { now: t }).text],
     ];
     for (const [code, doc] of bad) expect(await refusal(apply(s, attemptId, doc))).toBe(code);
     expect(statusOf(s, attemptId)).toBe('unresolved');

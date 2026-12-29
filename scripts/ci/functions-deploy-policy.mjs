@@ -201,6 +201,12 @@ export const MAIN_RULES = Object.freeze({
   ruleTypes: Object.freeze(['required_status_checks', 'non_fast_forward', 'deletion']),
 });
 
+// The protected mirrors of founder evidence, refs/tags/provenance/<head>/<n>. A tag ruleset must block
+// update and deletion. `**/*` matches every depth; a trailing `**` alone would match one level only.
+export const MIRROR_RULES = Object.freeze({
+  patterns: Object.freeze(['refs/tags/provenance/**/*', 'refs/tags/provenance/*/*', '~ALL']), ruleTypes: Object.freeze(['update', 'deletion']),
+});
+
 // The reviewed production fleet: every Cloud Function (all regions) and every Cloud Run service
 // (all regions) the project may contain, by canonical name. A snapshot with any name missing or
 // any extra name refuses. A legitimate fleet change is a reviewed PR that updates this file
@@ -229,6 +235,9 @@ export const CONTROLLER_FILES = Object.freeze([
   'scripts/ci/functions-deploy-session-guard.mjs',
   'scripts/ci/provenance-evidence.mjs',
   'scripts/ci/provenance-change-guard.mjs',
+  'scripts/ci/provenance-renewal.mjs',
+  'scripts/ci/provenance-withdrawals.json',
+  'scripts/ci/functions-deploy-evidence.mjs',
   'scripts/release-preflight/waitlist-deploy-guard.mjs',
 ]);
 export const TRUST_ANCHOR_PATH = 'scripts/ci/provenance-trust-anchor.json';
@@ -305,6 +314,7 @@ export function exitCode(mode, status) {
 
 // Decision and proof freshness, by the trusted clock (GitHub's Date header).
 export const LIMITS = Object.freeze({
+  maxTransitions: 8,
   decisionLifetimeMs: 2 * 60 * 60 * 1000,
   deviceProofMaxAgeMs: 7 * 24 * 60 * 60 * 1000,
   clockSkewMs: 120 * 1000,

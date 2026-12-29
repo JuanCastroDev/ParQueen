@@ -14,7 +14,8 @@ import { canonicalize, parseStrictJson, REPOSITORY } from './provenance-evidence
 import { sha256 } from './functions-deploy-artifact.mjs';
 import { LIMITS, findOperation, PROJECT, REGION } from './functions-deploy-policy.mjs';
 
-export const DECISION_SCHEMA = 'parqueen-founder-deploy-decision/v1';
+// v2 also binds the digest of the complete accepted evidence set. No v1 decision was ever signed.
+export const DECISION_SCHEMA = 'parqueen-founder-deploy-decision/v2';
 export const DEVICE_PROOF_SCHEMA = 'parqueen-founder-device-proof/v1';
 export const DECISION_PURPOSE = 'functions-deploy-go';
 export const DEVICE_PROOF_PURPOSE = 'ios-app-check-physical-proof';
@@ -83,7 +84,7 @@ function verifyEnvelope(text, { schema, anchor }) {
 }
 
 const DECISION_FIELDS = ['schema', 'purpose', 'audience', 'environment', 'decisionId', 'issuedAt', 'notBefore', 'expiresAt',
-  'repository', 'operation', 'project', 'region', 'function', 'controller', 'main', 'plan', 'sourceEvidence', 'artifact',
+  'repository', 'operation', 'project', 'region', 'function', 'controller', 'main', 'plan', 'sourceEvidence', 'evidence', 'artifact',
   'inventory', 'delta', 'prerequisites', 'resolves', 'holdException'];
 
 // `expected` is what the runner computed in this run; every field must match it exactly.
@@ -106,7 +107,7 @@ export function verifyDecision(text, { anchor, environment, now, expected }) {
   if (p.project.id !== PROJECT.id || p.project.number !== PROJECT.number || p.region !== REGION) fail('authority-scope');
   const bound = {
     controller: [['sha256', H64]], main: [['commit', H40], ['tree', H40]], plan: [['path', null], ['blob', H40], ['pr', 'int']],
-    sourceEvidence: [['pr', 'int'], ['head', H40]], artifact: [['manifestSha256', H64], ['dependenciesSha256', H64]], inventory: [['beforeSha256', H64]], delta: [['sha256', H64]],
+    sourceEvidence: [['pr', 'int'], ['head', H40]], evidence: [['sha256', H64]], artifact: [['manifestSha256', H64], ['dependenciesSha256', H64]], inventory: [['beforeSha256', H64]], delta: [['sha256', H64]],
   };
   for (const [field, keys] of Object.entries(bound)) {
     exact(p[field], keys.map(k => k[0]), field);
@@ -206,7 +207,7 @@ export function decisionTemplate(expected, { environment, decisionId, issuedAt, 
     schema: DECISION_SCHEMA, purpose: DECISION_PURPOSE, audience: AUDIENCE, environment, decisionId,
     issuedAt, notBefore: issuedAt, expiresAt, repository: REPOSITORY, operation: expected.operation,
     project: { ...PROJECT }, region: REGION, function: findOperation(expected.operation).function,
-    controller: expected.controller, main: expected.main, plan: expected.plan, sourceEvidence: expected.sourceEvidence,
+    controller: expected.controller, main: expected.main, plan: expected.plan, sourceEvidence: expected.sourceEvidence, evidence: expected.evidence,
     artifact: expected.artifact, inventory: expected.inventory, delta: expected.delta,
     prerequisites: expected.prerequisites, resolves, holdException,
   };
