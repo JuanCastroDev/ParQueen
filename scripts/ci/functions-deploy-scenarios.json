@@ -467,6 +467,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "backend-deploy workflow > checks out the committed bytes and installs npm where the guard looks for it"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "backend-deploy workflow > is manual only, from main, behind the protected environment, one run at a time"
     },
     {
@@ -536,6 +540,14 @@
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "protected environment > allows only the public API address GitHub sets itself, and only on the protected runner"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "what the pinned CLI needs beside the sealed workspace > keeps the CLI debug log out of the workspace, its permission forecasts off, and adds nothing else but the credential"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "what the pinned CLI needs beside the sealed workspace > writes a shim that starts the installed SDK from where the CLI looks for it"
     },
     {
       "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
@@ -700,6 +712,10 @@
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",
       "title": "deploy signing tool > builds a disposition from a dispose report, with its own statement and a warning when production changed"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-sign.test.mjs",
+      "title": "deploy signing tool > keeps every question on the last line while the founder answers, and shows no hidden answer"
     },
     {
       "file": "scripts/ci/functions-deploy-sign.test.mjs",
@@ -936,6 +952,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.launch.e2e.mjs",
       "title": "pure helpers > predicts the CLI label with the env in the CLI order"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > accepts a cleared Gemini binding after B, and refuses any other change of secrets"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
@@ -1260,6 +1280,22 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release sequence > runs A, B and every stage in order, and changes only the named functions"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > accepts them only as recorded: another revision, label or function with a denied label refuses A"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > moves the two suspension functions off their recorded account in R5, and accepts no other account"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > records exactly three functions that share a denied label, none of them an operation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > seals the SDK shim with the workspace: the hook refuses a changed one, and nothing is written"
     },
     {
       "file": "scripts/ci/functions-single-deploy.renewal.e2e.mjs",
