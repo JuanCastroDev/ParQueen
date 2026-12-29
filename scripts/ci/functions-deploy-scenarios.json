@@ -955,7 +955,7 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
-      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > accepts a cleared Gemini binding after B, and refuses any other change of secrets"
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > accepts a cleared Gemini binding after B"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
@@ -968,6 +968,14 @@
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
       "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses B first, before any launch"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a Gemini binding that names another version or another secret after B"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a second secret binding after B"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
@@ -1199,6 +1207,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > leaves a stage unresolved while a new function has no service; once that function is deleted, reconcile decides and the repeat verifies"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release failure and recovery > leaves an unreadable result unresolved until reconcile, and never relaunches"
     },
     {
@@ -1208,6 +1220,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release failure and recovery > refuses a replayed decision"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > refuses to repeat a stage over a new callable without its public invoker, until that function is deleted or its invoker set"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
@@ -1224,6 +1240,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release manifest > covers every function once, after A and B, and never the two operations"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release manifest > equals its generator in stages, order and modes, and in the two functions whose account it replaces"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
@@ -1292,6 +1312,14 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "the recorded start state > records exactly three functions that share a denied label, none of them an operation"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > refuses a denied label on either operation in a later stage too"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "the recorded start state > says in the delta to sign which denied labels stay after A and after B"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",

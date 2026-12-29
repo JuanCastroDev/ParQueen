@@ -77,18 +77,24 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     expect(R.status(s.deps).attempts.map(x => [x.operation, x.status])).toEqual([['A', 'verified'], ['B', 'verified']]);
   }, 60000);
 
-  it('accepts a cleared Gemini binding after B, and refuses any other change of secrets', async () => {
-    for (const [secretsAfter, status] of [
-      [() => [], 'verified'],
-      [secrets => secrets.map(x => ({ ...x, version: '99' })), 'failed'],
-      [secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }], 'failed'],
-    ]) {
-      const s = setup({ behaviour: { secretsAfter } });
-      expect((await runA(s)).status).toBe('verified');
-      const b = await runB(s);
-      expect(b.status).toBe(status);
-      if (status === 'failed') expect(b.problems).toEqual(['generateSmartReplies secrets are not exactly the policy\'s']);
+  // A, then B with its secret bindings changed: how B ends.
+  const bindingsAfterB = async (secretsAfter) => {
+    const s = setup({ behaviour: { secretsAfter } });
+    expect((await runA(s)).status).toBe('verified');
+    const { status, problems = [] } = await runB(s);
+    return { status, problems };
+  };
+  const refusedBinding = { status: 'failed', problems: ['generateSmartReplies secrets are not exactly the policy\'s'] };
+  it('accepts a cleared Gemini binding after B', async () => {
+    expect(await bindingsAfterB(() => [])).toEqual({ status: 'verified', problems: [] });
+  }, 60000);
+  it('refuses a Gemini binding that names another version or another secret after B', async () => {
+    for (const other of [{ version: '99' }, { secret: 'OTHER' }]) {
+      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, ...other })))).toEqual(refusedBinding);
     }
+  }, 60000);
+  it('refuses a second secret binding after B', async () => {
+    expect(await bindingsAfterB(secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }])).toEqual(refusedBinding);
   }, 60000);
 
   it('refuses B first, before any launch', async () => {

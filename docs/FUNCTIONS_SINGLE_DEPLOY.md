@@ -68,11 +68,25 @@ policy, with the dotenv env (where the manifest names a `replacesServiceAccount`
 after the stage only the declared one is); every new one is absent; scheduled jobs exist and are enabled; the fleet (committed
 baseline plus what verified receipts created) matches production exactly.
 **After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger is
-not; hashes are the predicted labels; uploads equal the sealed manifest; no scheduler job or other service changed.
-Anything else is `failed` or `unresolved`, exactly as for A and B.
+not (a repeat checks this before it writes, too); hashes are the predicted labels; uploads equal the sealed manifest; no
+scheduler job or other service changed. Anything else is `failed` or `unresolved`, exactly as for A and B.
 
-**Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may retry the same stage;
-functions the failed attempt created are then accepted as present and are redeployed.
+**Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may repeat the same stage;
+functions the failed attempt created are then accepted as present and are redeployed, if they are complete. If the new
+revision of an existing function never becomes ready, every read refuses (`inventory-unstable`) until its service is ready
+again.
+
+**A half-made new function.** The creation of a function can stop part way. The guard does not deploy over what is left:
+- It has no service, or one that never becomes ready. Then production cannot be read: `inspect` and `fleet` refuse
+  (`metadata-incomplete` or `inventory-unstable`), and the attempt stays `unresolved`, also after `reconcile` or a day's wait.
+- It is `FAILED`, or a callable without its public invoker, which the CLI sets only when it creates the function. The
+  attempt is `failed`, and `inspect` of the same stage refuses with `start-state` and names the function.
+
+The way out is the same for both. It writes outside the guard, so it needs the founder's written authorization:
+1. Delete exactly that function: `gcloud functions delete <name> --region=us-central1 --project=<project id>`. It must be one
+   the manifest marks `create` and this attempt made. Never delete a function that existed before the stage.
+2. If the attempt reads `unresolved`, run `reconcile`. It then ends `failed`.
+3. `inspect` the same stage again and sign, naming the attempt. The repeat creates the function anew.
 
 **`--force`.** The pinned CLI refuses, non-interactively, to create a retried event function without it, so stages
 that do (R2, R3) add it. It also silences the CLI's other prompts, so the runner checks what they guard first: named
@@ -139,6 +153,7 @@ unchanged and names neither function; policy tests keep both that way.
    - No change and no operation after the gate opened: `unresolved`, whatever the exit code and however long ago. It blocks and is never relaunched; only a correlated outcome (production changes, or a finished operation on the target appears) ends it, by `reconcile`. An attempt that never surfaces anything stays blocked until the founder abandons it (`dispose`, below).
    - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
    - Anything else: `failed`. A failed (or abandoned) attempt blocks the next operation until a later founder decision names it in `resolves`: sign that decision with `functions-deploy-sign.mjs sign <report> <output> --resolves <attempt id>`. The confirmation screen lists what it resolves.
+     This repeats a release stage. A or B can be repeated only while production still shows its recorded revision and label. Once a write has landed, `inspect` of the same operation refuses with `start-state` and the next one with `predecessor-missing`. Going on then takes a new reviewed change: a new recorded start and, because the same source would give the label that is already live, new `functions/` source. The function keeps serving meanwhile.
    - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
 5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the runner and the CLI are no longer running) is required before reconcile reads anything; it never replaces the exit record, so such an attempt ends only with a correlated outcome, or stays unresolved until the founder abandons it. Reconcile never synthesizes an exit and applies the same outcome rules.
 

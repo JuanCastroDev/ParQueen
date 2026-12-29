@@ -351,7 +351,8 @@ export function plannedDelta(op, before, predictedHash) {
       secrets: { from: t.runtime.secrets.map(s => s.split('=')[0]), to: op.runtime.secrets, ...(t.runtime.secrets.length ? { orKept: 'unchanged and unused: the pinned CLI does not clear a binding the source stops declaring' } : {}) },
     },
     unchanged: `every other field of ${op.function}, the other ${before.functions.length - 1} functions and the other ${before.services.length - 1} Cloud Run services`,
-    deniedLeftAfter: op.pendingAfter ? `${op.pendingAfter.function} ${op.pendingAfter.revision} (Operation B)` : 'none',
+    // The functions of DENIED_LABEL_SIBLINGS keep their label too: neither A nor B touches them.
+    deniedLeftAfter: `${op.pendingAfter ? `${op.pendingAfter.function} ${op.pendingAfter.revision} (Operation B), and` : 'none, except'} the labels recorded in DENIED_LABEL_SIBLINGS`,
   };
 }
 

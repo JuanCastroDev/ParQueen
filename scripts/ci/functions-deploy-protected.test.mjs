@@ -126,6 +126,8 @@ describe('what the pinned CLI needs beside the sealed workspace', () => {
     const env = launchEnvironment({ PATH: 'p' }, { cwd, credentialsFile: 'c.json' });
     expect(Object.keys(env).sort()).toEqual(['FIREBASE_DEBUG_PATH', 'FIREBASE_SKIP_INFORMATIONAL_IAM', 'GOOGLE_APPLICATION_CREDENTIALS', 'PATH']);
     expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe('c.json');
+    // The launcher cannot be built while execution is disabled, so that it uses this is checked as text.
+    expect(read('scripts/ci/functions-deploy-launcher.mjs')).toContain('env: launchEnvironment(env, { cwd, credentialsFile })');
     expect(relative(cwd, env.FIREBASE_DEBUG_PATH).split(sep)).toEqual(['..', 'cli-log', 'firebase-debug.log']);
   });
   it('writes a shim that starts the installed SDK from where the CLI looks for it', async () => {
@@ -135,7 +137,7 @@ describe('what the pinned CLI needs beside the sealed workspace', () => {
     writeFileSync(target, `require('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)));`);
     const shim = join(root, ...P.SDK_SHIM.path.split('/')); mkdirSync(dirname(shim), { recursive: true }); writeFileSync(shim, P.SDK_SHIM.text);
     expect(P.SDK_SHIM.path).toBe('node_modules/.bin/firebase-functions');
-    expect(P.SDK_SHIM.text.startsWith('#!/usr/bin/env node\n')).toBe(true);
+    expect(P.SDK_SHIM.text).toBe("#!/usr/bin/env node\nrequire('../../functions/node_modules/firebase-functions/lib/bin/firebase-functions.js');\n");
     const ran = await processRun(process.execPath, shim, ['source-dir'], { cwd: root, env: { SYSTEMROOT: process.env.SYSTEMROOT || '' }, timeoutMs: 30000 });
     expect(ran.code).toBe(0);
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['source-dir']);

@@ -151,6 +151,12 @@ export function targetState(op, snap, { priorAttempted = [] } = {}) {
   return { present, create, problems };
 }
 
+// A new callable is reachable by the public (App Check and auth are enforced in code); a new trigger or
+// schedule is not. The CLI sets a callable's public invoker only when it creates the function, so this holds
+// for every function a stage creates, also for one that an earlier attempt of the stage made.
+const invokerProblems = (want, svc) => (want.mode === 'create' && svc && svc.invokerPublic !== (want.trigger === 'callable')
+  ? [`${want.name} public invoker is ${svc.invokerPublic}`] : []);
+
 // Rows of a verified receipt, for either receipt shape.
 export const receiptRows = receipt => (receipt.after.targets ? receipt.after.targets : [{ target: receipt.after.target, service: receipt.after.service }]);
 
@@ -165,7 +171,7 @@ export function beforeProblems(op, snap, { predecessorReceipt, state, h }) {
   }
   for (const want of op.functions.filter(f => state.present.includes(f.name))) {
     const row = snap.functions.find(f => f.id === want.name);
-    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(accountBefore(want, row), row));
+    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(accountBefore(want, row), row), ...invokerProblems(want, h.svcOf(snap, row)));
   }
   return p;
 }
@@ -195,10 +201,10 @@ export function afterProblems(op, before, after, { predictedHashes, envSha256, j
     const ta = after.functions.find(f => f.name === fnName(id));
     if (!ta) { p.push(`${id} is missing after the deploy`); continue; }
     if (ta.hash !== predictedHashes[id]) p.push(`${id} hash is not the predicted label`);
-    p.push(...h.servingProblems(after, ta, ta.runtime.revision), ...runtimeProblems(want, ta));
+    const sa = h.svcOf(after, ta);
+    p.push(...h.servingProblems(after, ta, ta.runtime.revision), ...runtimeProblems(want, ta), ...invokerProblems(want, sa));
     if (ta.build.entryPoint !== id) p.push(`${id} entry point ${ta.build.entryPoint}`);
     if (ta.runtime.envSha256 !== envSha256) p.push(`${id} environment is not the reviewed dotenv`);
-    const sa = h.svcOf(after, ta);
     const tb = before.functions.find(f => f.name === ta.name);
     if (tb) {
       if (ta.runtime.revision === tb.runtime.revision) p.push(`${id} revision not replaced`);
@@ -209,10 +215,6 @@ export function afterProblems(op, before, after, { predictedHashes, envSha256, j
       for (const k of Object.keys(tb.runtime)) if (!mayChange.includes(k) && stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${id}.${k} changed`);
       const sb = h.svcOf(before, tb);
       if (sa) for (const k of ['name', 'uri', 'ingress', 'iamSha256', 'invokerPublic', 'invokerSha256']) if (stableJson(sa[k]) !== stableJson(sb[k])) p.push(`${id} service ${k} changed`);
-    } else if (sa) {
-      // A new callable is reachable by the public (App Check and auth are enforced in code); a new
-      // trigger or schedule is not.
-      if (sa.invokerPublic !== (want.trigger === 'callable')) p.push(`${id} public invoker is ${sa.invokerPublic}`);
     }
   }
   for (const d of h.deniedOccurrences(after)) p.push(`denied state after: ${d}`);

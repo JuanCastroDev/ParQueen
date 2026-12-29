@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
+import { MANIFEST_PATH, REPLACED_ACCOUNTS, buildManifest, serialize } from './functions-deploy-release-manifest.mjs';
 import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
 import { selectorOf } from './functions-deploy-release.mjs';
 import {
@@ -51,6 +52,7 @@ async function refusal(promise) {
   throw new Error('expected a refusal');
 }
 const fnName = id => `projects/${PID}/locations/${P.REGION}/functions/${id}`;
+const svcName = id => `projects/${PID}/locations/${P.REGION}/services/${id.toLowerCase()}`;
 const fn = (cloud, id) => cloud.fns.get(fnName(id));
 const rowsOf = cloud => new Map([...cloud.fns].map(([k, v]) => [k, JSON.stringify(v)]));
 
@@ -69,6 +71,10 @@ describe('release manifest', () => {
     expect(P.releaseSpec('adminEraseAccount').mode).toBe('create');
     for (const name of ['adminSuspendUser', 'adminUnsuspendUser']) expect(stageOf(name)).toBeLessThanOrEqual(stageOf('adminEraseAccount'));
     expect(ALL[stageOf('adminEraseAccount')]).toBe('R5');
+  });
+  it('equals its generator in stages, order and modes, and in the two functions whose account it replaces', () => {
+    expect(serialize(buildManifest(releaseDiscovery()))).toBe(readFileSync(MANIFEST_PATH, 'utf8').replace(/\r\n/g, '\n'));
+    expect(Object.keys(REPLACED_ACCOUNTS)).toEqual(['adminSuspendUser', 'adminUnsuspendUser']);
   });
 });
 
@@ -119,6 +125,23 @@ describe('the recorded start state', () => {
       expect(await refusal(R.inspect(input('A'), s.deps))).toMatch(denied);
       expect(s.cloud.state.mutations).toBe(0);
     }
+  });
+  it('refuses a denied label on either operation in a later stage too', async () => {
+    const s = setup(); await through(s, 'A', 'B', 'R1');
+    for (const id of ['sendMessage', 'generateSmartReplies']) {
+      const { labels } = fn(s.cloud, id); const now = labels['firebase-functions-hash'];
+      for (const hash of P.DENIED.hashes) {
+        labels['firebase-functions-hash'] = hash;
+        expect(await refusal(R.inspect(input('R2'), s.deps))).toMatch(denied);
+      }
+      labels['firebase-functions-hash'] = now;
+    }
+  });
+  it('says in the delta to sign which denied labels stay after A and after B', async () => {
+    const before = (await setup().deps.live.stableSnapshot()).snapshot;
+    const left = id => R.plannedDelta(P.OPERATIONS[id], before, 'a'.repeat(40)).deniedLeftAfter;
+    expect(left('A')).toBe(`generateSmartReplies ${P.OPERATIONS.B.start.revision} (Operation B), and the labels recorded in DENIED_LABEL_SIBLINGS`);
+    expect(left('B')).toBe('none, except the labels recorded in DENIED_LABEL_SIBLINGS');
   });
   it('seals the SDK shim with the workspace: the hook refuses a changed one, and nothing is written', async () => {
     const seen = [];
@@ -290,6 +313,44 @@ describe('release failure and recovery', () => {
     const retry = await run(s, 'R1', { resolves: [first.attemptId] });
     expect({ status: retry.status, problems: retry.problems || [] }).toEqual({ status: 'verified', problems: [] });
     await through(s, 'R2');
+  });
+  // One attempt after which `spoil` leaves new functions half-made, as when a step of their creation fails.
+  const halfMade = (s, spoil) => {
+    const { launch } = s.deps;
+    s.deps.launch = async (...a) => { await launch(...a); spoil(); s.deps.launch = launch; return { code: 2, signal: null }; };
+  };
+  const remove = (s, id) => { s.cloud.fns.delete(fnName(id)); s.cloud.svcs.delete(svcName(id)); };
+  it('refuses to repeat a stage over a new callable without its public invoker, until that function is deleted or its invoker set', async () => {
+    const s = setup(); await through(s, 'A', 'B');
+    // The CLI sets a callable's public invoker only when it creates the function.
+    halfMade(s, () => { for (const id of ['openConversation', 'startRequest']) s.cloud.iams.set(svcName(id), { etag: 'x' }); });
+    const first = await run(s, 'R1');
+    expect(first.status).toBe('failed');
+    const missing = ['openConversation', 'startRequest'].map(id => `${id} public invoker is false`);
+    expect(first.problems).toEqual(expect.arrayContaining(missing));
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toBe(`start-state: start-state: ${missing.join('; ')}`);
+    remove(s, 'openConversation');
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toBe(`start-state: start-state: ${missing[1]}`);
+    s.cloud.iams.set(svcName('startRequest'), { bindings: [{ role: 'roles/run.invoker', members: ['allUsers'] }] });
+    const again = await run(s, 'R1', { resolves: [first.attemptId] });
+    expect({ status: again.status, problems: again.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    expect(again.receipt.after.targets.map(x => x.service.invokerPublic)).toEqual([true, true, true, true]);
+    await through(s, 'R2');
+  });
+  it('leaves a stage unresolved while a new function has no service; once that function is deleted, reconcile decides and the repeat verifies', async () => {
+    const s = setup(); await through(s, 'A', 'B');
+    halfMade(s, () => {
+      const f = fn(s.cloud, 'startRequest'); f.state = 'FAILED'; s.cloud.svcs.delete(svcName('startRequest'));
+      for (const k of ['service', 'revision', 'uri']) delete f.serviceConfig[k];
+    });
+    const { status, attemptId } = await run(s, 'R1');
+    expect(status).toBe('unresolved');
+    const reconciled = async () => (await R.reconcile({ attempt: attemptId, processGone: false }, s.deps)).status;
+    expect(await reconciled()).toBe('unresolved');
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toMatch(/^metadata-incomplete: .*startRequest\.serviceConfig\.service/);
+    remove(s, 'startRequest');
+    expect(await reconciled()).toBe('failed');
+    expect((await run(s, 'R1', { resolves: [attemptId] })).status).toBe('verified');
   });
   it('leaves an unreadable result unresolved until reconcile, and never relaunches', async () => {
     const holder = { down: false };
