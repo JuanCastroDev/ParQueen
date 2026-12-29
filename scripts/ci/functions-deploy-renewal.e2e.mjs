@@ -298,8 +298,14 @@ describe('renewal: the signer', () => {
     const v = await workflow.validate(session); expect(v.status).toBe('VALIDATED'); expect(prompts).toEqual([]);
     answers.push('SIGN PR10'); expect(await reasonOfAsync(workflow.sign(session, v.attempt))).toBe('SIGNING_NOT_AUTHORIZED_NO_KEY_REQUESTED');
     expect(prompts).toHaveLength(1); expect(prompts[0]).toContain('type RENEW PR10');
-    answers.push('RENEW PR10', p.keyFile);
-    const signed = await workflow.sign(session, v.attempt);
+    // The signer refuses in CI (tested above); this is the founder's own computer.
+    const ci = Object.fromEntries(['CI', 'GITHUB_ACTIONS'].map(k => [k, process.env[k]]));
+    let signed;
+    try {
+      for (const k of Object.keys(ci)) delete process.env[k];
+      answers.push('RENEW PR10', p.keyFile);
+      signed = await workflow.sign(session, v.attempt);
+    } finally { for (const [k, value] of Object.entries(ci)) if (value === undefined) delete process.env[k]; else process.env[k] = value; }
     expect(signed).toMatchObject({ status: 'VERIFIED', verdict: { sequence: 1, evidenceClass: V.RENEWAL_CLASS } });
     for (const f of readdirSync(session, { recursive: true, withFileTypes: true }).filter(x => x.isFile())) expect(readFileSync(join(f.parentPath, f.name), 'utf8')).not.toContain('PRIVATE KEY');
     expect(matching('parqueen-provenance/renewals')).toEqual([]);
