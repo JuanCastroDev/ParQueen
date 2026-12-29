@@ -18,7 +18,7 @@ const now = Date.parse('2026-12-27T12:00:00.000Z');
 const h = c => c.repeat(64);
 const expected = {
   operation: 'A', controller: { sha256: h('1') }, main: { commit: 'a'.repeat(40), tree: 'b'.repeat(40) },
-  plan: { path: 'scripts/ci/functions-deploy-plans/operation-a.json', blob: 'c'.repeat(40), pr: 451 }, sourceEvidence: { pr: 444, head: 'd'.repeat(40) },
+  plan: { path: 'scripts/ci/functions-deploy-plans/operation-a.json', blob: 'c'.repeat(40), pr: 451 }, sourceEvidence: { pr: 444, head: 'd'.repeat(40) }, evidence: { sha256: 'e'.repeat(64) },
   artifact: { manifestSha256: h('2'), dependenciesSha256: h('5') }, inventory: { beforeSha256: h('3') }, delta: { sha256: h('4') },
   prerequisites: { deviceProofSha256: h('5'), predecessorReceiptSha256: null },
 };

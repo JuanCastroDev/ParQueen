@@ -19,6 +19,10 @@ import {
   signFounderPayload, EVIDENCE_SCHEMA, EVIDENCE_CLASS, REPOSITORY, TRUST_ANCHOR_SCHEMA, RUNNER_PATH, SUITE_PATH,
   ARTIFACT_SIZE, ARTIFACT_SHA256, REQUIRED_TESTS, EVIDENCE_REF_PREFIX, EVIDENCE_FILE, loadTrustAnchor,
 } from './provenance-evidence.mjs';
+import {
+  commitDocument, gitReader, nextRenewal, readHistory, renewalFacts, signRenewalPayload, MIRROR_TAG_PREFIX, RENEWAL_FILE, RENEWAL_REF_PREFIX,
+} from './provenance-renewal.mjs';
+import * as changeGuard from './provenance-change-guard.mjs';
 
 export const REPO = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 export const PID = P.PROJECT.id; export const NUM = P.PROJECT.number;
@@ -152,7 +156,46 @@ export function addEvidence(canonical, { head, base, tree, critical, runnerSha25
   const tree2 = g(canonical, ['mktree'], { input: `100644 blob ${blob}\t${EVIDENCE_FILE}\n` }).trim();
   const c = g(canonical, ['commit-tree', tree2, '-m', 'evidence']).trim();
   g(canonical, ['update-ref', `${EVIDENCE_REF_PREFIX}${head}`, c]);
+  g(canonical, ['update-ref', `${MIRROR_TAG_PREFIX}${head}/0`, c]);
   return c;
+}
+// Founder evidence for one merged PR of a canonical repository, as the original procedure signs it.
+function evidenceFor(canonical, pr, { key, now, override }) {
+  const diff = g(canonical, ['diff', '--name-only', `${pr.base}...${pr.head}`]).split('\n').filter(Boolean);
+  pr.critical = diff.filter(f => decisionForPath(f) === 'critical');
+  const blobSha = p => createHash('sha256').update(g(canonical, ['cat-file', 'blob', `${pr.head}:${p}`], { encoding: 'buffer' })).digest('hex');
+  pr.evidence = addEvidence(canonical, { head: pr.head, base: pr.base, tree: g(canonical, ['rev-parse', `${pr.head}^{tree}`]).trim(), critical: pr.critical,
+    runnerSha256: blobSha(RUNNER_PATH), suiteSha256: blobSha(SUITE_PATH), key, now, override });
+}
+// One more reviewed, signed and merged pull request on top of main. `how` also builds the merges GitHub
+// allows but the guard must refuse ('squash') and an unreviewed direct commit ('direct').
+export function mergePr(repo, n, files, { key, now, how = 'merge', override } = {}) {
+  const { work, canonical } = repo;
+  const from = g(work, ['rev-parse', 'main']).trim();
+  if (how === 'direct') { writeFiles(work, files); commit(work, 'direct'); } else {
+    g(work, ['checkout', '-q', '-b', `pr-${n}`]); writeFiles(work, files); const head = commit(work, `pr-${n}`); g(work, ['checkout', '-q', 'main']);
+    if (how === 'squash') { g(work, ['merge', '-q', '--squash', `pr-${n}`]); commit(work, `Squash PR ${n}`); } else g(work, ['merge', '-q', '--no-ff', '-m', `Merge PR ${n}`, `pr-${n}`]);
+    repo.prs[n] = { head, base: from, merge: g(work, ['rev-parse', 'HEAD']).trim(), files: Object.keys(files) };
+  }
+  g(canonical, ['fetch', '-q', '--no-tags', work, '+refs/heads/main:refs/heads/main', ...(how === 'direct' ? [] : [`+refs/heads/pr-${n}:refs/pull/${n}/head`])]);
+  if (how !== 'direct') evidenceFor(canonical, repo.prs[n], { key, now, override });
+  repo.main = g(canonical, ['rev-parse', 'refs/heads/main']).trim();
+  return repo.prs[n];
+}
+// The next renewal of one PR, made with the shipped code and stored where the founder would publish it.
+// `mutate` edits the payload before signing; `raw` skips the maker's own checks to build invalid chains.
+export function addRenewal(repo, n, { key, now, anchor = makeAnchor(key), reason = 'Fixture renewal for the simulated rollout.', mutate = p => p, mirror = true, lifetimeMs, publish = true } = {}) {
+  const pr = repo.prs[n]; const { canonical } = repo;
+  const facts = { ...renewalFacts(canonical, { pr: Number(n), head: pr.head, base: pr.base, merge: pr.merge, main: g(canonical, ['rev-parse', 'refs/heads/main']).trim(), guard: changeGuard, now }), trustAnchor: anchor };
+  const history = readHistory(gitReader(canonical), pr.head);
+  const payload = mutate(nextRenewal(history, facts, { keyId: key.id, reason, executedAt: iso(now), ...(lifetimeMs ? { lifetimeMs } : {}) }));
+  const text = `${JSON.stringify(signRenewalPayload(payload, key.privateKey))}\n`;
+  const c = commitDocument(canonical, { text, file: RENEWAL_FILE, parent: history.links[history.links.length - 1].commit, at: iso(now) });
+  if (publish) {
+    g(canonical, ['update-ref', `${RENEWAL_REF_PREFIX}${pr.head}/${payload.sequence}`, c]);
+    if (mirror) g(canonical, ['update-ref', `${MIRROR_TAG_PREFIX}${pr.head}/${payload.sequence}`, c]);
+  }
+  return { commit: c, payload, text, history, facts };
 }
 
 // Builds a canonical (bare) repository: base → source PR (functions) → plan PR A → plan PR B, each
@@ -182,12 +225,7 @@ export function buildCanonical({ key, now, functions = functionsFiles(), sourceP
   git(root, ['clone', '-q', '--bare', work, canonical]);
   for (const [n, pr] of Object.entries(prs)) {
     g(canonical, ['update-ref', `refs/pull/${n}/head`, pr.head]);
-    const diff = g(canonical, ['diff', '--name-only', `${pr.base}...${pr.head}`]).split('\n').filter(Boolean);
-    const critical = diff.filter(f => decisionForPath(f) === 'critical');
-    const blobSha = p => createHash('sha256').update(g(canonical, ['cat-file', 'blob', `${pr.head}:${p}`], { encoding: 'buffer' })).digest('hex');
-    pr.critical = critical;
-    pr.evidence = addEvidence(canonical, { head: pr.head, base: pr.base, tree: g(canonical, ['rev-parse', `${pr.head}^{tree}`]).trim(), critical,
-      runnerSha256: blobSha(RUNNER_PATH), suiteSha256: blobSha(SUITE_PATH), key, now });
+    evidenceFor(canonical, pr, { key, now });
   }
   const main = g(canonical, ['rev-parse', 'refs/heads/main']).trim();
   return { root, work, canonical, base, main, mainTree: g(canonical, ['rev-parse', `${main}^{tree}`]).trim(), prs, source,
@@ -200,7 +238,7 @@ export const releasePlanPath = id => `${P.PLAN_DIR}release-${id.toLowerCase()}.j
 // The workflow run a simulated execute is launched from.
 export const SIM_RUNNER = Object.freeze({ runId: 9001, runAttempt: 1 });
 
-export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null, deployRun = null } = {}) {
+export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {}, mainOverride = null, failing = new Set(), rules = null, tagRules = null, deployRun = null } = {}) {
   const calls = [];
   // GitHub returns the same runs (same ids and attempts) for a head until a new run starts: the
   // default passing runs are created once per head, not on every query.
@@ -222,6 +260,10 @@ export function fakeGithub(repo, clock, { workflows = {}, jobs = {}, pulls = {},
         head: { sha: pr.head }, merge_commit_sha: pr.merge, ...(pulls[m[1]] || {}) } };
     }
     if (path === `/repos/${REPOSITORY}/rules/branches/main`) return { status: 200, date, body: rules ? rules() : mainRules() };
+    const sets = tagRules ? tagRules() : [mirrorRuleset()];
+    if (path === `/repos/${REPOSITORY}/rulesets?includes_parents=true&per_page=100`) return { status: 200, date, body: sets.map(({ id, target, enforcement }) => ({ id, target, enforcement })) };
+    m = /^\/repos\/[^/]+\/[^/]+\/rulesets\/(\d+)\?includes_parents=true$/.exec(path);
+    if (m) return { status: 200, date, body: sets.find(r => r.id === Number(m[1])) };
     m = /^\/repos\/[^/]+\/[^/]+\/actions\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/.exec(path);
     if (m) {
       const runs = workflows[m[1]] ? workflows[m[1]](m[1]) : (stable.get(m[1]) || stable.set(m[1], passingRuns(m[1])).get(m[1]));
@@ -265,6 +307,11 @@ export function passingJobs(run, { stepConclusion = () => 'success' } = {}) {
   for (const q of reqs) byJob.set(q.job, [...new Set([...(byJob.get(q.job) || []), ...q.steps])]);
   return [...byJob].map(([name, steps], k) => ({ id: run.id * 100 + k, run_id: run.id, run_attempt: run.run_attempt, name, head_sha: run.head_sha, status: 'completed', conclusion: 'success',
     steps: steps.map((st, i) => ({ number: i + 1, name: st, status: 'completed', conclusion: stepConclusion(st) })) }));
+}
+// The tag ruleset that protects the evidence mirrors, as the rulesets API returns it to a reader.
+export function mirrorRuleset(over = {}) {
+  return { id: 501, target: 'tag', enforcement: 'active', conditions: { ref_name: { include: [P.MIRROR_RULES.patterns[0]], exclude: [] } },
+    rules: P.MIRROR_RULES.ruleTypes.map(type => ({ type })), ...over };
 }
 export function mainRules() {
   return [{ type: 'deletion' }, { type: 'non_fast_forward' }, { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true,
