@@ -14,7 +14,7 @@ import { repositoryLocation } from './founder-repository-location.mjs';
 import { executionCommand } from './founder-workflow-adapters.mjs';
 import { REPOSITORY, RUNNER_PATH, SIGNING_KEY_ENV, SUITE_PATH, parseStrictJson } from './provenance-evidence.mjs';
 import {
-  RENEWAL_FILE, RenewalError, commitDocument, gitReader, publicationArgs, readHistory, renewalFacts, testFlags, validReason, verifyHistory, withLink,
+  RENEWAL_FILE, RenewalError, commitDocument, gitReader, linkRefs, publicationArgs, readHistory, renewalFacts, testFlags, validReason, verifyHistory, withLink,
 } from './provenance-renewal.mjs';
 
 export const POLICY = ['founder-renewal.mjs', 'founder-workflow-core.mjs', 'founder-workflow-adapters.mjs', 'founder-repository-location.mjs', 'provenance-renewal.mjs',
@@ -38,21 +38,29 @@ export function renewalPorts({ root, github, assertSuccessor = assertArtifact, n
     const guard = await import(pathToFileURL(physical(path.join(root, 'scripts/ci/provenance-change-guard.mjs'))).href);
     return renewalFacts(root, { ...inputs, guard, now: now() });
   }
+  // This checkout is exactly GitHub's main, and so is every module that decides.
+  function trustedMain(main) {
+    need(github(`repos/${REPOSITORY}/git/ref/heads/main`).object.sha === main, 'AUTHORITATIVE_MAIN_CHANGED');
+    need(git(['rev-parse', 'HEAD']).trim() === main && git(['status', '--porcelain', '--untracked-files=all']) === '', 'RUN_FROM_CLEAN_TRUSTED_MAIN');
+    for (const ref of ['refs/heads/main', 'refs/remotes/origin/main']) need(git(['rev-parse', '--verify', ref]).trim() === main, 'TRUSTED_MAIN_REFS_DIFFER');
+    for (const file of POLICY) need(readFileSync(path.join(root, file)).equals(blob(root, main, file)), 'UNTRUSTED_CONTROLLER');
+  }
+  // What GitHub holds for this head now, as [ref, commit].
+  const published = head => [`parqueen-provenance/evidence/${head}`, `parqueen-provenance/renewals/${head}/`, `tags/provenance/${head}/`]
+    .flatMap(x => github(`repos/${REPOSITORY}/git/matching-refs/${x}`)).map(r => [r.ref, r.object.sha]);
+  // The links before this session's own. Once it is published and fetched, the checkout holds that one too.
+  const before = (inputs) => { const h = readHistory(git, inputs.head); return { ...h, links: h.links.slice(0, inputs.sequence), mirrors: h.mirrors.slice(0, inputs.sequence) }; };
   return {
     repositoryLocation,
     async snapshot(request) {
       try {
         need(Number.isSafeInteger(request.pr) && request.pr > 0 && [request.head, request.main].every(x => SHA40.test(x || '')) && validReason(request.reason), 'INVALID_REQUEST');
-        need(github(`repos/${REPOSITORY}/git/ref/heads/main`).object.sha === request.main, 'AUTHORITATIVE_MAIN_CHANGED');
-        need(git(['rev-parse', 'HEAD']).trim() === request.main && git(['status', '--porcelain', '--untracked-files=all']) === '', 'RUN_FROM_CLEAN_TRUSTED_MAIN');
-        for (const ref of ['refs/heads/main', 'refs/remotes/origin/main']) need(git(['rev-parse', '--verify', ref]).trim() === request.main, 'TRUSTED_MAIN_REFS_DIFFER');
-        for (const file of POLICY) need(readFileSync(path.join(root, file)).equals(blob(root, request.main, file)), 'UNTRUSTED_CONTROLLER');
+        trustedMain(request.main);
         const pr = github(`repos/${REPOSITORY}/pulls/${request.pr}`);
         need(pr?.merged === true && pr.state === 'closed' && pr.base?.ref === 'main' && pr.base.repo?.full_name === REPOSITORY && pr.head?.sha === request.head
           && SHA40.test(pr.base.sha || '') && SHA40.test(pr.merge_commit_sha || ''), 'MERGED_PULL_REQUEST_REQUIRED');
         // GitHub's published history of this head must be the one fetched into this checkout.
-        const remote = [`evidence/${request.head}`, `renewals/${request.head}/`].flatMap(x => github(`repos/${REPOSITORY}/git/matching-refs/parqueen-provenance/${x}`))
-          .concat(github(`repos/${REPOSITORY}/git/matching-refs/tags/provenance/${request.head}/`)).map(r => `${r.object.sha} ${r.ref}`).sort();
+        const remote = published(request.head).map(([ref, sha]) => `${sha} ${ref}`).sort();
         const local = git(['for-each-ref', '--format=%(objectname) %(refname)', `refs/parqueen-provenance/evidence/${request.head}`, `refs/parqueen-provenance/renewals/${request.head}`,
           `refs/tags/provenance/${request.head}`]).split('\n').filter(Boolean).sort();
         need(JSON.stringify(remote) === JSON.stringify(local), 'FETCH_THE_PUBLISHED_HISTORY_FIRST');
@@ -97,9 +105,27 @@ export function renewalPorts({ root, github, assertSuccessor = assertArtifact, n
       clearSigningEnvironment();
       try {
         const text = bytes.toString('utf8'); const payload = parseStrictJson(text).payload;
-        const history = readHistory(git, inputs.head);
+        const history = before(inputs);
         need(payload.sequence === inputs.sequence && payload.signingKeyId === inputs.keyId && payload.reason === inputs.reason && payload.executedAt === receipt.completedAt, 'RECEIPT_BINDING_FAILED');
         return verifyHistory(withLink(history, text), await facts(inputs));
+      } catch (error) { throw asReason(error); }
+    },
+    // Signing and publishing can be days apart. The signed document is judged again by main and the clock of
+    // now, and compared with what GitHub holds now. Only refs that do not exist can be created.
+    async publishable(inputs, bytes) {
+      try {
+        const main = github(`repos/${REPOSITORY}/git/ref/heads/main`).object.sha; trustedMain(main);
+        const history = before(inputs);
+        need(history.links.length === inputs.sequence && history.links[inputs.sequence - 1].commit === inputs.previous, 'PUBLISHED_HISTORY_DIFFERS');
+        verifyHistory(withLink(history, bytes.toString('utf8')), await facts({ ...inputs, main }));
+        const result = publication(root, inputs, bytes); const { commit } = result;
+        const refs = new Map(published(inputs.head));
+        need(history.links.every((l, n) => linkRefs(inputs.head, n).every(r => refs.get(r) === l.commit)), 'PUBLISHED_HISTORY_DIFFERS');
+        const own = linkRefs(inputs.head, inputs.sequence); const existing = own.filter(r => refs.has(r));
+        need(existing.every(r => refs.get(r) === commit), 'PUBLISHED_HISTORY_DIFFERS');
+        if (existing.length === own.length) return { status: 'ALREADY_PUBLISHED', commit };
+        need(refs.size === 2 * inputs.sequence + existing.length, 'PUBLISHED_HISTORY_DIFFERS'); // something stands after it
+        return { status: existing.length ? 'HALF_PUBLISHED' : 'READY_TO_PUBLISH', ...result };
       } catch (error) { throw asReason(error); }
     },
   };
@@ -110,6 +136,14 @@ export function publication(root, inputs, bytes) {
   const text = bytes.toString('utf8'); const payload = parseStrictJson(text).payload;
   const commit = commitDocument(root, { text, file: RENEWAL_FILE, parent: inputs.previous, at: payload.executedAt });
   return { commit, args: publicationArgs('origin', { head: inputs.head, sequence: inputs.sequence, commit }) };
+}
+
+// A verified, unretired session's document, and the one push that publishes what is still missing.
+export async function preparePublication({ ports, workflow, session }) {
+  const state = await workflow.status(session);
+  need(state.attempts?.some(a => a.state === 'VERIFIED'), 'NO_VERIFIED_RENEWAL');
+  const { inputs } = parseStrictJson(regular(path.join(session, 'manifest.json')).toString('utf8'));
+  return ports.publishable(inputs, regular(path.join(session, RENEWAL.artifact(inputs))));
 }
 
 function githubReader(root) {
@@ -139,7 +173,8 @@ async function main(argv) {
   try {
     need(process.env.GITHUB_ACTIONS !== 'true' && !process.env.CI, 'LOCAL_FOUNDER_EXECUTION_ONLY');
     const { command, flags } = parse(argv);
-    const workflow = createWorkflow({ ...renewalPorts({ root, github: githubReader(root) }), prompt: async (text) => {
+    const ports = renewalPorts({ root, github: githubReader(root) });
+    const workflow = createWorkflow({ ...ports, prompt: async (text) => {
       need(process.stdin.isTTY && process.stdout.isTTY, 'INTERACTIVE_FOUNDER_REQUIRED');
       terminal ??= createInterface({ input: process.stdin, output: process.stdout });
       return terminal.question(text);
@@ -149,12 +184,8 @@ async function main(argv) {
       result = await workflow.prepare({ pr: Number(flags.pr), head: flags.head, main: flags.main, candidate: flags.candidate, successor: flags.successor, keyId: flags['key-id'],
         reason: flags.reason }, flags['output-root']);
     } else if (command === 'publication') {
-      const session = physical(flags.session);
-      const state = await workflow.status(session);
-      need(state.attempts?.some(a => a.state === 'VERIFIED'), 'NO_VERIFIED_RENEWAL');
-      const { inputs } = parseStrictJson(regular(path.join(session, 'manifest.json')).toString('utf8'));
-      result = publication(root, inputs, regular(path.join(session, RENEWAL.artifact(inputs))));
-      result = { commit: result.commit, reviewThenRun: `git ${result.args.join(' ')}` };
+      const { args, ...state } = await preparePublication({ ports, workflow, session: physical(flags.session) });
+      result = { ...state, ...(args ? { reviewThenRun: `git ${args.join(' ')}` } : {}) };
     } else result = await workflow[command](physical(flags.session), flags.validation || flags.signing);
     console.log(JSON.stringify(result, null, 2));
   } catch (error) {

@@ -35,6 +35,7 @@ export const DEPLOY_GUARD_SUITES = Object.freeze([
   'scripts/ci/functions-single-deploy.stage5-timing.e2e.mjs',
   'scripts/ci/functions-single-deploy.stage5-gate.e2e.mjs',
   'scripts/ci/functions-deploy-renewal.e2e.mjs',
+  'scripts/ci/functions-deploy-renewal-recovery.e2e.mjs',
   'scripts/ci/functions-single-deploy.renewal.e2e.mjs',
   'scripts/ci/functions-single-deploy.rollout.e2e.mjs',
   'scripts/release-preflight/waitlist-deploy-guard.test.mjs',

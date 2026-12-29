@@ -96,7 +96,7 @@ function loadSession(root, profile = CANDIDATE) {
   const manifest = json(path.join(root, 'manifest.json'));
   requireValue(manifest.schema === SCHEMA && manifest.root === root
     && /^[0-9a-f]{40}$/.test(manifest.inputs?.head)
-    && path.basename(root) === profile.directory(manifest.inputs), 'MANIFEST_REJECTED');
+    && profile.isDirectory(path.basename(root), manifest.inputs), 'MANIFEST_REJECTED');
   return { root, manifest, digest: hash(regular(path.join(root, 'manifest.json'))) };
 }
 function attempts(root, kind) {
@@ -144,18 +144,25 @@ function freshReceipt(session, dir, now) {
 
 // What differs between signing an open candidate and renewing a merged one. Everything else (receipts,
 // locks, attempts, confirmation before the key, verification) is the same code.
-export const CANDIDATE = Object.freeze({ directory: (inputs) => `candidate-${inputs.head}`, artifact: (inputs) => `evidence-${inputs.head}.json`,
+export const CANDIDATE = Object.freeze({ directory: (inputs) => `candidate-${inputs.head}`, isDirectory: (name, inputs) => name === CANDIDATE.directory(inputs), artifact: (inputs) => `evidence-${inputs.head}.json`,
   verb: 'SIGN', marker: 'FOUNDER_EVIDENCE_SIGNED', evidenceClass: 'FOUNDER-EXECUTED', history: rejectDuplicateHistory });
-export const RENEWAL = Object.freeze({ directory: (inputs) => `renewal-${inputs.sequence}-${inputs.head}-${inputs.main.slice(0, 12)}`,
+// A retired renewal session may be followed by another one on the same main: <directory>-r2, -r3, ...
+export const RENEWAL = Object.freeze({ directory: (inputs, parent) => {
+  const name = `renewal-${inputs.sequence}-${inputs.head}-${inputs.main.slice(0, 12)}`;
+  let next = name; for (let n = 2; parent && existsSync(path.join(parent, next, 'retired.json')); n += 1) next = `${name}-r${n}`;
+  return next;
+}, isDirectory: (name, inputs) => name.replace(/-r([2-9]|[1-9]\d+)$/, '') === RENEWAL.directory(inputs),
   artifact: (inputs) => `renewal-${inputs.sequence}-${inputs.head}.json`,
   verb: 'RENEW', marker: 'FOUNDER_RENEWAL_SIGNED', evidenceClass: 'FOUNDER-EXECUTED-RENEWAL', history: rejectSignedRenewal });
 function rejectSignedRenewal(parent, inputs, expectedRoot) {
   // Main moves between renewals, so an unsigned session may be replaced. One that reached signing may not:
-  // its document may exist, and two documents must never compete for one sequence number.
+  // its document may exist, and two documents must never compete for one sequence number. Retiring it settles
+  // that: a retired session never verifies or publishes again. (A published one moves the sequence on.)
   for (const name of readdirSync(parent)) {
     const dir = path.join(parent, name);
     if (!name.startsWith(`renewal-${inputs.sequence}-${inputs.head}-`) || dir === expectedRoot) continue;
     requireValue(lstatSync(dir).isDirectory() && physical(dir) === dir, 'AMBIGUOUS_SESSION_HISTORY');
+    if (existsSync(path.join(dir, 'retired.json'))) continue;
     requireValue(attempts(dir, 'signing').length === 0, 'RENEWAL_ALREADY_REACHED_SIGNING');
   }
 }
@@ -233,7 +240,7 @@ export function createWorkflow(ports, profile = CANDIDATE) {
       const inputs = await ports.snapshot(request);
       requireValue(/^[0-9a-f]{40}$/.test(inputs.head), 'INVALID_CANDIDATE_IDENTITY');
       for (const checkout of [inputs.candidate, inputs.trusted]) requireValue(!inside(checkout, parent), 'OUTPUT_IN_CHECKOUT');
-      const root = path.join(parent, profile.directory(inputs));
+      const root = path.join(parent, profile.directory(inputs, parent));
       profile.history(parent, inputs, root);
       try { mkdirSync(root, { mode: 0o700 }); }
       catch (error) {

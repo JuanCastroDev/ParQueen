@@ -79,10 +79,31 @@ git fetch --no-tags origin "+refs/parqueen-provenance/*:refs/parqueen-provenance
 3. `node scripts/ci/founder-renewal.mjs sign --session <path> --validation <attempt>`: read the inputs, type
    `RENEW PR<PR>`, then give the key path.
 4. `node scripts/ci/founder-renewal.mjs publication --session <path>` prints one push. Review and run it. It
-   creates the renewal and its mirror together (`--atomic`) and fails if either exists.
+   creates the renewal and its mirror together (`--atomic`) and never replaces a ref that holds anything else.
+   Then fetch again and run `publication` once more: it must say `ALREADY_PUBLISHED`.
 
 The original's mirror (link 0) is created once per head, before the first deploy that relies on it:
 `git push origin <evidence commit>:refs/tags/provenance/<head>/0`.
+
+## When something was interrupted
+
+An expired original or renewal can still be renewed, until day 60. Until the new link is published in both
+places the runner refuses. `publication` judges the signed document again by main and the clock of that
+moment, whatever was true at signing: a revoked key, a withdrawal, superseded work or a passed expiry stops it.
+Update the checkout to current main first; main may have moved since signing.
+
+| What happened | What to do |
+|---|---|
+| Stopped after signing, before verification | `verify --session <path> --signing <attempt>`. It never signs again |
+| Stopped before or during the push, or the push failed | Run `publication` again: same document, same commit, same push |
+| `READY_TO_PUBLISH` | Neither ref exists. Review and run the push |
+| `HALF_PUBLISHED` | One ref holds exactly this commit, the other is missing. The same push adds the missing one. Find out why first: `--atomic` does not leave this state |
+| `ALREADY_PUBLISHED` | Both refs hold this commit. Nothing to run |
+| `PUBLISHED_HISTORY_DIFFERS` | Another commit, a gap or a later link is there. Stop and investigate. Nothing here overwrites or deletes |
+| The signing record is incomplete and `verify` refuses, or the signed renewal expired or can no longer be used | Keep the session, confirm that no signer is still running and that nothing of it was published, `retire` it, then `prepare` again on current main |
+
+A retired session never verifies, signs or publishes again, and its files stay. Its document may still carry a
+valid signature, so never publish it by hand. Do not retire a session that is half published: finish it.
 
 ## One-time setup before production relies on this
 
@@ -136,5 +157,5 @@ action and needs independent review.
 - The private suite is replaced by a stand-in in the tests; everything after it runs for real.
 
 Tests: `functions-deploy-renewal.e2e.mjs` (document, history, procedure, key recovery through the real merge
-guard), `functions-single-deploy.renewal.e2e.mjs` (runner), `functions-single-deploy.rollout.e2e.mjs`
+guard), `functions-deploy-renewal-recovery.e2e.mjs` (expiry, interruption, recovery), `functions-single-deploy.renewal.e2e.mjs` (runner), `functions-single-deploy.rollout.e2e.mjs`
 (sealed workspace and rollout).

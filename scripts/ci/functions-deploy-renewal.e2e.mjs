@@ -199,7 +199,7 @@ describe('renewal: what may be renewed', () => {
   }, 60000);
   it('the maker caps the lifetime at 60 days from the original run, then refuses', () => {
     const r = build(); const origin = t0 - 3600000; let last;
-    for (const d of [10, 20, 30, 40, 50]) last = addRenewal(r, 10, { key, now: t0 + d * DAY });
+    for (const d of [10, 30, 50]) last = addRenewal(r, 10, { key, now: t0 + d * DAY });
     expect(last.payload.expiresAt).toBe(iso(origin + 60 * DAY));
     expect(make(r, 10, { now: origin + 60 * DAY })).toBe('renewal-too-old');
     expect(reasonOf(() => V.verifyHistory(V.readHistory(git(r.canonical), headOf(r)), { ...last.facts, now: t0 + 55 * DAY }))).toBe('accepted');

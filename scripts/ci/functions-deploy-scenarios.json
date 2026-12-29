@@ -538,6 +538,46 @@
       "title": "protected environment > allows only the public API address GitHub sets itself, and only on the protected runner"
     },
     {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a completed publication retried changes nothing and is reported as done, before and after fetching it"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a failed push leaves neither ref, whichever ref the server refuses, and succeeds unchanged later"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > a signing that cannot be recovered is replaced only after its session was retired, and the retired one never publishes"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted after signing: publication is judged by main and the clock of today, not of the signing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted after signing: verify recovers the same document, also once main has moved, and never signs twice"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > interrupted between the local commit and the push: nothing is published, and the same commit is made again"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > only one ref, or two that disagree: nothing accepts it, nothing is overwritten, and only the exact missing half can be added"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > refuses to sign after day 60, whatever is still unexpired"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > renews after an expired renewal, and the last one ends exactly on day 60"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-renewal-recovery.e2e.mjs",
+      "title": "renewal: expiry, interruption and recovery (IR-A6) > renews an original that has expired"
+    },
+    {
       "file": "scripts/ci/functions-deploy-renewal.e2e.mjs",
       "title": "key recovery without the affected key (IR-A4): the unchanged merge guard, isolated repositories > a lost but not stolen key: the standby renews what the lost key signed, without revoking it first"
     },

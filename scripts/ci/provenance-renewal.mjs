@@ -359,9 +359,11 @@ export function commitDocument(cwd, { text, file, parent = null, at }) {
   return run(['-c', 'commit.gpgsign=false', 'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', `ParQueen provenance ${file}`]);
 }
 // The create-only push: an empty expected value refuses when the ref already exists, and --atomic
-// publishes the link and its mirror together or not at all.
+// publishes the link and its mirror together or not at all. Repeating it is safe:
+// a ref that already holds this exact commit is left alone, and any other value refuses the whole push.
+export const linkRefs = (head, sequence) => [sequence === 0 ? `${EVIDENCE_REF_PREFIX}${head}` : `${RENEWAL_REF_PREFIX}${head}/${sequence}`, `${MIRROR_TAG_PREFIX}${head}/${sequence}`];
 export function publicationArgs(remote, { head, sequence, commit }) {
-  const refs = [...(sequence === 0 ? [] : [`${RENEWAL_REF_PREFIX}${head}/${sequence}`]), `${MIRROR_TAG_PREFIX}${head}/${sequence}`];
+  const refs = linkRefs(head, sequence).slice(sequence === 0 ? 1 : 0);
   return ['push', '--atomic', ...refs.map(r => `--force-with-lease=${r}:`), remote, ...refs.map(r => `${commit}:${r}`)];
 }
 
