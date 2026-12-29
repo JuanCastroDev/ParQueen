@@ -91,12 +91,12 @@ export function privateCounts(report, candidate) {
   return { ...REQUIRED_TESTS };
 }
 
-function loadSession(root) {
+function loadSession(root, profile = CANDIDATE) {
   requireValue(physical(root) === path.resolve(root), 'USE_PHYSICAL_SESSION_PATH');
   const manifest = json(path.join(root, 'manifest.json'));
   requireValue(manifest.schema === SCHEMA && manifest.root === root
     && /^[0-9a-f]{40}$/.test(manifest.inputs?.head)
-    && path.basename(root) === `candidate-${manifest.inputs.head}`, 'MANIFEST_REJECTED');
+    && profile.isDirectory(path.basename(root), manifest.inputs), 'MANIFEST_REJECTED');
   return { root, manifest, digest: hash(regular(path.join(root, 'manifest.json'))) };
 }
 function attempts(root, kind) {
@@ -106,7 +106,7 @@ function attempts(root, kind) {
     return dir;
   });
 }
-function rejectDuplicateHistory(parent, head, expectedRoot) {
+function rejectDuplicateHistory(parent, { head }, expectedRoot) {
   // Recognize both this layout and the unreleased T938A PR/UUID layout.
   // Unknown or redirected session history is not permission to start again.
   for (const name of readdirSync(parent)) {
@@ -142,12 +142,38 @@ function freshReceipt(session, dir, now) {
   return receipt;
 }
 
+// What differs between signing an open candidate and renewing a merged one. Everything else (receipts,
+// locks, attempts, confirmation before the key, verification) is the same code.
+export const CANDIDATE = Object.freeze({ directory: (inputs) => `candidate-${inputs.head}`, isDirectory: (name, inputs) => name === CANDIDATE.directory(inputs), artifact: (inputs) => `evidence-${inputs.head}.json`,
+  verb: 'SIGN', marker: 'FOUNDER_EVIDENCE_SIGNED', evidenceClass: 'FOUNDER-EXECUTED', history: rejectDuplicateHistory });
+// A retired renewal session may be followed by another one on the same main: <directory>-r2, -r3, ...
+export const RENEWAL = Object.freeze({ directory: (inputs, parent) => {
+  const name = `renewal-${inputs.sequence}-${inputs.head}-${inputs.main.slice(0, 12)}`;
+  let next = name; for (let n = 2; parent && existsSync(path.join(parent, next, 'retired.json')); n += 1) next = `${name}-r${n}`;
+  return next;
+}, isDirectory: (name, inputs) => name.replace(/-r([2-9]|[1-9]\d+)$/, '') === RENEWAL.directory(inputs),
+  artifact: (inputs) => `renewal-${inputs.sequence}-${inputs.head}.json`,
+  verb: 'RENEW', marker: 'FOUNDER_RENEWAL_SIGNED', evidenceClass: 'FOUNDER-EXECUTED-RENEWAL', history: rejectSignedRenewal });
+function rejectSignedRenewal(parent, inputs, expectedRoot) {
+  // Main moves between renewals, so an unsigned session may be replaced. One that reached signing may not:
+  // its document may exist, and two documents must never compete for one sequence number. Retiring it settles
+  // that: a retired session never verifies or publishes again. (A published one moves the sequence on.)
+  for (const name of readdirSync(parent)) {
+    const dir = path.join(parent, name);
+    if (!name.startsWith(`renewal-${inputs.sequence}-${inputs.head}-`) || dir === expectedRoot) continue;
+    requireValue(lstatSync(dir).isDirectory() && physical(dir) === dir, 'AMBIGUOUS_SESSION_HISTORY');
+    if (existsSync(path.join(dir, 'retired.json'))) continue;
+    requireValue(attempts(dir, 'signing').length === 0, 'RENEWAL_ALREADY_REACHED_SIGNING');
+  }
+}
+
 // Ports are module-level test seams, never exposed as CLI bypass/configuration flags.
 // The production adapter always uses the existing fixed runner/signer/verifier.
-export function createWorkflow(ports) {
+export function createWorkflow(ports, profile = CANDIDATE) {
+  const load = (root) => loadSession(root, profile);
   async function current(session) {
     requireValue(!existsSync(path.join(session.root, 'retired.json')), 'RETIRED');
-    rejectDuplicateHistory(path.dirname(session.root), session.manifest.inputs.head, session.root);
+    profile.history(path.dirname(session.root), session.manifest.inputs, session.root);
     const observed = await ports.snapshot(session.manifest.request);
     requireValue(same(observed, session.manifest.inputs), 'STALE_INPUTS');
   }
@@ -183,7 +209,7 @@ export function createWorkflow(ports) {
     requireValue(native.exitCode === 0 && native.signal === null && native.error === null
       && utc(native.startedAt) && utc(native.completedAt) && Date.parse(native.startedAt) <= Date.parse(native.completedAt),
     'SIGNER_OUTCOME_INCOMPLETE_OR_FAILED');
-    requireValue(regular(path.join(dir, 'output.log')).toString('utf8').split(/\r?\n/).includes('FOUNDER_EVIDENCE_SIGNED'),
+    requireValue(regular(path.join(dir, 'output.log')).toString('utf8').split(/\r?\n/).includes(profile.marker),
       'SIGNER_MARKER_MISSING');
     const output = path.join(dir, 'signed.json');
     const bytes = regular(output);
@@ -194,8 +220,8 @@ export function createWorkflow(ports) {
     const { receipt, bytes, output } = signedState(session, dir);
     const verdict = await ports.verify(session.manifest.inputs, bytes, receipt);
     requireValue(verdict?.ok === true && verdict.head === session.manifest.inputs.head
-      && verdict.evidenceClass === 'FOUNDER-EXECUTED', 'PUBLIC_VERIFICATION_REJECTED');
-    const canonical = path.join(session.root, `evidence-${session.manifest.inputs.head}.json`);
+      && verdict.evidenceClass === profile.evidenceClass, 'PUBLIC_VERIFICATION_REJECTED');
+    const canonical = path.join(session.root, profile.artifact(session.manifest.inputs));
     if (!existsSync(canonical)) copyFileSync(output, canonical, constants.COPYFILE_EXCL);
     requireValue(regular(canonical).equals(bytes), 'CANONICAL_BYTES_DIFFER');
     const second = await ports.verify(session.manifest.inputs, regular(canonical), receipt);
@@ -214,12 +240,12 @@ export function createWorkflow(ports) {
       const inputs = await ports.snapshot(request);
       requireValue(/^[0-9a-f]{40}$/.test(inputs.head), 'INVALID_CANDIDATE_IDENTITY');
       for (const checkout of [inputs.candidate, inputs.trusted]) requireValue(!inside(checkout, parent), 'OUTPUT_IN_CHECKOUT');
-      const root = path.join(parent, `candidate-${inputs.head}`);
-      rejectDuplicateHistory(parent, inputs.head, root);
+      const root = path.join(parent, profile.directory(inputs, parent));
+      profile.history(parent, inputs, root);
       try { mkdirSync(root, { mode: 0o700 }); }
       catch (error) {
         if (error.code !== 'EEXIST') throw error;
-        const session = loadSession(root);
+        const session = load(root);
         requireValue(!existsSync(path.join(root, 'retired.json')), 'RETIRED');
         requireValue(!existsSync(path.join(root, 'phase.lock')), 'CANDIDATE_SESSION_LOCKED');
         requireValue(same(session.manifest.request, request) && same(session.manifest.inputs, inputs), 'STALE_EXISTING_SESSION');
@@ -229,7 +255,7 @@ export function createWorkflow(ports) {
       return { status: 'PREPARED', session: root };
     },
     async validate(root) {
-      const session = loadSession(root);
+      const session = load(root);
       return locked(root, async () => {
         await current(session);
         requireValue(attempts(root, 'signing').length === 0, 'SIGNING_ATTEMPT_EXISTS_USE_VERIFY_OR_REVIEW');
@@ -262,13 +288,13 @@ export function createWorkflow(ports) {
       });
     },
     async sign(root, validation) {
-      const session = loadSession(root);
+      const session = load(root);
       return locked(root, async () => {
         await current(session);
         signingAttempts(session);
         const receipt = freshReceipt(session, path.resolve(validation), Date.now());
-        const confirmation = await ports.prompt(`CONFIRMATION ONLY: type SIGN PR${session.manifest.request.pr}; do not enter a path: `);
-        requireValue(confirmation === `SIGN PR${session.manifest.request.pr}`, 'SIGNING_NOT_AUTHORIZED_NO_KEY_REQUESTED');
+        const confirmation = await ports.prompt(`CONFIRMATION ONLY: type ${profile.verb} PR${session.manifest.request.pr}; do not enter a path: `);
+        requireValue(confirmation === `${profile.verb} PR${session.manifest.request.pr}`, 'SIGNING_NOT_AUTHORIZED_NO_KEY_REQUESTED');
         await current(session);
         freshReceipt(session, path.resolve(validation), Date.now());
         const key = await ports.prompt('KEY PATH ONLY: enter the founder-controlled existing key path, never key contents: ');
@@ -283,7 +309,7 @@ export function createWorkflow(ports) {
           newJson(path.join(dir, 'native.json'), native);
           requireValue(native.exitCode === 0 && native.signal === null && native.error === null, 'SIGNER_PROCESS_FAILED');
           const lines = regular(path.join(dir, 'output.log')).toString('utf8').split(/\r?\n/);
-          requireValue(lines.includes('FOUNDER_EVIDENCE_SIGNED'), 'SIGNER_MARKER_MISSING');
+          requireValue(lines.includes(profile.marker), 'SIGNER_MARKER_MISSING');
           await current(session);
           return await verifyAt(session, dir);
         } catch (error) { fail(dir, error); throw error; }
@@ -291,12 +317,12 @@ export function createWorkflow(ports) {
       });
     },
     async verify(root, signing) {
-      const session = loadSession(root);
+      const session = load(root);
       return locked(root, async () => { await current(session); return verifyAt(session, path.resolve(signing)); });
     },
     async status(root) {
       clearSigningEnvironment();
-      const session = loadSession(root);
+      const session = load(root);
       if (existsSync(path.join(root, 'retired.json'))) return { status: 'RETIRED' };
       let eligibility = 'CURRENT';
       try { await current(session); } catch { eligibility = 'STALE_OR_UNAVAILABLE'; }
@@ -308,7 +334,7 @@ export function createWorkflow(ports) {
           if (existsSync(path.join(dir, 'verified.json'))) {
             const { receipt, bytes } = signedState(session, dir);
             const record = json(path.join(dir, 'verified.json'));
-            const canonical = regular(path.join(root, `evidence-${session.manifest.inputs.head}.json`));
+            const canonical = regular(path.join(root, profile.artifact(session.manifest.inputs)));
             requireValue(record.evidenceSha256 === hash(bytes) && canonical.equals(bytes), 'VERIFICATION_RECORD_CHANGED');
             const verdict = await ports.verify(session.manifest.inputs, bytes, receipt);
             requireValue(verdict?.ok === true, 'PUBLIC_VERIFICATION_REJECTED');
@@ -321,7 +347,7 @@ export function createWorkflow(ports) {
       return { status: eligibility, locked: existsSync(path.join(root, 'phase.lock')), attempts: records };
     },
     async retire(root) {
-      loadSession(root);
+      load(root);
       return locked(root, async () => {
         newJson(path.join(root, 'retired.json'), { status: 'RETIRED', observedAt: new Date().toISOString() });
         return { status: 'RETIRED' };

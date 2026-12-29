@@ -21,6 +21,10 @@ on:
       plan_pr:
         type: string
         required: false
+      transition_prs:
+        description: 'Merged pull requests that changed other deployed files since the source, e.g. 460,461'
+        type: string
+        required: false
       decision:
         description: 'Name of the signed decision in the private inbox (execute)'
         type: string
@@ -89,6 +93,7 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           PLAN: ${{ inputs.plan }}
           PLAN_PR: ${{ inputs.plan_pr }}
+          TRANSITION_PRS: ${{ inputs.transition_prs }}
           DECISION: ${{ inputs.decision }}
           DEVICE_PROOF: ${{ inputs.device_proof }}
           ATTEMPT: ${{ inputs.attempt }}
@@ -101,6 +106,7 @@ jobs:
           if ($env:OPERATION) { $arguments += '--operation', $env:OPERATION }
           if ($env:PLAN) { $arguments += '--plan', $env:PLAN }
           if ($env:PLAN_PR) { $arguments += '--plan-pr', $env:PLAN_PR }
+          if ($env:TRANSITION_PRS) { $arguments += '--transition-prs', $env:TRANSITION_PRS }
           # Signed documents are named, never pasted: this log is public.
           if ($env:DECISION) { $arguments += '--decision', "inbox:$($env:DECISION)" }
           if ($env:DEVICE_PROOF) { $arguments += '--device-proof', "inbox:$($env:DEVICE_PROOF)" }

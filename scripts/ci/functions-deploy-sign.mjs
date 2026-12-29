@@ -90,7 +90,8 @@ export function summary(payload) {
       o.run ? `workflow run ${o.run.runId} attempt ${o.run.runAttempt} has finished (${o.run.conclusion})` : 'NO finished workflow run is named: do not sign', `valid until ${payload.expiresAt}`, payload.statement];
   }
   return [`operation ${payload.operation} in ${payload.environment}`, `functions: ${payload.function}`, `main commit ${payload.main?.commit}`,
-    `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`, `valid until ${payload.expiresAt}`, payload.holdException?.statement,
+    `reviewed source: PR ${payload.sourceEvidence?.pr} at ${payload.sourceEvidence?.head}`,
+    `accepted evidence set ${payload.evidence?.sha256} (listed in the report)`, `valid until ${payload.expiresAt}`, payload.holdException?.statement,
     `resolves failed attempts: ${payload.resolves?.length ? payload.resolves.join(', ') : 'none'}`];
 }
 
