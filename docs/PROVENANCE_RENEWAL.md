@@ -91,7 +91,7 @@ Repository settings, by the owner, after review:
 1. **Tag ruleset.** Settings, Rules, New tag ruleset: enforcement Active, target pattern
    `refs/tags/provenance/**/*`, no exclusion, **Restrict updates** and **Restrict deletions** on, **bypass list
    empty**. Do not restrict creations: the founder must create mirrors.
-2. Check it: `gh api "repos/JayC812/ParQueen/rulesets?includes_parents=true"`, then read the ruleset by id as
+2. Check it: `gh api "repos/JuanCastroDev/ParQueen/rulesets?includes_parents=true"`, then read the ruleset by id as
    an administrator and confirm `bypass_actors` is `[]`. Without administrator rights GitHub omits that field
    and the runner cannot see it.
 3. Create a throwaway tag under the pattern, confirm that moving and deleting it are refused, and leave it.
