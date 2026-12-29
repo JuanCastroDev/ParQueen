@@ -3,7 +3,6 @@
 // Disposable repositories, ephemeral keys and a fake cloud. Nothing here touches the network or production.
 import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
-import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
 import { mirrorRuleProblems } from './functions-deploy-evidence.mjs';
 import { MIRROR_TAG_PREFIX, RENEWAL_REF_PREFIX, WITHDRAWALS_PATH } from './provenance-renewal.mjs';

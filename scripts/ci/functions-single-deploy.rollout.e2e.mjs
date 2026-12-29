@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
 import {
-  addRenewal, buildCanonical, defaultFleetBaseline, fakeCli, fakeCloud, fakeGithub, functionsFiles, g, makeKey, mergePr, planFile, readRepo,
+  addRenewal, buildCanonical, defaultFleetBaseline, fakeCli, fakeCloud, fakeGithub, functionsFiles, makeKey, mergePr, planFile, readRepo,
   releaseDiscovery, releaseFleet, releasePlanPath, signDecision, signDeviceProof, simDeps, workflowRun,
 } from './functions-deploy-fixtures.mjs';
 
