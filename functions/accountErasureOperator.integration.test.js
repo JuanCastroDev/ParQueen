@@ -7,7 +7,7 @@ require('./isolatedEmulatorGuard').assertIsolatedEmulator({ services: ['firestor
 
 const { randomUUID } = require('node:crypto');
 
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { FieldValue, getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { getStorage } = require('firebase-admin/storage');
 const {
@@ -15,6 +15,7 @@ const {
   _suspensionConcurrencyHooks: suspensionHooks,
 } = require('./index');
 const { HOLD_MS, DAILY_ERASE_LIMIT, _operatorDeletionHooks: operatorHooks } = require('./accountErasureOperator');
+const { deployedSource } = require('./operatorDeletionControl');
 const { makeAuthenticator, makeActivationKey, trustOf, activationText } = require('./test-fixtures/syntheticOperator');
 const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
@@ -391,6 +392,30 @@ describe('operator erasure', () => {
       await untouched(uid);
     });
 
+    // An edit by hand or a partial restore can leave a request that cannot be carried out. There is always a way on.
+    it.each([
+      ['does not say how ownership was verified', { method: FieldValue.delete() }],
+      ['has an unreadable state', { state: 'waitin' }],
+      ['says erasing although no erasure was accepted', { state: 'erasing' }],
+    ])('can withdraw a request that %s, and record a new one', async (_label, damage) => {
+      const uid = await eligible('damaged');
+      await db.doc(`accountErasureRequests/${uid}`).update(damage);
+      expect((await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' })).request.state).toBe('withdrawn');
+      expect((await auditEvents(uid)).filter((e) => e.action === 'user.erase.withdraw')).toEqual([expect.objectContaining({ method: damage.method ? null : 'carrier_proof' })]);
+      expect((await call({ action: 'request', userId: uid, ticket: 'DEL-2', method: 'carrier_proof' })).request).toMatchObject({ state: 'waiting', ticket: 'DEL-2' });
+      await untouched(uid);
+    });
+
+    it('cannot withdraw a request whose erasure was accepted, whatever its state was changed to', async () => {
+      const uid = await eligible('accepted');
+      expect((await acceptAndInterrupt(uid)).message).toMatch(/NOT complete/);
+      for (const state of ['erasing', 'waiting', 'waitin']) {
+        await db.doc(`accountErasureRequests/${uid}`).update({ state });
+        await expect(call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' })).rejects.toThrow(/has started/);
+      }
+      expect((await erase(uid)).deletion.status).toBe('complete');
+    });
+
     it('refuses a withdrawn request and a target that became staff', async () => {
       const uid = await eligible('withdrawn');
       await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
@@ -516,9 +541,9 @@ describe('operator erasure', () => {
     });
   });
 
-  // The alert in docs/OPERATOR_ACCOUNT_DELETION.md filters on these fields. Google Cloud reads them from a line that is
+  // The alerts in docs/OPERATOR_ACCOUNT_DELETION.md filter on these fields. Google Cloud reads them from a line that is
   // one JSON object.
-  it('writes one log line per action, for the alert, without a personal detail', async () => {
+  it('writes one log line per call, for the alerts, without a personal detail', async () => {
     const uid = await createAccount('logged');
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     let lines;
@@ -530,13 +555,46 @@ describe('operator erasure', () => {
     } finally {
       info.mockRestore();
     }
-    const line = (action, account, outcome, reason) => ({ event: 'operator_deletion', action, account, outcome, reason });
+    const line = (action, account, outcome, reason) => ({ event: 'operator_deletion', action, account, outcome, reason, source: deployedSource() });
     expect(lines.map((text) => JSON.parse(text))).toEqual([
       line('halt', null, 'done', null),
       line('status', 'er_l***', 'done', null),
+      line('request', 'er_l***', 'challenge', null),
       line('request', 'er_l***', 'refused', 'failed-precondition'),
     ]);
     expect(lines.join('')).not.toContain('\n');
+  });
+
+  it('logs what is refused before the input is read, and every challenge for the security key', async () => {
+    const uid = await createAccount('probe');
+    const other = await createAdmin('prober');
+    const admin = { role: 'admin' };
+    const old = { ...admin, auth_time: nowSeconds() - 700 };
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let lines;
+    try {
+      // One after the other: the order of the lines is part of the expectation.
+      for (const sent of [
+        { data: { action: 'erase', userId: uid } },
+        request(uid, { action: 'status', userId: uid }),
+        request(other, { action: 'status', userId: uid }, admin),
+        request(founder, { action: 'status', userId: uid }, old),
+        request(founder, { action: uid }, admin),
+        request(founder, null, admin),
+      ]) await expect(adminEraseAccount.run(sent)).rejects.toBeTruthy();
+      expect((await adminEraseAccount.run(request(founder, { action: 'open' }, admin))).authorization).toBeTruthy();
+      lines = info.mock.calls.map(([line]) => line);
+    } finally {
+      info.mockRestore();
+    }
+    const refused = (reason) => ({ event: 'operator_deletion', action: null, account: null, outcome: 'refused', reason, source: deployedSource() });
+    expect(lines.map((text) => JSON.parse(text))).toEqual([
+      refused('unauthenticated'), refused('permission-denied'), refused('permission-denied'), refused('failed-precondition'),
+      refused('invalid-argument'), refused('invalid-argument'),
+      { event: 'operator_deletion', action: 'open', account: null, outcome: 'challenge', reason: null, source: deployedSource() },
+    ]);
+    // Nothing the caller sent is repeated.
+    expect(lines.join('')).not.toContain(uid);
   });
 
   describe('confirming a request', () => {

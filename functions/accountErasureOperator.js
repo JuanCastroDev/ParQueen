@@ -8,7 +8,7 @@
 // Off unless OPERATOR_DELETION_FOUNDER_UID names the founder's account. Recording, notifying, opening,
 // recovering and erasing also need a signed activation for this exact source, the control record, and a
 // security-key confirmation of that one action (operatorDeletionControl.js). Checking status, withdrawing,
-// closing and halting never do: stopping must always be possible.
+// closing and halting never do, and the last three take an older sign-in too: stopping must always be possible.
 
 const { randomUUID } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
@@ -42,6 +42,8 @@ const INPUTS = {
 };
 // Confirmed on a security key, each time.
 const CONFIRMED = ['request', 'notice', 'notice_exception', 'erase', 'open', 'recover'];
+// These can only prevent an erasure, so the age of the sign-in does not matter.
+const STOPPING = ['withdraw', 'close', 'halt'];
 
 // In-process test hook, like suspensionAccess hooks: the enrolled activation keys.
 const hooks = { trust: null };
@@ -53,6 +55,7 @@ async function requireFounder(request, requireCurrentAdmin) {
   const founder = (process.env.OPERATOR_DELETION_FOUNDER_UID || '').trim();
   if (!founder) throw refuse('failed-precondition', 'Operator deletion is not enabled.');
   if (request.auth.uid !== founder) throw refuse('permission-denied', 'Founder only.');
+  if (STOPPING.includes(request.data?.action)) return;
   const authTime = request.auth.token.auth_time;
   if (!authTime || (Date.now() / 1000) - authTime > RECENT_SIGN_IN_SECONDS) {
     throw refuse('failed-precondition', 'Recent sign-in required. Sign out, sign in again, then retry.');
@@ -100,7 +103,16 @@ function refuseStaff(userRecord) {
   }
 }
 
+// null for anything that is not a time. Do not calculate with it: null plus 14 days is a hold that ended in 1970.
 const millis = (value) => (value && typeof value.toMillis === 'function' ? value.toMillis() : null);
+const daysAfter = (value, days) => (millis(value) === null ? null : millis(value) + days * control.DAY_MS);
+
+// Refuses until `days` after a recorded time. A time that cannot be read has not passed.
+function requirePassed(value, days, waiting) {
+  const until = daysAfter(value, days);
+  if (until === null) throw refuse('failed-precondition', 'A time in this request cannot be read, so it cannot be used. Withdraw it, then record a new one.');
+  if (!(Date.now() >= until)) throw refuse('failed-precondition', `${waiting} ${new Date(until).toISOString()}.`);
+}
 
 // The founder confirms one recorded request. A later one, even under the same ticket, is another request.
 function requireConfirmedRequest(data, requestId) {
@@ -114,15 +126,11 @@ function requireConfirmedRequest(data, requestId) {
 function requireHoldServed(data, { resumable = false } = {}) {
   if (data.method === 'owner_started') throw refuse('failed-precondition', 'No deletion is in progress.');
   if (data.state !== 'waiting' && !(resumable && data.state === 'erasing')) throw refuse('failed-precondition', 'This request can no longer be used. Check status.');
-  const eligibleAt = eligibleFrom(data);
-  if (!(Date.now() >= eligibleAt)) {
-    throw refuse('failed-precondition', `The ${holdDays(data)}-day hold ends ${new Date(eligibleAt).toISOString()}.`);
-  }
+  requirePassed(data.requestedAt, holdDays(data), `The ${holdDays(data)}-day hold ends`);
 }
 
 // The hold recorded with the request, never less than the minimum.
 const holdDays = (data) => Math.max(HOLD_DAYS, Number.isSafeInteger(data.holdDays) ? data.holdDays : 0);
-const eligibleFrom = (data) => millis(data.requestedAt) + holdDays(data) * control.DAY_MS;
 
 // The account holder was told, or the approved exception was recorded, long enough ago. The time is
 // when it was recorded here; nobody can enter an earlier one.
@@ -132,8 +140,7 @@ function requireNotice(data, procedure) {
   if (!allowed || !allowed.includes(notice.code)) {
     throw refuse('failed-precondition', 'Tell the account holder and record the notice first, or record an approved exception.');
   }
-  const until = millis(notice.recordedAt) + procedure.noticeDays * control.DAY_MS;
-  if (!(Date.now() >= until)) throw refuse('failed-precondition', `The notice period ends ${new Date(until).toISOString()}.`);
+  requirePassed(notice.recordedAt, procedure.noticeDays, 'The notice period ends');
 }
 
 // A request recorded before the data was restored from a backup, or under another epoch, is not usable:
@@ -177,7 +184,7 @@ function audit(db, writer, request, event, uid, { ticket, method, requestedAt })
     targetUserId: uid,
     adminId: request.auth.uid,
     ticket,
-    method,
+    method: method ?? null, // a damaged request must still be withdrawable, and undefined cannot be written
     createdAt: Timestamp.now(),
   });
 }
@@ -191,10 +198,15 @@ function holdIn(userSnap, moderationSnap) {
   return millis(moderation.suspendedAt);
 }
 
+// "No suspension" and "no recorded suspension" are not the same suspension.
+const sameSuspension = (data, userSnap, moderationSnap) => {
+  const held = holdIn(userSnap, moderationSnap);
+  return held !== null && held === millis(data.holdSuspendedAt);
+};
 // A waiting request can only be carried out while the suspension it was recorded under is in place.
 // An account whose deletion had already begun is blocked by its fence instead (`fenced`).
 const holdStillApplies = (data, userSnap, moderationSnap) =>
-  data.method === 'owner_started' || data.fenced === true || holdIn(userSnap, moderationSnap) === millis(data.holdSuspendedAt);
+  data.method === 'owner_started' || data.fenced === true || sameSuspension(data, userSnap, moderationSnap);
 
 function publicRequest(data) {
   if (!data) return null;
@@ -204,7 +216,7 @@ function publicRequest(data) {
     ticket: data.ticket,
     method: data.method,
     requestedAt: millis(data.requestedAt),
-    eligibleAt: data.method === 'owner_started' ? millis(data.requestedAt) : eligibleFrom(data),
+    eligibleAt: daysAfter(data.requestedAt, data.method === 'owner_started' ? 0 : holdDays(data)),
     notice: data.notice ? { kind: data.notice.kind, code: data.notice.code, recordedAt: millis(data.notice.recordedAt) } : null,
   };
 }
@@ -221,19 +233,25 @@ async function identityOf(uid, userSnap) {
   };
 }
 
-// One line per call, independent of the database: what was asked and how it ended.
+// Independent of the database: what was asked, and that it was done, refused, or answered with a challenge for the
+// security key. A call refused before its input was read has the action null, which has an alert of its own.
+// `source` is what an activation has to name: compare it with the commit's before signing one.
+const sourceForLog = () => { try { return control.deployedSource(); } catch { return 'unreadable'; } };
 const logOutcome = (action, uid, outcome, reason) => console.info(JSON.stringify({
-  event: 'operator_deletion', action, account: uid ? `${uid.slice(0, 4)}***` : null, outcome, reason: reason || null }));
+  event: 'operator_deletion', action, account: uid ? `${uid.slice(0, 4)}***` : null, outcome, reason: reason || null, source: sourceForLog() }));
 
+// Never throws: whatever is wrong with the activation, halting, closing and withdrawing go on.
 function currentActivation() {
-  return control.verifyActivation({
-    text: process.env.OPERATOR_DELETION_ACTIVATION,
-    trust: hooks.trust || require('./operatorDeletionTrust.json'),
-    now: Date.now(),
-    project: process.env.GCLOUD_PROJECT,
-    founderUid: (process.env.OPERATOR_DELETION_FOUNDER_UID || '').trim(),
-    sourceSha256: control.deployedSource(),
-  });
+  try {
+    return control.verifyActivation({
+      text: process.env.OPERATOR_DELETION_ACTIVATION,
+      trust: hooks.trust || require('./operatorDeletionTrust.json'),
+      now: Date.now(),
+      project: process.env.GCLOUD_PROJECT,
+      founderUid: (process.env.OPERATOR_DELETION_FOUNDER_UID || '').trim(),
+      sourceSha256: control.deployedSource(),
+    });
+  } catch { return { ok: false, reason: 'activation-unreadable' }; }
 }
 
 // Everything besides one account's own request events: confirmations, notices, control changes.
@@ -268,10 +286,13 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     try { snap = await read(control.controlRef(db)); } catch (err) {
       throw refuse('unavailable', 'The control record could not be read, so nothing was erased. Retry.');
     }
-    control.requireControl(control.readControl(snap, active, Date.now()), needed);
+    const current = control.readControl(snap, active, Date.now());
+    control.requireControl(current, needed);
+    return current;
   }
 
-  async function status(db, uid) {
+  // `identity` only for a fresh sign-in.
+  async function status(db, uid, { identity = true } = {}) {
     const doc = refs(db, uid);
     const [snap, user, moderation] = await Promise.all([doc.request.get(), doc.user.get(), doc.moderation.get()]);
     const open = snap.exists ? snap.data() : null;
@@ -280,7 +301,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       // Withdrawing a request does not restore access: the operator has to see this.
       suspended: holdIn(user, moderation) !== null,
       deletion: await deletionProgress(uid),
-      identity: await identityOf(uid, user),
+      ...(identity && { identity: await identityOf(uid, user) }),
       ...await controlStatus(db),
     };
   }
@@ -388,14 +409,17 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     await db.runTransaction(async (tx) => {
       const open = await openRequest(db, tx, uid, ticket);
       if (open.state === 'withdrawn') return;
-      const fence = await tx.get(refs(db, uid).fence);
-      if (open.state !== 'waiting' || fence.exists) {
-        throw refuse('failed-precondition', 'Erasure has started and cannot be withdrawn.');
-      }
+      const job = await tx.get(refs(db, uid).job);
+      if (job.exists && job.data().state === 'completed') throw refuse('failed-precondition', 'This account has already been erased.');
+      // Only an acceptance ends the waiting, and it writes the request and the fence together. A fence without one says
+      // that some deletion was begun, by the owner perhaps; a state without one was edited or restored on its own. In
+      // both cases the request can be withdrawn. An accepted one cannot, whatever its state says.
+      const accepted = (await tx.get(refs(db, uid).fence)).data()?.operatorAuthorization;
+      if (accepted && (open.state !== 'waiting' || accepted.requestId === open.requestId)) throw refuse('failed-precondition', 'Erasure has started and cannot be withdrawn.');
       tx.update(refs(db, uid).request, { state: 'withdrawn', withdrawnAt: Timestamp.now() });
       audit(db, tx, request, 'withdraw', uid, open);
     });
-    return status(db, uid);
+    return status(db, uid, { identity: false });
   }
 
   async function finish(db, request, uid, open) {
@@ -433,13 +457,18 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
 
     // Set from the Auth record that checkTarget is given, and judged in gate after the hold.
     let signInEnabled = false;
+    let acceptedUnder = null; // the state of the control record when this erasure was accepted
     try {
       await eraseAccount(uid, {
         operator: {
           resuming,
           requestId,
-          // Between steps: a halt, or a control record that can no longer be verified, stops the rest.
-          checkpoint: () => assertControl(db, active, 'not-halted'),
+          // Between steps: a halt stops the rest, also one that was lifted before anyone looked, and so does every
+          // other change of the control record, or one that can no longer be verified. The end of the hour does not.
+          checkpoint: async () => {
+            const { changeId } = await assertControl(db, active, 'not-halted');
+            if (changeId !== acceptedUnder) throw refuse('failed-precondition', 'The control record was changed while this erasure ran, so it stopped.');
+          },
           // Read from Auth, under the admin-role lock, just before acceptance.
           checkTarget: (account) => {
             refuseStaff(account);
@@ -450,7 +479,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
           gate: async (tx, { fence: fenceNow, job: jobNow }) => {
             const current = await openRequest(db, tx, uid, ticket);
             requireConfirmedRequest(current, requestId);
-            await assertControl(db, active, 'open', (ref) => tx.get(ref));
+            acceptedUnder = (await assertControl(db, active, 'open', (ref) => tx.get(ref))).changeId;
             eligible(fenceNow, jobNow, current);
             if (!fenceNow) {
               const [user, moderation, change] = await Promise.all(
@@ -458,7 +487,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
               if (change === 'busy') {
                 throw refuse('aborted', 'A suspension change is in progress for this account. Retry when it has finished.');
               }
-              if (change === 'restoring' || holdIn(user, moderation) !== millis(current.holdSuspendedAt)) {
+              if (change === 'restoring' || !sameSuspension(current, user, moderation)) {
                 throw refuse('failed-precondition',
                   'The suspension was lifted or replaced since the request. Withdraw it and start again.');
               }
@@ -502,16 +531,21 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
   }
 
   return async function adminEraseAccountHandler(request) {
-    await requireFounder(request, requireCurrentAdmin);
-    const input = parseInput(request.data);
-    const db = getFirestore();
-    const { assertion, ...asked } = input;
+    let asked = { action: null };
     try {
+      await requireFounder(request, requireCurrentAdmin);
+      const { assertion, ...input } = parseInput(request.data);
+      asked = input;
+      const db = getFirestore();
       const verdict = currentActivation();
       const active = verdict.ok ? verdict : null;
-      if (CONFIRMED.includes(input.action)) {
+      if (CONFIRMED.includes(asked.action)) {
         if (!active) throw Object.assign(refuse('failed-precondition', 'Operator deletion is not activated.'), { reason: verdict.reason });
-        if (assertion === undefined) return await control.issueChallenge(db, { uid: request.auth.uid, input: asked, active, now: Date.now() });
+        if (assertion === undefined) {
+          const challenge = await control.issueChallenge(db, { uid: request.auth.uid, input: asked, active, now: Date.now() });
+          logOutcome(asked.action, asked.userId, 'challenge');
+          return challenge;
+        }
         const confirmed = await control.consumeAssertion(db, { uid: request.auth.uid, input: asked, assertion, active, now: Date.now() });
         const batch = db.batch();
         auditControl(db, batch, request, 'confirmed', { ...confirmed, purpose: asked.action, activationSha256: active.sha256, ...(asked.userId && { targetUserId: asked.userId, ticket: asked.ticket }) });

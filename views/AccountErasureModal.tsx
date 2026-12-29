@@ -14,10 +14,11 @@ interface ErasureStatus {
     requestId: string;
     ticket: string;
     method: string;
-    requestedAt: number;
-    eligibleAt: number;
+    // null: the stored time cannot be read.
+    requestedAt: number | null;
+    eligibleAt: number | null;
     holdIntact: boolean;
-    notice?: null | { kind: 'sent' | 'exception'; code: string; recordedAt: number };
+    notice?: null | { kind: 'sent' | 'exception'; code: string; recordedAt: number | null };
   };
   suspended: boolean;
   deletion: { status: 'not_started' | 'partial' | 'complete'; stepsDone: string[] };
@@ -61,6 +62,7 @@ function describeRequest(status: ErasureStatus) {
       : name;
   }
   if (request.state !== 'waiting') return name;
+  if (request.eligibleAt === null) return `${name} Its time cannot be read, so it cannot be used. Withdraw it, then record a new one.`;
   return request.holdIntact
     ? `${name} May be erased from ${new Date(request.eligibleAt).toLocaleString()}.`
     : `${name} The suspension was lifted or replaced, so it cannot be used. Withdraw it, then record a new one.`;
@@ -76,9 +78,16 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
   const [confirm, setConfirm] = useState('');
   const [status, setStatus] = useState<ErasureStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Calls still on their way. Halt now can be pressed while an erasure runs, so there can be more than one.
+  const [pending, setPending] = useState(0);
+  const busy = pending > 0;
   const [notice, setNotice] = useState('');
   const [control, setControl] = useState<ControlStatus | null>(null);
+  // A halt belongs to no account, so a failed one stays on screen whatever the form shows by then.
+  const [haltError, setHaltError] = useState<string | null>(null);
+  // Calls are numbered as they start. Once a later one has shown the control record, an earlier one's answer about it
+  // is dropped: it may have been read before the halt.
+  const calls = useRef({ started: 0, shown: 0 });
   const [setup, setSetup] = useState<string | null>(null);
   // Which account and ticket the form shows. An answer belongs to the one that asked for it.
   const subject = useRef(0);
@@ -96,9 +105,10 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
 
   const send = async (data: Record<string, string>) => {
     const asked = subject.current;
-    setBusy(true);
-    setError(null);
-    setStatus(null);
+    const call = (calls.current.started += 1);
+    const halting = data.action === 'halt';
+    setPending((n) => n + 1);
+    if (halting) { setHaltError(null); setControl(null); } else { setError(null); setStatus(null); }
     try {
       const fn = httpsCallable<Record<string, unknown>, Answer>(
         getFunctions(getApp(), 'us-central1'), 'adminEraseAccount',
@@ -109,14 +119,18 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
         if (subject.current !== asked) return;
         result = await fn({ ...data, assertion: await startAuthentication({ optionsJSON: result.data.authorization }) });
       }
-      if (result.data.control) setControl(result.data);
+      if (result.data.control && call > calls.current.shown) {
+        calls.current.shown = call;
+        setControl(result.data);
+        if (result.data.control.state === 'halted') setHaltError(null);
+      }
       if (subject.current === asked && result.data.deletion) setStatus(result.data as ErasureStatus);
     } catch (e: unknown) {
-      if (subject.current === asked) {
-        setError(e instanceof Error ? e.message : 'The request failed. Check the status before retrying.');
-      }
+      const message = e instanceof Error ? e.message : 'The request failed. Check the status before retrying.';
+      if (halting && call > calls.current.shown) setHaltError(message);
+      if (!halting && subject.current === asked) setError(message);
     } finally {
-      setBusy(false);
+      setPending((n) => n - 1);
     }
   };
 
@@ -146,7 +160,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
     send({ action, userId: id, ticket: reference, requestId: shown.requestId, [action === 'notice' ? 'channel' : 'exception']: code });
   };
 
-  const close = () => { setNotice(''); setControl(null); setSetup(null); setUserId(''); setTicket(''); setMethod(''); clear(); onClose(); };
+  const close = () => { setNotice(''); setControl(null); setHaltError(null); setSetup(null); setUserId(''); setTicket(''); setMethod(''); clear(); onClose(); };
 
   return (
     <div className="fixed inset-0 bg-black/50 flex justify-center items-center z-50 p-4">
@@ -222,7 +236,7 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
               {status.request?.state === 'waiting' && status.request.method !== 'owner_started' && (
                 <p className="text-gray-500">
                   {status.request.notice
-                    ? `Notice (${status.request.notice.code.replace(/_/g, ' ')}) recorded ${new Date(status.request.notice.recordedAt).toLocaleString()}.`
+                    ? `Notice (${status.request.notice.code.replace(/_/g, ' ')}) recorded ${status.request.notice.recordedAt === null ? 'at a time that cannot be read. Record it again' : new Date(status.request.notice.recordedAt).toLocaleString()}.`
                     : 'No notice to the account holder is recorded yet.'}
                 </p>
               )}
@@ -239,8 +253,14 @@ export const AccountErasureModal = ({ isOpen, onClose }: { isOpen: boolean; onCl
               {control.active === false && ' Not activated.'}
             </p>
           )}
+          {haltError && (
+            <p role="alert" className="text-sm font-semibold text-red-700 mb-2">
+              The halt was not confirmed. Press Halt now again, or halt by hand in the Firebase console. ({haltError})
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={`${button} bg-red-600 text-white`} disabled={busy} onClick={() => send({ action: 'halt' })}>Halt now</button>
+            {/* Never disabled: it has to work while an erasure is running. */}
+            <button type="button" className={`${button} bg-red-600 text-white`} onClick={() => send({ action: 'halt' })}>Halt now</button>
             <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy} onClick={() => send({ action: 'control' })}>Show control</button>
             <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy} onClick={() => send({ action: 'open' })}>Open for one hour</button>
             <button type="button" className={`${button} bg-gray-100 text-gray-700`} disabled={busy} onClick={() => send({ action: 'close' })}>Close</button>

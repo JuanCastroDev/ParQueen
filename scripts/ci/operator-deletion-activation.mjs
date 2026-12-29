@@ -20,13 +20,22 @@ const fail = (code, detail) => { throw new SignError(code, detail); };
 const fromFunctions = createRequire(new URL('../../functions/package.json', import.meta.url));
 const control = fromFunctions('./operatorDeletionControl');
 const repo = fileURLToPath(new URL('../..', import.meta.url));
-const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'buffer', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+const git = (args, input = '') => execFileSync('git', args, { cwd: repo, input: Buffer.from(input), encoding: 'buffer', maxBuffer: 1 << 28, stdio: ['pipe', 'pipe', 'pipe'] });
 
 // The value the deployed function computes from its own files, here from the commit it is deployed from.
 export function sourceOf(commit) {
   if (!/^[0-9a-f]{40}$/.test(commit || '')) fail('commit', 'give the full 40-character commit id');
-  const names = git('ls-tree', '-r', '-z', '--name-only', `${commit}:functions`).toString('utf8').split('\0').filter(Boolean);
-  return control.sourceDigest(names, name => git('cat-file', 'blob', `${commit}:functions/${name}`));
+  const entries = git(['ls-tree', '-r', '-z', `${commit}:functions`]).toString('utf8').split('\0').filter(Boolean)
+    .map(line => ({ name: line.slice(line.indexOf('\t') + 1), id: line.slice(0, line.indexOf('\t')).split(' ')[2] }));
+  // All files from one process: one process per file takes several seconds. Each answer is "<id> blob <size>", the
+  // content, and a line break.
+  const answer = git(['cat-file', '--batch'], entries.map(e => `${e.id}\n`).join('')); const content = new Map(); let at = 0;
+  for (const { name, id } of entries) {
+    const start = answer.indexOf(10, at) + 1; const [found, type, size] = answer.toString('latin1', at, start - 1).split(' ');
+    if (start === 0 || found !== id || type !== 'blob') fail('commit', `cannot read functions/${name}`);
+    at = start + Number(size) + 1; content.set(name, answer.subarray(start, at - 1));
+  }
+  return control.sourceDigest(entries.map(e => e.name), name => content.get(name));
 }
 
 // A security key's public half, from the record the admin screen shows. A key that can be copied to an
@@ -52,6 +61,19 @@ export function payloadProblems(payload, { source, now }) {
   if (payload.sourceSha256 !== source) p.push('sourceSha256 is not this commit’s');
   if (!(until > now) || !(until > from) || until - from > control.MAX_ACTIVATION_MS) p.push(`expiresAt must be in the future and at most ${control.MAX_ACTIVATION_MS / control.DAY_MS} days after issuedAt`);
   return p;
+}
+
+// Everything the signature covers, one value per line, to compare with your own records before signing. A label
+// proves nothing: another person's key can carry the same one.
+export function describePayload(p, commit) {
+  const { procedure: q } = p; const list = v => (v.length ? v.join(', ') : 'none');
+  return [
+    `activation     ${p.activationId}`, `project        ${p.project}`, `function       ${p.function}`, `founder        ${p.founderUid}`, `source commit  ${commit}`, `source digest  ${p.sourceSha256}`,
+    `admin site     ${p.rpId}, opened at ${list(p.origins)}`,
+    ...p.credentials.flatMap((c, i) => [`security key ${i + 1} ${c.label}`, `  credential   ${c.id}`, `  public key   ${c.publicKey}`]),
+    `synced keys    ${p.allowSyncedCredentials ? 'ALLOWED: erasure is then as safe as the account they sync to' : 'refused'}`,
+    `procedure      ${q.sha256}`, `hold           ${q.holdDays} days`, `notice         ${q.noticeDays} days`, `channels       ${list(q.channels)}`, `exceptions     ${list(q.exceptions)}`,
+    `data epoch     ${p.dataEpoch}`, `issued         ${p.issuedAt}`, `ends           ${p.expiresAt}`].join('\n');
 }
 
 export function createActivationKey(passphrase, { now = new Date() } = {}) {
@@ -80,7 +102,7 @@ async function main([mode, ...args]) {
   };
   if (mode === 'source' && args.length === 1) { console.log(sourceOf(args[0])); return; }
   if (mode === 'credential' && args.length === 4) { console.log(JSON.stringify(await credentialOf(json(args[0]), { label: args[1], rpId: args[2], origin: args[3] }), null, 2)); return; }
-  if (mode === 'check' && args.length === 2) { checked(...args); console.log('ACTIVATION_PAYLOAD_OK (not signed)'); return; }
+  if (mode === 'check' && args.length === 2) { console.log(`${describePayload(checked(...args), args[1])}\nACTIVATION_PAYLOAD_OK (not signed)`); return; }
   if (!((mode === 'keygen' && args.length === 1) || (mode === 'sign' && args.length === 3))) fail('usage', 'source | credential | check | keygen | sign; see the top of this file');
   if (process.env.GITHUB_ACTIONS || process.env.CI || !process.stdin.isTTY || !process.stdout.isTTY) fail('sign-interactive', 'run this yourself at a terminal');
   const t = terminal();
@@ -94,12 +116,11 @@ async function main([mode, ...args]) {
       return;
     }
     const out = outsideRepositories(args[2]); const payload = checked(args[0], args[1]);
-    console.log([`activation ${payload.activationId} for project ${payload.project}`, `source ${args[1]}`, `security keys: ${payload.credentials.map(c => c.label).join(', ')}`,
-      `procedure ${payload.procedure.sha256}, hold ${payload.procedure.holdDays} days, notice ${payload.procedure.noticeDays} days`, `data epoch ${payload.dataEpoch}`, `valid until ${payload.expiresAt}`].join('\n'));
+    console.log(`${describePayload(payload, args[1])}\n\nCompare every line with your own records: the keys with the saved output of "credential", the procedure with counsel's file.`);
     if (await t.ask('Type ACTIVATE OPERATOR DELETION to sign: ') !== 'ACTIVATE OPERATOR DELETION') fail('sign-declined');
     const keyFile = await t.ask('Activation key file path: '); const passphrase = await t.ask('Passphrase (hidden): ', true);
     writeFileSync(out, signActivation(payload, { privatePem: readFileSync(outsideRepositories(keyFile.replace(/^"|"$/g, '')), 'utf8'), passphrase,
-      trust: JSON.parse(git('cat-file', 'blob', `${args[1]}:functions/operatorDeletionTrust.json`).toString('utf8')) }), { flag: 'wx', mode: 0o600 });
+      trust: JSON.parse(git(['cat-file', 'blob', `${args[1]}:functions/operatorDeletionTrust.json`]).toString('utf8')) }), { flag: 'wx', mode: 0o600 });
     console.log(`Signed and verified: ${out}`);
   } finally { t.close(); }
 }

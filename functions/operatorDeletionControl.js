@@ -32,7 +32,8 @@ const refuse = (code, message) => new HttpsError(code, message);
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const hasExactly = (v, keys) => isObject(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
-const isText = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max && v.trim() === v;
+// Printable ASCII: these values are shown to the founder before signing, and a line break could fake a line.
+const isText = (v, max) => typeof v === 'string' && v.length <= max && /^[!-~]([ -~]*[!-~])?$/.test(v);
 const isSubset = (v, allowed) => Array.isArray(v) && v.every((x) => allowed.includes(x)) && new Set(v).size === v.length;
 
 function canonical(value) {
@@ -44,19 +45,28 @@ function canonical(value) {
 }
 
 // ── Deployed source identity ─────────────────────────────────────────────────────────────────────
-// The digest of every source file this function was deployed with, computed from the files themselves.
-// `list` and `read` let the founder's tool compute the same value from a commit.
-const SKIPPED = new Set(['node_modules', 'fixtures', 'test-fixtures']);
-const isSource = (name) => /\.(js|cjs|mjs|json)$/.test(name) && !/\.test\.[cm]?js$/.test(name) && !name.split('/').some((p) => p.startsWith('.') || SKIPPED.has(p));
+// The digest of the files this function was deployed with, computed from the files themselves. `names` and
+// `read` let the founder's tool compute the same value from a commit.
+//
+// Every file counts, not only those that look like code: for require('./x') Node loads a file named exactly x
+// before x.js. Left out are tests, names that begin with a dot, and the installed packages, which
+// package-lock.json pins. One such name does count: npm obeys .npmrc while it installs those packages, and one line
+// in it can run a file that rewrites them. The street index (44 MB, never read by this function) counts by name;
+// admission.json, which does count, holds its digest.
+const STREET_INDEX = 'curbIntelligence/cross-street-authority/lion-26b-relationship-index.bin';
+const isCounted = (name) => name === '.npmrc'
+  || (!/^node_modules(\/|$)/.test(name) && !/\.test\.[cm]?js$/.test(name) && !name.split('/').some((p) => p.startsWith('.')));
+const withoutCr = (bytes) => Buffer.from(bytes.toString('latin1').replace(/\r\n/g, '\n'), 'latin1');
 function sourceDigest(names, read) {
-  const lines = names.filter(isSource).sort().map((name) => `${sha256(read(name).toString('utf8').replace(/\r\n/g, '\n'))}  ${name}\n`);
+  const lines = names.filter(isCounted).sort().map((name) => `${name === STREET_INDEX ? 'by name' : sha256(withoutCr(read(name)))}  ${name}\n`);
   return sha256(lines.join(''));
 }
 function filesUnder(root, prefix = '') {
   return readdirSync(path.join(root, prefix), { withFileTypes: true }).flatMap((entry) => {
-    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return SKIPPED.has(entry.name) || entry.name.startsWith('.') ? [] : filesUnder(root, name);
-    return entry.isFile() ? [name] : [];
+    const name = `${prefix}${entry.name}`;
+    if (!isCounted(entry.isDirectory() ? `${name}/` : name)) return [];
+    // A link counts by what it points to. One that cannot be read throws, and then nothing is activated.
+    return entry.isDirectory() ? filesUnder(root, `${name}/`) : [name];
   });
 }
 let ownSource = null;
@@ -93,6 +103,8 @@ function payloadProblem(p) {
   if (!hasExactly(q, PROCEDURE_KEYS) || !SHA256.test(q.sha256) || !Number.isSafeInteger(q.holdDays) || q.holdDays < MIN_HOLD_DAYS || q.holdDays > 90) return 'activation-procedure';
   if (!Number.isSafeInteger(q.noticeDays) || q.noticeDays < 1 || q.noticeDays > q.holdDays) return 'activation-procedure';
   if (!isSubset(q.channels, NOTICE_CHANNELS) || !q.channels.length || !isSubset(q.exceptions, NOTICE_EXCEPTIONS)) return 'activation-procedure';
+  // Both in the one form that toISOString writes: Date.parse also accepts comments and line breaks.
+  if (!(instant(p.issuedAt) < instant(p.expiresAt))) return 'activation-lifetime';
   return null;
 }
 
@@ -128,7 +140,7 @@ function verifyActivation({ text, trust, now, project, founderUid, sourceSha256 
   if (p.founderUid !== founderUid) return no('activation-wrong-founder');
   if (p.sourceSha256 !== sourceSha256) return no('activation-wrong-source');
   const from = instant(p.issuedAt); const until = instant(p.expiresAt);
-  if (!(until > from) || until - from > MAX_ACTIVATION_MS) return no('activation-lifetime');
+  if (until - from > MAX_ACTIVATION_MS) return no('activation-lifetime');
   if (from > now) return no('activation-not-yet-valid');
   if (now >= until) return no('activation-expired');
   return { ok: true, activation: p, sha256: sha256(canonical(doc)) };
@@ -140,20 +152,22 @@ const challenges = (db) => db.collection('operatorDeletionChallenges');
 const CONTROL_KEYS = ['schema', 'state', 'changeId', 'changedAt', 'changedBy', 'expiresAt', 'activationSha256', 'dataEpoch'];
 const at = (v) => (v && typeof v.toMillis === 'function' ? v.toMillis() : NaN);
 
-// { state } is 'open', 'closed', 'halted' or 'unverifiable'. An open window that ran out is 'closed'.
+// { state } is 'open', 'closed', 'halted' or 'unverifiable'. An open window that ran out is 'closed'. changeId
+// names the last change, so that a running erasure notices one that has already been undone.
 function readControl(snap, active, now) {
   if (!snap || !snap.exists) return { state: 'unverifiable', reason: 'control-missing' };
   const c = snap.data();
   // Halting must work by hand too, whatever else the record says.
   if (c.state === 'halted' || c.halt === true) return { state: 'halted' };
   const changed = at(c.changedAt);
-  if (!hasExactly(c, CONTROL_KEYS) || c.schema !== CONTROL_SCHEMA || !['open', 'closed'].includes(c.state) || !(changed <= now + 60000)) return { state: 'unverifiable', reason: 'control-malformed' };
-  if (c.state === 'closed') return c.expiresAt === null ? { state: 'closed' } : { state: 'unverifiable', reason: 'control-malformed' };
+  if (!hasExactly(c, CONTROL_KEYS) || c.schema !== CONTROL_SCHEMA || !['open', 'closed'].includes(c.state) || !isText(c.changeId, 64) || !(changed <= now + 60000)) return { state: 'unverifiable', reason: 'control-malformed' };
+  const { changeId } = c;
+  if (c.state === 'closed') return c.expiresAt === null ? { state: 'closed', changeId } : { state: 'unverifiable', reason: 'control-malformed' };
   const until = at(c.expiresAt);
   if (!(until > changed) || until - changed > WINDOW_MS) return { state: 'unverifiable', reason: 'control-malformed' };
-  if (now >= until) return { state: 'closed', reason: 'window-ended' };
-  if (!active || c.activationSha256 !== active.sha256 || c.dataEpoch !== active.activation.dataEpoch) return { state: 'closed', reason: 'control-other-activation' };
-  return { state: 'open', until };
+  if (now >= until) return { state: 'closed', reason: 'window-ended', changeId };
+  if (!active || c.activationSha256 !== active.sha256 || c.dataEpoch !== active.activation.dataEpoch) return { state: 'closed', reason: 'control-other-activation', changeId };
+  return { state: 'open', until, changeId };
 }
 const controlRecord = (state, { by, active, now }) => ({
   schema: CONTROL_SCHEMA, state, changeId: randomUUID(), changedAt: Timestamp.fromMillis(now), changedBy: by,

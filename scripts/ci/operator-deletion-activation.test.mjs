@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { createActivationKey, credentialOf, payloadProblems, signActivation, sourceOf } from './operator-deletion-activation.mjs';
+import { createActivationKey, credentialOf, describePayload, payloadProblems, signActivation, sourceOf } from './operator-deletion-activation.mjs';
 
 const fromFunctions = createRequire(new URL('../../functions/package.json', import.meta.url));
 const control = fromFunctions('./operatorDeletionControl');
@@ -42,10 +42,20 @@ describe('operator deletion activation tool', () => {
     expect(payloadProblems(payload, { source: 'a'.repeat(64), now })).toEqual([expect.stringMatching(/sourceSha256/)]);
     expect(payloadProblems({ ...payload, expiresAt: new Date(now - 1).toISOString() }, { source: payload.sourceSha256, now })).toHaveLength(1);
   });
+  it('shows everything the signature covers, so that a key with a familiar label is noticed', () => {
+    const payload = payloadFor([makeAuthenticator('Backup').credential, makeAuthenticator('Desk').credential]); const commit = 'c'.repeat(40);
+    const leaves = (v) => (v !== null && typeof v === 'object' ? Object.values(v).flatMap(leaves) : [v]);
+    const lines = describePayload(payload, commit); expect(lines).toContain(commit);
+    for (const value of leaves(payload).filter((v) => typeof v !== 'boolean')) expect(lines).toContain(String(value));
+    expect(lines).toMatch(/synced keys\s+refused/); expect(describePayload({ ...payload, allowSyncedCredentials: true }, commit)).toMatch(/synced keys\s+ALLOWED/);
+    const other = { ...payload, credentials: [{ ...makeAuthenticator('Backup').credential }, payload.credentials[1]] }; expect(describePayload(other, commit)).not.toBe(lines);
+    expect(payloadProblems({ ...payload, credentials: [{ ...payload.credentials[0], label: 'Backup\nends  2099' }, payload.credentials[1]] }, { source: payload.sourceSha256, now })).toEqual(['activation-credentials']);
+    expect(payloadProblems({ ...payload, issuedAt: `${new Date(payload.issuedAt).toUTCString()} (\nends  2099)` }, { source: payload.sourceSha256, now })).toEqual(['activation-lifetime']);
+  });
   it('makes keys and signs only at a terminal', () => {
     for (const args of [['keygen', '/tmp/x'], ['sign', 'a', 'b', 'c']]) {
       const r = spawnSync(process.execPath, [fileURLToPath(new URL('./operator-deletion-activation.mjs', import.meta.url)), ...args], { encoding: 'utf8' });
       expect(r.status).toBe(1); expect(r.stderr).toMatch(/sign-interactive/);
     }
-  });
+  }, 60_000); // every run is a process of its own
 });

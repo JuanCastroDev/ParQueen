@@ -23,6 +23,8 @@ export default defineConfig({
       'functions/deletedUserClaimRelease.expiryRepair.emulator.integration.test.js',
       'functions/accountErasureOperator.integration.test.js',
       'functions/operatorDeletionControl.integration.test.js',
+      // Needs no emulator. The required check runs the root suite only for app changes, and this has to run for functions/.
+      'functions/operatorDeletionControl.test.js',
       // H1: real HTTP account-deletion flow is selected separately by name.
       'functions/deleteAccount.integration.test.js',
     ],

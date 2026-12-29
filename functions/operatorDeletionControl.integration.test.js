@@ -6,7 +6,7 @@
 
 require('./isolatedEmulatorGuard').assertIsolatedEmulator({ services: ['firestore', 'auth', 'storage'] });
 
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { FieldValue, getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { getStorage } = require('firebase-admin/storage');
 const { adminEraseAccount, adminSuspendUser, deleteAccount } = require('./index');
@@ -24,6 +24,8 @@ const primary = makeAuthenticator('Primary'); const backup = makeAuthenticator('
 const activationKey = makeActivationKey();
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 const uidOf = (label) => `oc_${label}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+// A new number each time: the emulator refuses one that an earlier run left behind.
+const phoneEnding = (digits) => `+1${200 + Math.floor(Math.random() * 800)}555${String(Math.floor(Math.random() * 100)).padStart(2, '0')}${digits}`;
 const request = (uid, data, claims = {}) => ({ data, auth: { uid, token: { uid, auth_time: nowSeconds(), ...claims } } });
 const controlDoc = db.doc('serverControls/operatorDeletion'); const challengeOf = (options) => db.doc(`operatorDeletionChallenges/${options.challenge}`);
 
@@ -197,6 +199,45 @@ describe('operator erasure control', () => {
       expect(await message(erase(uid))).toMatch(/halted/); await call({ action: 'recover' }); expect(await message(erase(uid))).toMatch(/window is closed/);
       await call({ action: 'open' }); expect((await erase(uid)).deletion.status).toBe('complete');
     });
+    // What happens while the data of the account is being erased, before the next step.
+    async function during(uid, act) {
+      const original = db.recursiveDelete.bind(db); let done = false;
+      db.recursiveDelete = async (ref, ...rest) => { const out = await original(ref, ...rest); if (ref.path === `users/${uid}`) { done = true; await act(); } return out; };
+      try { return await message(erase(uid)); } finally { db.recursiveDelete = original; expect(done).toBe(true); }
+    }
+    it.each([
+      ['a halt that was recovered before the next step', async () => { await raw({ action: 'halt' }); await call({ action: 'recover' }); }],
+      ['closing', () => raw({ action: 'close' })],
+      ['opening again', () => call({ action: 'open' })],
+    ])('%s stops a running erasure, which can be resumed', async (_name, act) => {
+      const uid = await eligible('changed'); expect(await during(uid, act)).toMatch(/NOT complete/);
+      expect((await db.doc(`accountDeletionJobs/${uid}`).get()).data()).toMatchObject({ state: 'failed', steps: { userDoc: 'done', usernames: 'error' }, lastError: expect.stringContaining('was changed') });
+      expect((await auth.getUser(uid)).disabled).toBe(true); await call({ action: 'open' }); expect((await erase(uid)).deletion.status).toBe('complete');
+    });
+    it('the end of the hour does not stop an erasure that was accepted in time', async () => {
+      const uid = await eligible('overran');
+      const end = async () => { const { changedAt } = (await controlDoc.get()).data(); await controlDoc.update({ changedAt: Timestamp.fromMillis(changedAt.toMillis() - WINDOW_MS), expiresAt: Timestamp.fromMillis(changedAt.toMillis()) }); };
+      expect(await during(uid, end)).toBe('accepted'); expect((await raw({ action: 'control' })).control.state).toBe('closed'); expect((await raw({ action: 'status', userId: uid })).deletion.status).toBe('complete');
+    });
+    it('stops with an older sign-in too, and shows it nothing personal', async () => {
+      const uid = await eligible('old', { username: 'harbor' }, { phoneNumber: phoneEnding('66') }); const old = (data) => adminEraseAccount.run(request(founder, data, { role: 'admin', auth_time: nowSeconds() - 86400 }));
+      for (const data of [{ action: 'status', userId: uid }, { action: 'control' }, { action: 'open' }, { action: 'recover' }, await eraseInput(uid)]) expect(await message(old(data)), data.action).toMatch(/Recent sign-in/);
+      expect((await old({ action: 'close' })).control.state).toBe('closed'); expect((await old({ action: 'halt' })).control.state).toBe('halted');
+      const answer = await old({ action: 'withdraw', userId: uid, ticket: 'DEL-1' }); expect(answer.request.state).toBe('withdrawn'); expect(JSON.stringify(answer)).not.toMatch(/harbor|identity|"66"/);
+      // Still only the founder's.
+      const other = uidOf('other_admin'); admins.push(other); await auth.createUser({ uid: other }); await auth.setCustomUserClaims(other, { role: 'admin' });
+      for (const action of ['halt', 'close']) expect(await message(adminEraseAccount.run(request(other, { action }, { role: 'admin' })))).toMatch(/Founder only/);
+      await untouched(uid);
+    });
+    it('stops whatever is wrong with the activation, even if it cannot be read', async () => {
+      const uid = await eligible('unreadable'); const { trust } = hooks;
+      Object.defineProperty(hooks, 'trust', { configurable: true, get() { throw new Error('unreadable'); } });
+      try {
+        expect(await message(erase(uid))).toMatch(/not activated/); expect((await raw({ action: 'status', userId: uid })).active).toBe(false);
+        expect((await raw({ action: 'halt' })).control.state).toBe('halted'); expect((await raw({ action: 'withdraw', userId: uid, ticket: 'DEL-1' })).request.state).toBe('withdrawn');
+      } finally { Object.defineProperty(hooks, 'trust', { configurable: true, enumerable: true, writable: true, value: trust }); }
+      await untouched(uid);
+    });
     it('a halt just before the sign-in is removed keeps it', async () => {
       const uid = await eligible('lastmoment'); const original = storage.bucket; const revoke = auth.revokeRefreshTokens.bind(auth); let calls = 0; auth.revokeRefreshTokens = async (id) => { calls += 1; return revoke(id); };
       const ref = db.doc(`accountDeletionJobs/${uid}`); const seen = ref.onSnapshot(() => {}); seen();
@@ -245,9 +286,43 @@ describe('operator erasure control', () => {
       expect((await notice(mail, { action: 'notice', channel: 'account_email' })).request.notice).toMatchObject({ kind: 'sent', code: 'account_email' });
     });
     it('shows what to compare with the request, and stores none of it', async () => {
-      const uid = await account('shown', { username: 'harbor' }, { phoneNumber: '+12125550188' }); await suspend(uid); await record(uid);
+      const uid = await account('shown', { username: 'harbor' }, { phoneNumber: phoneEnding('88') }); await suspend(uid); await record(uid);
       expect((await raw({ action: 'status', userId: uid })).identity).toEqual({ username: 'harbor', phoneEnds: '88', created: new Date().toISOString().slice(0, 7) });
       expect(JSON.stringify((await requestRef(uid).get()).data())).not.toMatch(/harbor|88"/);
+    });
+  });
+
+  describe('a damaged record protects the account', () => {
+    it('never counts a time it cannot read as served', async () => {
+      const uid = await eligible('damaged'); const { requestedAt, notice: told } = (await requestRef(uid).get()).data();
+      for (const [name, bad] of [['missing', FieldValue.delete()], ['null', null], ['text', new Date(0).toISOString()], ['number', 1], ['map', { _seconds: 1, _nanoseconds: 0 }]]) {
+        for (const change of [{ requestedAt: bad }, { 'notice.recordedAt': bad }, { requestedAt: bad, 'notice.recordedAt': bad }]) {
+          await requestRef(uid).update(change); expect(await message(erase(uid)), `${name}: ${Object.keys(change)}`).toMatch(/cannot be read/);
+          const shown = (await raw({ action: 'status', userId: uid })).request; if ('requestedAt' in change) expect(shown.eligibleAt).toBeNull(); if ('notice.recordedAt' in change) expect(shown.notice.recordedAt).toBeNull();
+          await requestRef(uid).update({ requestedAt, notice: told });
+        }
+      }
+      await untouched(uid); expect((await erase(uid)).deletion.status).toBe('complete');
+    });
+    it('does not take "no suspension recorded" for the suspension in place', async () => {
+      const uid = await eligible('unrecorded'); await requestRef(uid).update({ holdSuspendedAt: FieldValue.delete() });
+      expect((await raw({ action: 'status', userId: uid })).request.holdIntact).toBe(false); expect(await message(erase(uid))).toMatch(/lifted or replaced/);
+      // No longer suspended, with the sign-in still off: nothing is left to compare.
+      await db.doc(`users/${uid}`).update({ status: 'Active', productAccessBlocked: false }); await db.recursiveDelete(db.doc(`users/${uid}/private/moderation`));
+      expect((await raw({ action: 'status', userId: uid })).request.holdIntact).toBe(false); expect(await message(erase(uid))).toMatch(/lifted or replaced/); await untouched(uid);
+    });
+    it('can be withdrawn when an earlier deletion had already blocked the account', async () => {
+      const uid = await account('blocked'); await db.doc(`accountLifecycle/${uid}`).set({ decision: 'delete', fenceGeneration: 1, source: 'deleteAccount' });
+      await db.doc(`accountDeletionJobs/${uid}`).set({ state: 'failed', startedAt: Timestamp.now(), steps: {}, attemptNumber: 1 });
+      const withdraw = () => raw({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
+      expect((await record(uid)).method).toBe('carrier_proof'); await notice(uid); await age(uid);
+      expect((await withdraw()).request.state).toBe('withdrawn'); expect(await message(erase(uid))).toMatch(/was withdrawn/);
+      await record(uid); await notice(uid); expect(await message(erase(uid))).toMatch(/14-day hold/);
+      // Also after a restore, when that is what the refusal asks for.
+      await age(uid); activate((p) => { p.dataEpoch = 2; }); await call({ action: 'open' }); expect(await message(erase(uid))).toMatch(/Withdraw it/); expect((await withdraw()).request.state).toBe('withdrawn');
+      expect((await db.doc(`userLocations/${uid}`).get()).exists).toBe(true); expect((await db.doc(`accountLifecycle/${uid}`).get()).data()).not.toHaveProperty('operatorAuthorization');
+      // Its owner finishes it: then there is nothing left to withdraw.
+      await record(uid); expect((await deleteAccount.run(request(uid, {}))).success).toBe(true); expect(await message(withdraw())).toMatch(/already been erased/);
     });
   });
 

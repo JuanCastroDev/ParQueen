@@ -17,19 +17,23 @@ moderation log, the other driver's history).
 ## Who may call it
 
 All of: a current admin (live role, not revoked, not disabled); the one account named in
-`OPERATOR_DELETION_FOUNDER_UID`; signed in within the last 10 minutes; a valid App Check token. That sign-in is an SMS
-code, which is **not enough to erase anyone**. Recording a request, recording a notice, erasing, opening the window and
-recovering each also need, every time:
+`OPERATOR_DELETION_FOUNDER_UID`; signed in within the last 10 minutes (not for withdrawing, closing and halting); a
+valid App Check token. That sign-in is an SMS code, which is **not enough to erase anyone**. Recording a request,
+recording a notice, erasing, opening the window and recovering each also need, every time:
 
 - **A valid activation** (`OPERATOR_DELETION_ACTIVATION`): a document signed with an offline Ed25519 key. It names the
-  project, this function, the digest of the deployed source files, the founder's account, the security keys, the
-  approved procedure (its digest, hold, notice period, channels, exceptions), a data epoch, and an end at most 180 days
-  after issue. Missing, expired, altered, signed by an unlisted or revoked key, or made for another source: refused.
+  project, this function, a digest of all deployed files (aside from tests, the packages that the lock file pins, and dot
+  files; `.npmrc` counts, because it can change how those packages are installed), the founder's account, the security
+  keys, the approved procedure (its digest, hold, notice period, channels, exceptions), a data epoch, and an end at most
+  180 days after issue. Missing, expired, altered, signed by an unlisted or revoked key, or made for another source:
+  refused.
 - **A security key** (WebAuthn, PIN or fingerprint required, phishing-resistant). The server answers the first call
   with a challenge that is a digest of that exact action, account, ticket and request; the browser asks for the key and
   sends the action again. One use, five minutes. A confirmation for one account cannot be used for another.
 
-Checking status, withdrawing, closing and halting never need the activation or the key, so stopping always works.
+Checking status, withdrawing, closing and halting never need the activation or the key. The last three also accept an
+older sign-in, so stopping does not depend on receiving a code. If the admin role, the sign-in or this function is out of
+reach, halt by hand: that needs only the Firebase console.
 
 ## The control record
 
@@ -39,12 +43,17 @@ Checking status, withdrawing, closing and halting never need the activation or t
 | --- | --- | --- |
 | open | Opened with the security key; closes itself after one hour | everything |
 | closed | The normal state, and what an ended window reads as | requests and notices, not erasing |
-| halted | **Halt now**, or by hand: set `halt` to `true` or `state` to `halted` | status, withdraw, recover |
+| halted | **Halt now**, or by hand in Firestore: set `halt` to `true` or `state` to `halted` | status, withdraw, recover |
 | unverifiable | Missing, malformed or unreadable | the same as halted |
 
 - A halt stops a running erasure before its next step and before its sign-in record is deleted. What is already erased
-  stays erased; the account stays blocked and the job `failed`, resumable later.
+  stays erased; the account stays blocked and the job `failed`, resumable later. **Halt now** can be pressed while an
+  erasure runs.
+- Every other change of the record while an erasure runs stops it too: a halt that was already recovered, closing,
+  opening again. Only the end of the hour does not: an erasure accepted in time finishes.
 - **Recover** (security key) leads to closed, never to open. Closing does not lift a halt.
+- Lift a halt made by hand with **Recover** too. Never just remove the field: an erasure that is running might not notice
+  that there was a halt.
 - A window opened under another activation or data epoch reads as closed.
 - An owner deleting their own account uses none of this and is never stopped by it.
 
@@ -54,11 +63,13 @@ Checking status, withdrawing, closing and halting never need the activation or t
 | --- | --- |
 | `notice`, `notice_exception` | The request is waiting; the channel or exception is one the signed procedure allows; the account has that contact (`no_contact_route` is refused if it has a verified e-mail). Recording again restarts the notice period. |
 | `request` | The account is suspended (access blocked and sign-in disabled), is not staff and is not the caller. `account_email` also needs a verified e-mail on the profile. One open request per account. |
-| `withdraw` | Erasure has not started. |
+| `withdraw` | This request has not been accepted for erasure, and the account is not erased yet. An earlier deletion that nobody is known to have asked for does not prevent it; the account stays blocked by that one. |
 | `erase` | The request that `status` showed (its ID is sent with the confirmation), the same ticket, `ERASE <account ID>` typed, **the hold** since that request (14 days or more, from the signed procedure), a recorded notice or exception that is at least the signed notice period old, the same data epoch, an open control record, and the same suspension still in place (lifting it, even if re-applied, means starting again) with sign-in still disabled. `account_email` also needs the address still verified. At most 5 a day. |
 
 Everything that makes a request eligible is read again inside the transaction that accepts the deletion, so a request
-withdrawn and recorded again, even under the same ticket, has to be checked and confirmed again.
+withdrawn and recorded again, even under the same ticket, has to be checked and confirmed again. A request or notice whose
+stored time cannot be read, after an edit or an import for example, is never old enough: withdraw it and start again. Any
+damaged request can be withdrawn, unless its erasure was accepted; only a damaged ticket has to be corrected by hand first.
 
 ### A deletion its owner started
 
@@ -95,18 +106,21 @@ provisional design decision, pending legal review.**
 
 - A failed step leaves the account blocked, its sign-in disabled and the job `failed`. The answer says **NOT
   complete**. Run `erase` again; finished steps are skipped and the hold is not restarted.
-- Once erasure has started it cannot be withdrawn, and the account cannot be unsuspended.
+- Once erasure of a request has started it cannot be withdrawn, and the account cannot be unsuspended.
 - If the function is killed mid-run, the job stays `running`; a new call is refused for up to 10 minutes, then resumes.
 - A second call while one is running is refused. A call after completion answers that it is complete.
 - "Complete" is reported only when the job record says so.
 
 ## What is recorded
 
-`accountErasureRequests/{accountId}`: request ID, ticket, method, state, timestamps, hold, data epoch, notice code, founder ID. `adminAuditLog`: one entry per
-event (`user.erase.request`, `start`, `partial`, `complete`, `withdraw`) with the account ID, ticket, method and
-founder ID, and `operatorDeletion.*` entries for each confirmation (which key, for what), notice, exception and control
-change. Each call also writes one log line outside the database: action, outcome, first four characters of the account
-ID. The screen shows username, last two phone digits and creation month for comparison; they are not stored. No name, number, e-mail, document or free text. Clients cannot read either collection.
+`accountErasureRequests/{accountId}`: request ID, ticket, method, state, timestamps, hold, data epoch, notice code,
+founder ID. `adminAuditLog`: one entry per event (`user.erase.request`, `start`, `partial`, `complete`, `withdraw`) with
+the account ID, ticket, method and founder ID, and `operatorDeletion.*` entries for each confirmation (which key, for
+what), notice, exception and control change. Each call also writes one log line outside the database: action, outcome
+(`done`, `refused`, or `challenge` when the security key was asked for), reason, first four characters of the account
+ID, digest of the deployed source. A call refused before its input was read (nobody signed in, another admin, an old
+sign-in) is logged without an action. The screen shows username, last two phone digits and creation month for
+comparison; they are not stored. No name, number, e-mail, document or free text. Clients cannot read either collection.
 
 Not handled: an account whose sign-in was deleted by hand before any erasure started. Never do that.
 
@@ -127,6 +141,10 @@ the earlier source**. Order:
    operator-deletion setting is present, so it stays off.
 6. Add `adminEraseAccount` to `scripts/ci/functions-deploy-fleet.json` from
    `docs/release/operator-deletion-fleet-additions.json` if R5's follow-up has not.
+7. Check that the cloud keeps the files as they were deployed, which cannot be tested beforehand: press **Show control**
+   (it answers that the feature is not enabled), then find `jsonPayload.event="operator_deletion"` in **Logs Explorer**.
+   Its `source` must be what `node scripts/ci/operator-deletion-activation.mjs source <commit>` prints for the deployed
+   commit. If not, stop: an activation for that commit would be refused.
 
 ## Activation: E2 (separate founder approval; not authorized, and no route exists yet)
 
@@ -134,7 +152,7 @@ The guard refuses every operation while `OPERATOR_DELETION_FOUNDER_UID` or `OPER
 environment to be deployed or on the live function. Do not set either in the console or with `firebase deploy`. Turning
 the feature on needs all of:
 
-1. E1 ended `verified`.
+1. E1 ended `verified`, and the source digest in its log line is the commit's (step 7 above).
 2. A written procedure approved by counsel: verification, hold, notice period, channels, exceptions, wording.
 3. The activation key: `node scripts/ci/operator-deletion-activation.mjs keygen <file outside every repository>`, by
    the founder at a terminal. The public half goes into `functions/operatorDeletionTrust.json`.
@@ -142,15 +160,24 @@ the feature on needs all of:
 5. A reviewed, provenance-signed change that adds that public key, binds the two settings to this one function as
    secrets pinned to one version, and teaches the guard to accept exactly those. **This does not exist yet.** It is
    written after E1, because the activation names the digest of the source it is deployed with.
-6. The alert: Google Cloud **Logs Explorer**, paste, **Create alert**, the founder's own e-mail. It then reports
-   everything done with the founder's sign-in, refused calls too, but not mere looking:
+6. Two alerts: Google Cloud **Logs Explorer**, paste, **Create alert**, the founder's own e-mail. The first reports
+   everything the founder's account did or tried, from the moment the security key is asked for, but not mere looking:
    ```
    jsonPayload.event="operator_deletion"
    NOT jsonPayload.action=("status" OR "control")
+   NOT jsonPayload.action=NULL_VALUE
+   ```
+   The second reports calls refused before their input was read: someone else, an old sign-in, a malformed call. Anyone
+   signed in to the app can cause these, so they have an alert of their own and cannot bury one of the first kind:
+   ```
+   jsonPayload.event="operator_deletion"
+   jsonPayload.action=NULL_VALUE
    ```
 7. The rehearsal below, completed and signed off.
 8. The founder's explicit authorization, then the signed activation:
-   `... source <commit>` for the digest, `... check <payload> <commit>`, `... sign <payload> <commit> <output>`.
+   `... source <commit>` for the digest, `... check <payload> <commit>`, `... sign <payload> <commit> <output>`. Both
+   print everything the signature covers. Compare it line by line with your own records: a key's label proves nothing, its
+   credential and public key must be the ones `credential` printed for your own keys.
 
 **Turning it off:** Halt now; then remove the settings by a reviewed deployment. Revoking the key in the trust file, or
 letting the activation expire, also ends it. Any later deployment with different Functions source ends it as well, until
@@ -191,7 +218,8 @@ person's account. Record date, time, person, screenshots and audit entries for e
 5. Same day: open, try to erase S1. Refused: hold, with the date. Same on the day before the hold ends.
 6. S2: record, notify, withdraw, unsuspend. Its request must no longer be usable, and the account must work.
 7. S3: start self-service deletion and interrupt it. Record it here: the method must read *owner started*.
-8. Press Halt now. The alert reaches the founder. Every erase is refused; status and withdraw work. Recover: closed, not open.
+8. Press Halt now. The first alert reaches the founder. Every erase is refused; status and withdraw work. Recover: closed,
+   not open. Then call it signed in as an ordinary synthetic user: refused, and the second alert reaches the founder.
 9. **After the full hold:** open, erase S1, and halt while it runs. The answer must say NOT complete. Recover, open,
    erase again: complete. Compare what remains with step 1.
 10. Leave the window open for an hour: it must read closed.

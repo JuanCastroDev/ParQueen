@@ -184,6 +184,105 @@ describe('AccountErasureModal', () => {
     expect(screen()).toContain('Not activated.');
   });
 
+  it('can halt while an erasure is still running', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    mockCallable.mockResolvedValueOnce(answer('not_started'));
+    await press('Check status');
+    type('erasure-confirm', 'ERASE abc123');
+    const running = held();
+    mockCallable.mockReturnValueOnce(running.promise);
+    await press('Erase account');
+    expect(button('Check status').props.disabled).toBe(true);
+    expect(button('Halt now').props.disabled).toBeFalsy();
+
+    mockCallable.mockResolvedValueOnce({ data: { control: { state: 'halted', until: null }, active: true } });
+    await press('Halt now');
+    expect(mockCallable).toHaveBeenLastCalledWith({ action: 'halt' });
+    expect(screen()).toContain('HALTED');
+    expect(button('Check status').props.disabled).toBe(true); // the erasure has not answered yet
+
+    await act(async () => { running.reject(new Error('Erasure is NOT complete. Run it again to resume.')); await Promise.resolve(); });
+    expect(screen()).toContain('NOT complete');
+    expect(button('Check status').props.disabled).toBe(false);
+  });
+
+  // Three calls at once are possible only with a halt, the one button that is never disabled.
+  const start = (label: string) => { act(() => { void button(label).props.onClick(); }); };
+  const settle = async (change: () => void) => { await act(async () => { change(); await Promise.resolve(); }); };
+  const controlled = (state: string) => ({ data: { control: { state, until: null }, active: true } });
+  const NOT_CONFIRMED = 'The halt was not confirmed';
+
+  it('shows a halt that failed, whatever the form shows by then, until one succeeds', async () => {
+    type('erasure-user', 'abc123');
+    const halt = held();
+    mockCallable.mockReturnValueOnce(halt.promise);
+    start('Halt now');
+    type('erasure-user', 'other9');
+    await settle(() => halt.reject(new Error('No connection.')));
+    expect(screen()).toContain(NOT_CONFIRMED);
+    expect(screen()).toContain('No connection.');
+
+    mockCallable.mockResolvedValueOnce(answer('not_started'));
+    await press('Check status');
+    type('erasure-user', 'third7');
+    expect(screen()).toContain(NOT_CONFIRMED);
+
+    mockCallable.mockResolvedValueOnce(controlled('halted'));
+    await press('Halt now');
+    expect(screen()).toContain('HALTED');
+    expect(screen()).not.toContain(NOT_CONFIRMED);
+  });
+
+  it('keeps a failed halt on screen when the running erasure fails too', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    const [running, halt] = [held(), held()];
+    mockCallable.mockReturnValueOnce(running.promise).mockReturnValueOnce(halt.promise);
+    start('Check status');
+    start('Halt now');
+    await settle(() => halt.reject(new Error('No connection.')));
+    await settle(() => running.reject(new Error('Erasure is NOT complete.')));
+    expect(screen()).toContain(NOT_CONFIRMED);
+    expect(screen()).toContain('Erasure is NOT complete.');
+  });
+
+  it('does not replace HALTED with what an earlier call read, nor with an earlier halt that failed', async () => {
+    type('erasure-user', 'abc123');
+    const [earlier, first, second] = [held(), held(), held()];
+    mockCallable.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    start('Check status');
+    start('Halt now');
+    start('Halt now');
+    await settle(() => second.resolve(controlled('halted')));
+    await settle(() => earlier.resolve({ data: { ...answer('not_started').data, ...controlled('open').data } }));
+    await settle(() => first.reject(new Error('No connection.')));
+    expect(screen()).toContain('HALTED');
+    expect(screen()).not.toContain('Erasing is open');
+    expect(screen()).not.toContain(NOT_CONFIRMED);
+    expect(screen()).toContain('Nothing has been erased.'); // the account's own status is still shown
+  });
+
+  it('claims no control state while a halt is on its way or after it failed', async () => {
+    mockCallable.mockResolvedValueOnce(controlled('halted'));
+    await press('Show control');
+    expect(screen()).toContain('HALTED');
+    mockCallable.mockRejectedValueOnce(new Error('No connection.'));
+    await press('Halt now');
+    expect(screen()).not.toContain('HALTED');
+    expect(screen()).toContain(NOT_CONFIRMED);
+  });
+
+  it('shows no date for a time that cannot be read', async () => {
+    type('erasure-user', 'abc123');
+    const damaged = answer('not_started');
+    mockCallable.mockResolvedValue({ data: { ...damaged.data, request: { ...damaged.data.request, eligibleAt: null, notice: { kind: 'sent', code: 'account_phone', recordedAt: null } } } });
+    await press('Check status');
+    expect(screen()).toContain('Its time cannot be read');
+    expect(screen()).toContain('Record it again');
+    expect(screen()).not.toMatch(/May be erased from|19(69|70)/);
+  });
+
   it('records a notice only for the request on screen', async () => {
     type('erasure-user', 'abc123');
     type('erasure-ticket', 'DEL-1');
