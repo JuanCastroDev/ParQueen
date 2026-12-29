@@ -43,6 +43,7 @@ export const SIMULATION_ONLY_ARG = '--parqueen-simulation-only';
 // entry is the activation decision: a reviewed change to this file, with its own founder authorization.
 export const DISABLED_SETTINGS = Object.freeze([
   Object.freeze({ key: 'OPERATOR_DELETION_FOUNDER_UID', function: 'adminEraseAccount', feature: 'operator-assisted account erasure' }),
+  Object.freeze({ key: 'OPERATOR_DELETION_ACTIVATION', function: 'adminEraseAccount', feature: 'operator-assisted account erasure' }),
 ]);
 
 // Revisions that must never serve again, identified by firebase-functions-hash label and by
@@ -166,7 +167,16 @@ export const RELEASE_STAGES = Object.freeze(Object.fromEntries(RELEASE_MANIFEST.
 })])));
 
 export const releaseSpec = name => Object.values(RELEASE_STAGES).flatMap(s => s.functions).find(f => f.name === name) || null;
-export const findOperation = id => (Object.hasOwn(OPERATIONS, id) ? OPERATIONS[id] : Object.hasOwn(RELEASE_STAGES, id) ? RELEASE_STAGES[id] : null);
+// Follow-ups redeploy functions a release stage already deployed, from a LATER reviewed source. E1 carries the
+// operator-deletion controls, still switched off (docs/OPERATOR_ACCOUNT_DELETION.md). It follows R5 and can run
+// with R6-R9 done or skipped, never while one is unfinished. After it, R6-R9 of the earlier source are closed:
+// main no longer holds that source, and R5's receipt no longer describes what is live.
+export const FOLLOW_UPS = Object.freeze({
+  E1: Object.freeze({ id: 'E1', release: true, title: 'Operator deletion controls (off)', predecessor: 'R5', requiresDeviceProof: false, requiredTests: Object.freeze([]),
+    functions: Object.freeze(['deleteAccount', 'adminEraseAccount'].map(name => Object.freeze({ ...releaseSpec(name), mode: 'update' }))), function: 'deleteAccount,adminEraseAccount' }),
+});
+const ALL_OPERATIONS = Object.freeze({ ...OPERATIONS, ...RELEASE_STAGES, ...FOLLOW_UPS });
+export const findOperation = id => (Object.hasOwn(ALL_OPERATIONS, id) ? ALL_OPERATIONS[id] : null);
 
 export function operation(id) {
   const op = findOperation(id);

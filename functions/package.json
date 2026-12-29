@@ -15,6 +15,7 @@
   "dependencies": {
     "@google-cloud/vision": "^6.2.0",
     "@google/genai": "^1.0.0",
+    "@simplewebauthn/server": "^14.2.1",
     "firebase-admin": "^14.2.0",
     "firebase-functions": "^7.3.2",
     "geofire-common": "^6.0.0",

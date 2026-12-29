@@ -125,6 +125,8 @@ describe('switched-off features', () => {
   it('names the setting the erasure function actually reads', () => {
     expect(P.DISABLED_SETTINGS.map(s => `${s.function}:${s.key}`)).toContain('adminEraseAccount:OPERATOR_DELETION_FOUNDER_UID');
     expect(read('functions/accountErasureOperator.js')).toContain('process.env.OPERATOR_DELETION_FOUNDER_UID');
+    expect(P.DISABLED_SETTINGS.map(s => `${s.function}:${s.key}`)).toContain('adminEraseAccount:OPERATOR_DELETION_ACTIVATION');
+    expect(read('functions/accountErasureOperator.js')).toContain('process.env.OPERATOR_DELETION_ACTIVATION');
   });
   it('are not turned on by a committed environment file', () => {
     const files = readdirSync(join(REPO_ROOT, 'functions')).filter(f => /^\.env(\.|$)/.test(f));
@@ -152,7 +154,7 @@ describe('PR gate wiring', () => {
     expect(node).not.toMatch(/^\s+if:/m);
     const suites = readdirSync(join(REPO_ROOT, 'scripts', 'ci'))
       .filter(f => /^(functions-(single-)?deploy|deploy-surface-check).*\.(test|e2e)\.mjs$/.test(f)).map(f => `scripts/ci/${f}`);
-    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(19);
+    expect(suites.filter(f => f.endsWith('.e2e.mjs'))).toHaveLength(20);
     expect([...DEPLOY_GUARD_SUITES].sort()).toEqual([...suites, 'scripts/release-preflight/waitlist-deploy-guard.test.mjs'].sort());
   });
   it('keeps the end-to-end suites out of the root suite (they do not match *.test.*)', () => {

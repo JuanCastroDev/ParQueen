@@ -7,14 +7,17 @@ require('./isolatedEmulatorGuard').assertIsolatedEmulator({ services: ['firestor
 
 const { randomUUID } = require('node:crypto');
 
-const { getFirestore, Timestamp } = require('firebase-admin/firestore');
+const { FieldValue, getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { getStorage } = require('firebase-admin/storage');
 const {
   adminEraseAccount, adminSuspendUser, adminUnsuspendUser, deleteAccount,
   _suspensionConcurrencyHooks: suspensionHooks,
 } = require('./index');
-const { HOLD_MS, DAILY_ERASE_LIMIT } = require('./accountErasureOperator');
+const { HOLD_MS, DAILY_ERASE_LIMIT, _operatorDeletionHooks: operatorHooks } = require('./accountErasureOperator');
+const { deployedSource } = require('./operatorDeletionControl');
+const { makeAuthenticator, makeActivationKey, trustOf, activationText } = require('./test-fixtures/syntheticOperator');
+const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
 const PROJECT = 'demo-parkqueen-parking-fence-iso';
 if (process.env.GCLOUD_PROJECT !== PROJECT) {
@@ -35,7 +38,15 @@ const request = (uid, data, claims = {}) => ({
 });
 
 let founder;
-const call = (data, { as = founder, claims = { role: 'admin' } } = {}) => adminEraseAccount.run(request(as, data, claims));
+const securityKey = makeAuthenticator();
+const activationKey = makeActivationKey();
+// As the admin screen does: an action that needs the security key answers with a challenge, and is sent
+// again with the confirmation. The rules around that are in operatorDeletionControl.integration.test.js.
+async function call(data, { as = founder, claims = { role: 'admin' } } = {}) {
+  const answer = await adminEraseAccount.run(request(as, data, claims));
+  if (!answer?.authorization) return answer;
+  return adminEraseAccount.run(request(as, { ...data, assertion: securityKey.confirm(answer.authorization) }, claims));
+}
 
 // Removed after each test: other suites on this emulator count who else is an administrator.
 const admins = [];
@@ -67,10 +78,21 @@ async function seedData(uid) {
     db.doc(`parkingSessions/${uid}`).set({ active: false }),
     db.doc(`users/${uid}/private/preferences`).set({ language: 'en' }),
     db.doc(`spots/spot_${uid}`).set({ finderId: uid, status: 'completed' }),
-    db.doc(`reports/report_${uid}`).set({ reporterId: uid, reason: 'spam' }),
+    // As filed through submitReport. Without it screenClientReport marks the report at some later moment.
+    db.doc(`reports/report_${uid}`).set({ reporterId: uid, reason: 'spam', requestHash: 'seeded' }),
     db.doc(`moderationLog/mod_${uid}`).set({ userId: uid, text: 'hello', reason: 'kept' }),
     defaultBucket(`${PROJECT}.appspot.com`).file(`avatarUploads/${uid}/a.jpg`).save('x', { resumable: false }),
   ]);
+}
+
+// Deployed triggers finish the seeded records some time later: they count the Ping on the profile and rewrite the
+// public profile from it. Resolves once both are done, after which another run changes nothing.
+async function settled(uid) {
+  await waitForTriggerBacklog(db, { timeoutMs: 60_000 });
+  await vi.waitFor(async () => {
+    expect((await db.doc(`users/${uid}`).get()).get('impactStats.pingsShared')).toBe(1);
+    expect((await db.doc(`publicProfiles/${uid}`).get()).get('title')).toBe('Newcomer');
+  }, { timeout: 30_000, interval: 100 });
 }
 
 // What is left that concerns the account, with its id written as <uid>.
@@ -100,8 +122,13 @@ const suspend = (uid, ticket = 'DEL-1') => adminSuspendUser.run(request(founder,
 
 const endHold = async (uid) => {
   const ref = db.doc(`accountErasureRequests/${uid}`);
-  const requestedAt = (await ref.get()).data().requestedAt.toMillis();
-  await ref.update({ requestedAt: Timestamp.fromMillis(requestedAt - HOLD_MS - 1000) });
+  const recorded = (await ref.get()).data();
+  await call({ action: 'notice', userId: uid, ticket: recorded.ticket, requestId: recorded.requestId, channel: 'support_conversation' });
+  const { requestedAt, notice } = (await ref.get()).data();
+  await ref.update({
+    requestedAt: Timestamp.fromMillis(requestedAt.toMillis() - HOLD_MS - 1000),
+    'notice.recordedAt': Timestamp.fromMillis(notice.recordedAt.toMillis() - HOLD_MS - 1000),
+  });
 };
 
 async function eligible(label, profile, ticket = 'DEL-1') {
@@ -167,9 +194,15 @@ describe('operator erasure', () => {
   beforeEach(async () => {
     founder = await createAdmin('founder');
     process.env.OPERATOR_DELETION_FOUNDER_UID = founder;
+    operatorHooks.trust = trustOf(activationKey);
+    process.env.OPERATOR_DELETION_ACTIVATION = activationText({ key: activationKey, founderUid: founder, authenticators: [securityKey, makeAuthenticator()] });
+    await call({ action: 'recover' });
+    await call({ action: 'open' });
   });
   afterEach(async () => {
     delete process.env.OPERATOR_DELETION_FOUNDER_UID;
+    delete process.env.OPERATOR_DELETION_ACTIVATION;
+    operatorHooks.trust = null;
     await Promise.all(admins.splice(0).map((uid) => auth.deleteUser(uid).catch(() => {})));
   });
 
@@ -359,6 +392,30 @@ describe('operator erasure', () => {
       await untouched(uid);
     });
 
+    // An edit by hand or a partial restore can leave a request that cannot be carried out. There is always a way on.
+    it.each([
+      ['does not say how ownership was verified', { method: FieldValue.delete() }],
+      ['has an unreadable state', { state: 'waitin' }],
+      ['says erasing although no erasure was accepted', { state: 'erasing' }],
+    ])('can withdraw a request that %s, and record a new one', async (_label, damage) => {
+      const uid = await eligible('damaged');
+      await db.doc(`accountErasureRequests/${uid}`).update(damage);
+      expect((await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' })).request.state).toBe('withdrawn');
+      expect((await auditEvents(uid)).filter((e) => e.action === 'user.erase.withdraw')).toEqual([expect.objectContaining({ method: damage.method ? null : 'carrier_proof' })]);
+      expect((await call({ action: 'request', userId: uid, ticket: 'DEL-2', method: 'carrier_proof' })).request).toMatchObject({ state: 'waiting', ticket: 'DEL-2' });
+      await untouched(uid);
+    });
+
+    it('cannot withdraw a request whose erasure was accepted, whatever its state was changed to', async () => {
+      const uid = await eligible('accepted');
+      expect((await acceptAndInterrupt(uid)).message).toMatch(/NOT complete/);
+      for (const state of ['erasing', 'waiting', 'waitin']) {
+        await db.doc(`accountErasureRequests/${uid}`).update({ state });
+        await expect(call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' })).rejects.toThrow(/has started/);
+      }
+      expect((await erase(uid)).deletion.status).toBe('complete');
+    });
+
     it('refuses a withdrawn request and a target that became staff', async () => {
       const uid = await eligible('withdrawn');
       await call({ action: 'withdraw', userId: uid, ticket: 'DEL-1' });
@@ -484,6 +541,62 @@ describe('operator erasure', () => {
     });
   });
 
+  // The alerts in docs/OPERATOR_ACCOUNT_DELETION.md filter on these fields. Google Cloud reads them from a line that is
+  // one JSON object.
+  it('writes one log line per call, for the alerts, without a personal detail', async () => {
+    const uid = await createAccount('logged');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let lines;
+    try {
+      await call({ action: 'halt' });
+      await call({ action: 'status', userId: uid });
+      await expect(call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' })).rejects.toThrow(/halted/);
+      lines = info.mock.calls.map(([line]) => line);
+    } finally {
+      info.mockRestore();
+    }
+    const line = (action, account, outcome, reason) => ({ event: 'operator_deletion', action, account, outcome, reason, source: deployedSource() });
+    expect(lines.map((text) => JSON.parse(text))).toEqual([
+      line('halt', null, 'done', null),
+      line('status', 'er_l***', 'done', null),
+      line('request', 'er_l***', 'challenge', null),
+      line('request', 'er_l***', 'refused', 'failed-precondition'),
+    ]);
+    expect(lines.join('')).not.toContain('\n');
+  });
+
+  it('logs what is refused before the input is read, and every challenge for the security key', async () => {
+    const uid = await createAccount('probe');
+    const other = await createAdmin('prober');
+    const admin = { role: 'admin' };
+    const old = { ...admin, auth_time: nowSeconds() - 700 };
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let lines;
+    try {
+      // One after the other: the order of the lines is part of the expectation.
+      for (const sent of [
+        { data: { action: 'erase', userId: uid } },
+        request(uid, { action: 'status', userId: uid }),
+        request(other, { action: 'status', userId: uid }, admin),
+        request(founder, { action: 'status', userId: uid }, old),
+        request(founder, { action: uid }, admin),
+        request(founder, null, admin),
+      ]) await expect(adminEraseAccount.run(sent)).rejects.toBeTruthy();
+      expect((await adminEraseAccount.run(request(founder, { action: 'open' }, admin))).authorization).toBeTruthy();
+      lines = info.mock.calls.map(([line]) => line);
+    } finally {
+      info.mockRestore();
+    }
+    const refused = (reason) => ({ event: 'operator_deletion', action: null, account: null, outcome: 'refused', reason, source: deployedSource() });
+    expect(lines.map((text) => JSON.parse(text))).toEqual([
+      refused('unauthenticated'), refused('permission-denied'), refused('permission-denied'), refused('failed-precondition'),
+      refused('invalid-argument'), refused('invalid-argument'),
+      { event: 'operator_deletion', action: 'open', account: null, outcome: 'challenge', reason: null, source: deployedSource() },
+    ]);
+    // Nothing the caller sent is repeated.
+    expect(lines.join('')).not.toContain(uid);
+  });
+
   describe('confirming a request', () => {
     it('erases only the request the operator was shown', async () => {
       const uid = await eligible('c_shown');
@@ -512,6 +625,7 @@ describe('operator erasure', () => {
       await seedData(uid);
       const bystander = await createAccount('bystander');
       await seedData(bystander);
+      await settled(bystander);
       const before = await remaining(bystander);
 
       const out = await erase(uid);

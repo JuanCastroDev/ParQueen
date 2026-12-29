@@ -100,7 +100,7 @@ function anchors() {
   return loadDeployAnchor(read(DEPLOY_ANCHOR_PATH), { provenance: loadTrustAnchor(read(TRUST_ANCHOR_PATH)) });
 }
 
-function terminal() {
+export function terminal() {
   let muted = false;
   const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
   const rl = createInterface({ input: process.stdin, output, terminal: true });
