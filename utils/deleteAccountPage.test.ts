@@ -22,6 +22,12 @@ describe('public account deletion page', () => {
     expect(page).toContain('Eliminar tu cuenta de ParQueen');
   });
 
+  it('says in both languages that nobody can delete an account from an e-mail', () => {
+    expect(page).toContain('we cannot delete an account from an e-mail');
+    expect(page).toContain('no podemos eliminar una cuenta a partir de un correo electrónico');
+    expect(page).not.toMatch(/subject|asunto/i);
+  });
+
   it('uses only the published contact address and states no retention period', () => {
     expect(new Set(page.match(/[\w.-]+@[\w-]+\.\w+/g))).toEqual(new Set(['privacy@parqueen.app']));
     expect(read('views/PrivacyPolicyView.tsx')).toContain('privacy@parqueen.app');

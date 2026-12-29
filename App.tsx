@@ -1597,10 +1597,11 @@ export default function App() {
 
       {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {user && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
+          onDelete={handleDeleteAccount}
           onOpenTerms={() => setViewWithLegalReturn(AppView.TERMS_OF_USE)}
         />
       )}

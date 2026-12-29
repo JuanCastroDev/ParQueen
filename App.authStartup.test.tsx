@@ -1144,6 +1144,29 @@ describe('account deletion after the phone code', () => {
     await act(async () => { renderer.unmount(); });
   });
 
+  it('lets someone under 18 delete from the age notice, and brings the notice back on Cancel', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    await act(async () => {
+      await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+    });
+    const dialogs = (title: string) => renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t(title) }).length;
+    const openDelete = () => act(async () => { renderer.root.findByProps({ 'data-age': 'delete' }).props.onClick(); });
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([true, false]);
+
+    await openDelete();
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([false, true]);
+    await click(renderer, t('settings.delete_cancel'));
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([true, false]);
+    expect(harness.deleteUser).not.toHaveBeenCalled();
+
+    harness.deleteUser.mockResolvedValueOnce(undefined);
+    await openDelete();
+    await click(renderer, t('settings.delete_account'));
+    expect(harness.deleteUser).toHaveBeenCalledTimes(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
   it('reports a failed push unlink, without requesting the deletion', async () => {
     const renderer = await openCodeEntry();
     harness.unlinkBeforeDeletion.mockRejectedValueOnce(new Error('offline'));
