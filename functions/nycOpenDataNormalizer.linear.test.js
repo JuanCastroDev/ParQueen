@@ -4,7 +4,7 @@ import { createRequire } from 'module';
 const { stripNYCODNoise, parseNYCOpenDataSign } = createRequire(import.meta.url)('./nycOpenDataNormalizer');
 
 // The same function as it was before its patterns were made linear.
-const ARROWS = /<-+>|-+>|<-+/g;
+const ARROWS = new RegExp(['<-+>', '-+>', '<-+'].join('|'), 'g'); // double, right, left
 const NOISE = [/\(SANITATION BROOM SYMBOL\)/gi, /\(MOON\s*&\s*STARS\s*\(SYMBOLS\)\)/gi, /MOON\s*&\s*STARS\s*\(SYMBOLS\)/gi, /W\/\s*\(MOON\/STARS SYMBOLS\)/gi,
   /\(SUPERSEDES[^)]*\)/gi, /\(SUPERSEDED BY[^)]*\)/gi, /\(DON'?T LITTER\)/gi, /\(SINGLE ARROW\)/gi, /W\/\s*SINGLE ARROW/gi];
 function before(text) {
