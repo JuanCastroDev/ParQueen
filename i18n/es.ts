@@ -928,7 +928,7 @@ const es: Record<string, string> = {
     'settings.location_settings_title': 'Ubicación',
     'settings.location_settings_back_aria': 'Volver a Configuración',
     'account.unavailable_title': "Tu cuenta no puede usar ParQueen ahora",
-    'account.unavailable_body': "Puede estar suspendida. Para ayuda, escribe a hello@parqueen.app. Aún puedes eliminar tu cuenta en Configuración.",
+    'account.unavailable_body': "Puede estar suspendida. Para ayuda, o para entrar y eliminar tu cuenta, escribe a hello@parqueen.app.",
     'account.unavailable_ok': "Entendido",
     'settings.location_settings_back_map_aria': 'Volver al mapa',
     'settings.location_access_section': 'ACCESO A UBICACIÓN',

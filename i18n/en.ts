@@ -929,7 +929,7 @@ const en: Record<string, string> = {
     'settings.location_settings_title': 'Location',
     'settings.location_settings_back_aria': 'Back to Settings',
     'account.unavailable_title': "Your account can’t use ParQueen right now",
-    'account.unavailable_body': "It may be suspended. For help, write to hello@parqueen.app. You can still delete your account in Settings.",
+    'account.unavailable_body': "It may be suspended. For help, or to sign in and delete your account, write to hello@parqueen.app.",
     'account.unavailable_ok': "OK",
     'settings.location_settings_back_map_aria': 'Back to the map',
     'settings.location_access_section': 'LOCATION ACCESS',
