@@ -143,7 +143,27 @@
     },
     {
       "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > accepts the exact predecessor receipt hash"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
       "title": "T05 deployment decision > refuses a decision for another operation or any different bound identity"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed device proof hash that is not the proof this run holds"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed device proof hash when this run holds no proof"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed predecessor receipt hash that is not the receipt in the journal"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-authority.test.mjs",
+      "title": "T05 deployment decision > refuses a signed predecessor receipt hash when this run has no receipt"
     },
     {
       "file": "scripts/ci/functions-deploy-authority.test.mjs",
@@ -434,6 +454,14 @@
       "title": "T15 Hosting baselines and the narrow route > keeps the narrow route narrow: headers only"
     },
     {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "switched-off features > are not turned on by a committed environment file"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-policy.test.mjs",
+      "title": "switched-off features > names the setting the erasure function actually reads"
+    },
+    {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "backend-deploy workflow > asks for only these permissions, pins every action by commit and holds no secret"
     },
@@ -555,7 +583,19 @@
     },
     {
       "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > counts cases that share a title, so one of the two cannot go missing"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
       "title": "Functions test evidence > fails on a missing or failed report, a skipped or absent required test, and no head"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails on a missing or malformed inventory, or one that does not cover exactly the required files"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > fails when an inventoried case is deleted or renamed although everything that ran passed"
     },
     {
       "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
@@ -564,6 +604,14 @@
     {
       "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
       "title": "Functions test evidence > passes when every report passed and every required file ran in full"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > prints an inventory that the same reports then satisfy"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-test-evidence.test.mjs",
+      "title": "Functions test evidence > uses the reviewed inventory by default, which names cases for every required file"
     },
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
@@ -580,6 +628,14 @@
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
       "title": "T05 founder authority at the runner > refuses a decision once production changed after it was bound"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
+      "title": "T05 founder authority at the runner > refuses a decision signed over another Operation A receipt than the one in the journal"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
+      "title": "T05 founder authority at the runner > refuses a decision signed over another device proof than the one presented"
     },
     {
       "file": "scripts/ci/functions-single-deploy.authority.e2e.mjs",
@@ -1007,6 +1063,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses Operation A too while the erasure setting would be deployed"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release refusals before anything is written > refuses a decision for another stage, project, commit or function list"
     },
     {
@@ -1023,6 +1083,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses a release decision signed over another predecessor receipt"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release refusals before anything is written > refuses a selector that would also reach another exported function"
     },
     {
@@ -1036,6 +1100,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release refusals before anything is written > refuses an environment that would turn operator erasure on"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release refusals before anything is written > refuses while the erasure setting is live on the function, as a variable or a secret"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
