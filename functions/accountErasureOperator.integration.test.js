@@ -16,6 +16,7 @@ const {
 } = require('./index');
 const { HOLD_MS, DAILY_ERASE_LIMIT, _operatorDeletionHooks: operatorHooks } = require('./accountErasureOperator');
 const { makeAuthenticator, makeActivationKey, trustOf, activationText } = require('./test-fixtures/syntheticOperator');
+const { waitForTriggerBacklog } = require('./waitForTriggerBacklog');
 
 const PROJECT = 'demo-parkqueen-parking-fence-iso';
 if (process.env.GCLOUD_PROJECT !== PROJECT) {
@@ -76,10 +77,21 @@ async function seedData(uid) {
     db.doc(`parkingSessions/${uid}`).set({ active: false }),
     db.doc(`users/${uid}/private/preferences`).set({ language: 'en' }),
     db.doc(`spots/spot_${uid}`).set({ finderId: uid, status: 'completed' }),
-    db.doc(`reports/report_${uid}`).set({ reporterId: uid, reason: 'spam' }),
+    // As filed through submitReport. Without it screenClientReport marks the report at some later moment.
+    db.doc(`reports/report_${uid}`).set({ reporterId: uid, reason: 'spam', requestHash: 'seeded' }),
     db.doc(`moderationLog/mod_${uid}`).set({ userId: uid, text: 'hello', reason: 'kept' }),
     defaultBucket(`${PROJECT}.appspot.com`).file(`avatarUploads/${uid}/a.jpg`).save('x', { resumable: false }),
   ]);
+}
+
+// Deployed triggers finish the seeded records some time later: they count the Ping on the profile and rewrite the
+// public profile from it. Resolves once both are done, after which another run changes nothing.
+async function settled(uid) {
+  await waitForTriggerBacklog(db, { timeoutMs: 60_000 });
+  await vi.waitFor(async () => {
+    expect((await db.doc(`users/${uid}`).get()).get('impactStats.pingsShared')).toBe(1);
+    expect((await db.doc(`publicProfiles/${uid}`).get()).get('title')).toBe('Newcomer');
+  }, { timeout: 30_000, interval: 100 });
 }
 
 // What is left that concerns the account, with its id written as <uid>.
@@ -532,6 +544,7 @@ describe('operator erasure', () => {
       await seedData(uid);
       const bystander = await createAccount('bystander');
       await seedData(bystander);
+      await settled(bystander);
       const before = await remaining(bystander);
 
       const out = await erase(uid);

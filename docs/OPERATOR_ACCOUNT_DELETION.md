@@ -118,9 +118,10 @@ the earlier source**. Order:
 1. A, B and R1 to R5 end `verified` from the earlier source. R5 creates `adminEraseAccount` in its first form, off.
 2. Decide R6 to R9 (optional): finish them, or skip them in writing. Merging this pull request closes them, because
    main then no longer holds the source they were reviewed from.
-3. Merge this pull request with its own founder evidence. It is the source evidence of E1.
+3. Merge this pull request with its own founder evidence. It is the source evidence of E1. Mirror it straight after the
+   merge, and renew it first if E1 runs after it has expired (`docs/PROVENANCE_RENEWAL.md`).
 4. `node scripts/ci/functions-deploy-plans.mjs --pr <this PR> --head <its head> --follow-up E1 --write`, in its own
-   reviewed, signed pull request.
+   reviewed, signed pull request, mirrored and renewed the same way.
 5. Run **E1** through the guard with its own signed decision. It redeploys `deleteAccount` and `adminEraseAccount`
    (both use the changed erasure code) and nothing else, after R5's receipt. The guard refuses it while either
    operator-deletion setting is present, so it stays off.
