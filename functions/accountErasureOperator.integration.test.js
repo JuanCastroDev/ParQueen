@@ -14,7 +14,8 @@ const {
   adminEraseAccount, adminSuspendUser, adminUnsuspendUser, deleteAccount,
   _suspensionConcurrencyHooks: suspensionHooks,
 } = require('./index');
-const { HOLD_MS, DAILY_ERASE_LIMIT } = require('./accountErasureOperator');
+const { HOLD_MS, DAILY_ERASE_LIMIT, _operatorDeletionHooks: operatorHooks } = require('./accountErasureOperator');
+const { makeAuthenticator, makeActivationKey, trustOf, activationText } = require('./test-fixtures/syntheticOperator');
 
 const PROJECT = 'demo-parkqueen-parking-fence-iso';
 if (process.env.GCLOUD_PROJECT !== PROJECT) {
@@ -35,7 +36,15 @@ const request = (uid, data, claims = {}) => ({
 });
 
 let founder;
-const call = (data, { as = founder, claims = { role: 'admin' } } = {}) => adminEraseAccount.run(request(as, data, claims));
+const securityKey = makeAuthenticator();
+const activationKey = makeActivationKey();
+// As the admin screen does: an action that needs the security key answers with a challenge, and is sent
+// again with the confirmation. The rules around that are in operatorDeletionControl.integration.test.js.
+async function call(data, { as = founder, claims = { role: 'admin' } } = {}) {
+  const answer = await adminEraseAccount.run(request(as, data, claims));
+  if (!answer?.authorization) return answer;
+  return adminEraseAccount.run(request(as, { ...data, assertion: securityKey.confirm(answer.authorization) }, claims));
+}
 
 // Removed after each test: other suites on this emulator count who else is an administrator.
 const admins = [];
@@ -100,8 +109,13 @@ const suspend = (uid, ticket = 'DEL-1') => adminSuspendUser.run(request(founder,
 
 const endHold = async (uid) => {
   const ref = db.doc(`accountErasureRequests/${uid}`);
-  const requestedAt = (await ref.get()).data().requestedAt.toMillis();
-  await ref.update({ requestedAt: Timestamp.fromMillis(requestedAt - HOLD_MS - 1000) });
+  const recorded = (await ref.get()).data();
+  await call({ action: 'notice', userId: uid, ticket: recorded.ticket, requestId: recorded.requestId, channel: 'support_conversation' });
+  const { requestedAt, notice } = (await ref.get()).data();
+  await ref.update({
+    requestedAt: Timestamp.fromMillis(requestedAt.toMillis() - HOLD_MS - 1000),
+    'notice.recordedAt': Timestamp.fromMillis(notice.recordedAt.toMillis() - HOLD_MS - 1000),
+  });
 };
 
 async function eligible(label, profile, ticket = 'DEL-1') {
@@ -167,9 +181,15 @@ describe('operator erasure', () => {
   beforeEach(async () => {
     founder = await createAdmin('founder');
     process.env.OPERATOR_DELETION_FOUNDER_UID = founder;
+    operatorHooks.trust = trustOf(activationKey);
+    process.env.OPERATOR_DELETION_ACTIVATION = activationText({ key: activationKey, founderUid: founder, authenticators: [securityKey, makeAuthenticator()] });
+    await call({ action: 'recover' });
+    await call({ action: 'open' });
   });
   afterEach(async () => {
     delete process.env.OPERATOR_DELETION_FOUNDER_UID;
+    delete process.env.OPERATOR_DELETION_ACTIVATION;
+    operatorHooks.trust = null;
     await Promise.all(admins.splice(0).map((uid) => auth.deleteUser(uid).catch(() => {})));
   });
 

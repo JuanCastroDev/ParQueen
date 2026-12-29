@@ -3485,7 +3485,9 @@ const adminEraseAccountHandler = createOperatorErasure({
 });
 
 // Operator-assisted erasure of ONE verified account (docs/OPERATOR_ACCOUNT_DELETION.md).
-// Refuses every call until OPERATOR_DELETION_FOUNDER_UID names the founder.
+// Refuses every call until OPERATOR_DELETION_FOUNDER_UID names the founder, and everything that leads to an
+// erasure until OPERATOR_DELETION_ACTIVATION holds a signed activation for this exact source. Neither is set
+// here: binding them is a separate reviewed activation change.
 exports.adminEraseAccount = onCall(
     {
         region: 'us-central1',
@@ -3518,14 +3520,17 @@ async function deleteAccountHandler(request) {
 
     await checkRateLimit(uid, 'deleteAccount', { limit: 3, windowSec: 86400 });
 
-    return eraseAccount(uid);
+    return eraseAccount(uid, { owner: { authTime } });
 }
 
 // The one erasure of one account. Self-service (above) calls it for the signed-in driver.
 // `operator` is set only by adminEraseAccount, which decides beforehand whether it may:
 // checkTarget(userRecord) and gate(tx) can refuse, and nothing is changed until both pass.
-// Both callers write the same fence and job, so claim release and resume behave alike.
-async function eraseAccount(uid, { operator = null } = {}) {
+// Both callers write the same fence and job, so claim release and resume behave alike. The fence also says
+// who authorized the deletion: ownerAuthorization only from the owner's own fresh sign-in (`owner`), and
+// operatorAuthorization only from an operator request. Neither is ever inferred from the other, or from
+// the fence existing (accountErasureOperator.js ownerAuthorized).
+async function eraseAccount(uid, { operator = null, owner = null } = {}) {
     const jobRef = db.doc(`accountDeletionJobs/${uid}`);
     const lifecycleRef = db.doc(`accountLifecycle/${uid}`);
     const maskedUid = uid.slice(0, 4) + '***';
@@ -3707,16 +3712,22 @@ async function eraseAccount(uid, { operator = null } = {}) {
             if (job) doneSteps = job.steps || {};
             const { status, stepsDone } = deletionStatus(job);
             // Its reads must come before this transaction's first write.
-            const accept = operator ? await operator.gate(tx, { fenced: lifeSnap.exists }) : null;
+            const accept = operator ? await operator.gate(tx, { fence: lifeSnap.exists ? lifeSnap.data() : null, job }) : null;
             const now = Timestamp.now();
             if (accept) accept();
+            const authorization = operator
+                ? { operatorAuthorization: { requestId: operator.requestId, acceptedAt: now } }
+                : { ownerAuthorization: { uid, authTime: owner.authTime, acceptedAt: now } };
             if (!lifeSnap.exists) {
                 tx.set(lifecycleRef, {
                     decision: 'delete',
                     fenceGeneration: 1,
                     fencedAt: now,
                     source: 'deleteAccount',
+                    ...authorization,
                 });
+            } else {
+                tx.update(lifecycleRef, authorization);
             }
             if (!job) {
                 tx.set(jobRef, {
@@ -3795,6 +3806,8 @@ async function eraseAccount(uid, { operator = null } = {}) {
             try {
                 // Refresh lease timestamp on each step so long-running jobs don't expire
                 await jobRef.update({ currentStep: name, leaseAt: Timestamp.now() });
+                // An operator's emergency halt stops before the next step. Never the owner's own deletion.
+                if (operator) await operator.checkpoint();
                 await fn();
                 await jobRef.update({
                     [`steps.${name}`]: 'done',
@@ -3966,6 +3979,14 @@ async function eraseAccount(uid, { operator = null } = {}) {
         // before that check), so this is ownership/lease verification only, not
         // a second full re-scan.
         await renewLockOrThrow();
+        if (operator) {
+            try {
+                await operator.checkpoint();
+            } catch (err) {
+                await jobRef.update({ state: 'failed', currentStep: null, lastError: 'authUser: stopped by the operator control' }).catch(() => {});
+                throw err;
+            }
+        }
 
         // Best-effort: bounds exposure to the current ID token's remaining
         // lifetime rather than persisting indefinitely via silent refresh, for

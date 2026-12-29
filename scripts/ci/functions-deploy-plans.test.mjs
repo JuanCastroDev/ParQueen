@@ -21,6 +21,12 @@ describe('deployment plan writer', () => {
       expect(plan.sourceEvidence).toEqual({ pr: 500, head });
     }
   });
+  it('writes a follow-up plan alone, never with the release plans', () => {
+    const files = planFiles({ pr: 501, head, followUp: 'E1' });
+    expect(files.map(f => f.path.slice(P.PLAN_DIR.length))).toEqual(['release-e1.json']);
+    expect(readPlan({ blob: () => Buffer.from(files[0].text), blobId: () => 'b'.repeat(40) }, { commit: head }, files[0].path).plan).toMatchObject({ operation: 'E1', function: 'deleteAccount,adminEraseAccount' });
+    expect(() => planFiles({ pr: 501, head, followUp: 'R5' })).toThrow(/follow-up/);
+  });
   it('refuses a short or missing head and pull request number', () => {
     expect(() => planFiles({ pr: 500, head: 'abc1234' })).toThrow(/40-character/);
     expect(() => planFiles({ pr: NaN, head })).toThrow(/pull request number/);

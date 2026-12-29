@@ -8,6 +8,8 @@ vi.mock('firebase/functions', () => ({
   httpsCallable: vi.fn(() => mockCallable),
 }));
 vi.mock('firebase/app', () => ({ getApp: vi.fn(() => ({})) }));
+const confirmWithKey = vi.fn();
+vi.mock('@simplewebauthn/browser', () => ({ startAuthentication: (options: unknown) => confirmWithKey(options), startRegistration: vi.fn() }));
 
 import { AccountErasureModal } from './AccountErasureModal';
 
@@ -30,6 +32,7 @@ const answer = (status: string, state = 'waiting', { suspended = true, holdIntac
 describe('AccountErasureModal', () => {
   beforeEach(() => {
     mockCallable.mockReset();
+    confirmWithKey.mockReset();
     act(() => { view = TestRenderer.create(<AccountErasureModal isOpen onClose={() => {}} />); });
   });
 
@@ -136,5 +139,60 @@ describe('AccountErasureModal', () => {
     await press('Check status');
     type('erasure-user', 'other9');
     expect(screen()).not.toContain('Erasure complete.');
+  });
+
+  const options = { challenge: 'c', rpId: 'localhost' };
+  it('confirms the exact action with the security key, and sends nothing more if the key is declined', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    type('erasure-method', 'carrier_proof');
+    const data = { action: 'request', userId: 'abc123', ticket: 'DEL-1', method: 'carrier_proof' };
+    mockCallable.mockResolvedValueOnce({ data: { authorization: options } }).mockResolvedValueOnce(answer('not_started'));
+    confirmWithKey.mockResolvedValueOnce({ id: 'key' });
+    await press('Record request');
+    expect(confirmWithKey).toHaveBeenCalledWith({ optionsJSON: options });
+    expect(mockCallable.mock.calls.map(([sent]) => sent)).toEqual([data, { ...data, assertion: { id: 'key' } }]);
+    expect(screen()).toContain('May be erased from');
+
+    mockCallable.mockClear();
+    mockCallable.mockResolvedValueOnce({ data: { authorization: options } });
+    confirmWithKey.mockRejectedValueOnce(new Error('The operation was not allowed.'));
+    await press('Record request');
+    expect(mockCallable).toHaveBeenCalledTimes(1);
+    expect(screen()).toContain('not allowed');
+  });
+
+  it('does not confirm for an account the form has moved away from', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    type('erasure-method', 'carrier_proof');
+    const pending = held();
+    mockCallable.mockReturnValueOnce(pending.promise);
+    let pressed: unknown;
+    act(() => { pressed = button('Record request').props.onClick(); });
+    type('erasure-user', 'other9');
+    await act(async () => { pending.resolve({ data: { authorization: options } }); await pressed; });
+    expect(confirmWithKey).not.toHaveBeenCalled();
+    expect(mockCallable).toHaveBeenCalledTimes(1);
+  });
+
+  it('halts with one press, without an account, and shows the control state', async () => {
+    mockCallable.mockResolvedValue({ data: { control: { state: 'halted', until: null }, active: false } });
+    await press('Halt now');
+    expect(mockCallable).toHaveBeenCalledWith({ action: 'halt' });
+    expect(screen()).toContain('HALTED');
+    expect(screen()).toContain('Not activated.');
+  });
+
+  it('records a notice only for the request on screen', async () => {
+    type('erasure-user', 'abc123');
+    type('erasure-ticket', 'DEL-1');
+    type('erasure-notice', 'notice_exception:no_contact_route');
+    expect(button('Record notice').props.disabled).toBe(true);
+    mockCallable.mockResolvedValue(answer('not_started'));
+    await press('Check status');
+    expect(screen()).toContain('No notice to the account holder is recorded yet.');
+    await press('Record notice');
+    expect(mockCallable).toHaveBeenLastCalledWith({ action: 'notice_exception', userId: 'abc123', ticket: 'DEL-1', requestId: 'req-1', exception: 'no_contact_route' });
   });
 });

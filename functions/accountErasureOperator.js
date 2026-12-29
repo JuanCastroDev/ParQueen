@@ -5,15 +5,19 @@
 // This module only decides WHETHER one named account may be erased. The erasure itself is the
 // self-service one (index.js eraseAccount): same steps, same order, same job record.
 //
-// Off unless OPERATOR_DELETION_FOUNDER_UID names the founder's account.
+// Off unless OPERATOR_DELETION_FOUNDER_UID names the founder's account. Recording, notifying, opening,
+// recovering and erasing also need a signed activation for this exact source, the control record, and a
+// security-key confirmation of that one action (operatorDeletionControl.js). Checking status, withdrawing,
+// closing and halting never do: stopping must always be possible.
 
 const { randomUUID } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { suspensionChangeState } = require('./suspensionAccess');
+const control = require('./operatorDeletionControl');
 
-const HOLD_DAYS = 14;
+const HOLD_DAYS = control.MIN_HOLD_DAYS;
 const HOLD_MS = HOLD_DAYS * 24 * 60 * 60 * 1000;
 const RECENT_SIGN_IN_SECONDS = 600;
 const DAILY_ERASE_LIMIT = 5;
@@ -25,9 +29,22 @@ const REQUEST_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const INPUTS = {
   status: ['userId'],
   request: ['userId', 'ticket', 'method'],
+  notice: ['userId', 'ticket', 'requestId', 'channel'],
+  notice_exception: ['userId', 'ticket', 'requestId', 'exception'],
   withdraw: ['userId', 'ticket'],
   erase: ['userId', 'ticket', 'requestId', 'confirm'],
+  // The control record. No account.
+  control: [],
+  open: [],
+  close: [],
+  halt: [],
+  recover: [],
 };
+// Confirmed on a security key, each time.
+const CONFIRMED = ['request', 'notice', 'notice_exception', 'erase', 'open', 'recover'];
+
+// In-process test hook, like suspensionAccess hooks: the enrolled activation keys.
+const hooks = { trust: null };
 
 const refuse = (code, message) => new HttpsError(code, message);
 
@@ -49,11 +66,11 @@ function parseInput(data) {
   if (typeof action !== 'string' || !Object.hasOwn(INPUTS, action)) {
     throw refuse('invalid-argument', 'Unknown action.');
   }
-  const allowed = ['action', ...INPUTS[action]];
+  const allowed = ['action', ...INPUTS[action], ...(CONFIRMED.includes(action) ? ['assertion'] : [])];
   if (Object.keys(input).some((key) => !allowed.includes(key))) {
     throw refuse('invalid-argument', 'Unexpected input.');
   }
-  if (typeof input.userId !== 'string' || !ACCOUNT_ID.test(input.userId)) {
+  if (INPUTS[action].includes('userId') && (typeof input.userId !== 'string' || !ACCOUNT_ID.test(input.userId))) {
     throw refuse('invalid-argument', 'Exactly one account ID is required.');
   }
   if (INPUTS[action].includes('ticket') && (typeof input.ticket !== 'string' || !TICKET.test(input.ticket))) {
@@ -65,7 +82,13 @@ function parseInput(data) {
   if (action === 'erase' && input.confirm !== `ERASE ${input.userId}`) {
     throw refuse('failed-precondition', 'Type ERASE followed by the account ID to confirm.');
   }
-  if (action === 'erase' && (typeof input.requestId !== 'string' || !REQUEST_ID.test(input.requestId))) {
+  if (action === 'notice' && !control.NOTICE_CHANNELS.includes(input.channel)) {
+    throw refuse('invalid-argument', 'Unknown notice channel.');
+  }
+  if (action === 'notice_exception' && !control.NOTICE_EXCEPTIONS.includes(input.exception)) {
+    throw refuse('invalid-argument', 'Unknown notice exception.');
+  }
+  if (INPUTS[action].includes('requestId') && (typeof input.requestId !== 'string' || !REQUEST_ID.test(input.requestId))) {
     throw refuse('invalid-argument', 'Check status first, then confirm the request shown.');
   }
   return input;
@@ -88,14 +111,52 @@ function requireConfirmedRequest(data, requestId) {
 }
 
 // Before anything has been erased: the request is waiting and its hold has been served.
-function requireHoldServed(data) {
+function requireHoldServed(data, { resumable = false } = {}) {
   if (data.method === 'owner_started') throw refuse('failed-precondition', 'No deletion is in progress.');
-  if (data.state !== 'waiting') throw refuse('failed-precondition', 'This request can no longer be used. Check status.');
-  const eligibleAt = millis(data.requestedAt) + HOLD_MS;
-  if (Date.now() < eligibleAt) {
-    throw refuse('failed-precondition', `The ${HOLD_DAYS}-day hold ends ${new Date(eligibleAt).toISOString()}.`);
+  if (data.state !== 'waiting' && !(resumable && data.state === 'erasing')) throw refuse('failed-precondition', 'This request can no longer be used. Check status.');
+  const eligibleAt = eligibleFrom(data);
+  if (!(Date.now() >= eligibleAt)) {
+    throw refuse('failed-precondition', `The ${holdDays(data)}-day hold ends ${new Date(eligibleAt).toISOString()}.`);
   }
 }
+
+// The hold recorded with the request, never less than the minimum.
+const holdDays = (data) => Math.max(HOLD_DAYS, Number.isSafeInteger(data.holdDays) ? data.holdDays : 0);
+const eligibleFrom = (data) => millis(data.requestedAt) + holdDays(data) * control.DAY_MS;
+
+// The account holder was told, or the approved exception was recorded, long enough ago. The time is
+// when it was recorded here; nobody can enter an earlier one.
+function requireNotice(data, procedure) {
+  const { notice } = data;
+  const allowed = notice && (notice.kind === 'sent' ? procedure.channels : notice.kind === 'exception' ? procedure.exceptions : null);
+  if (!allowed || !allowed.includes(notice.code)) {
+    throw refuse('failed-precondition', 'Tell the account holder and record the notice first, or record an approved exception.');
+  }
+  const until = millis(notice.recordedAt) + procedure.noticeDays * control.DAY_MS;
+  if (!(Date.now() >= until)) throw refuse('failed-precondition', `The notice period ends ${new Date(until).toISOString()}.`);
+}
+
+// A request recorded before the data was restored from a backup, or under another epoch, is not usable:
+// a withdrawal made since that backup would be missing.
+function requireSameEpoch(data, active) {
+  if (data.dataEpoch !== active.activation.dataEpoch) {
+    throw refuse('failed-precondition', 'This request predates a restore or a new activation epoch. Withdraw it, then record a new one.');
+  }
+}
+
+// Proof that the owner started this deletion: written with the deletion job, by the owner's own call,
+// after a sign-in no older than the self-service limit. A fence without it proves nothing about who
+// started it.
+function ownerAuthorized(uid, fence, job) {
+  const by = fence && fence.decision === 'delete' ? fence.ownerAuthorization : null;
+  const accepted = by && millis(by.acceptedAt);
+  const started = job && millis(job.startedAt);
+  if (!by || by.uid !== uid || !Number.isFinite(by.authTime) || !accepted || !started || started > accepted) return false;
+  const age = accepted / 1000 - by.authTime;
+  // The self-service call checks 600 s at entry and may run for up to 60 s more.
+  return age >= -60 && age <= RECENT_SIGN_IN_SECONDS + 60;
+}
+const operatorStarted = (fence, requestId) => fence?.decision === 'delete' && fence.operatorAuthorization?.requestId === requestId;
 
 function refs(db, uid) {
   return {
@@ -131,8 +192,9 @@ function holdIn(userSnap, moderationSnap) {
 }
 
 // A waiting request can only be carried out while the suspension it was recorded under is in place.
+// An account whose deletion had already begun is blocked by its fence instead (`fenced`).
 const holdStillApplies = (data, userSnap, moderationSnap) =>
-  data.method === 'owner_started' || holdIn(userSnap, moderationSnap) === millis(data.holdSuspendedAt);
+  data.method === 'owner_started' || data.fenced === true || holdIn(userSnap, moderationSnap) === millis(data.holdSuspendedAt);
 
 function publicRequest(data) {
   if (!data) return null;
@@ -142,11 +204,73 @@ function publicRequest(data) {
     ticket: data.ticket,
     method: data.method,
     requestedAt: millis(data.requestedAt),
-    eligibleAt: data.method === 'owner_started' ? millis(data.requestedAt) : millis(data.requestedAt) + HOLD_MS,
+    eligibleAt: data.method === 'owner_started' ? millis(data.requestedAt) : eligibleFrom(data),
+    notice: data.notice ? { kind: data.notice.kind, code: data.notice.code, recordedAt: millis(data.notice.recordedAt) } : null,
   };
 }
 
+// What the operator compares with the request before confirming. Shown, never stored or logged.
+async function identityOf(uid, userSnap) {
+  const account = await getAuth().getUser(uid).catch(() => null);
+  const digits = (account?.phoneNumber || '').replace(/\D/g, '');
+  const created = Date.parse(account?.metadata?.creationTime || '');
+  return {
+    username: (userSnap.exists && typeof userSnap.data().username === 'string' && userSnap.data().username) || null,
+    phoneEnds: digits.length >= 6 ? digits.slice(-2) : null,
+    created: Number.isFinite(created) ? new Date(created).toISOString().slice(0, 7) : null,
+  };
+}
+
+// One line per call, independent of the database: what was asked and how it ended.
+const logOutcome = (action, uid, outcome, reason) => console.info(JSON.stringify({
+  event: 'operator_deletion', action, account: uid ? `${uid.slice(0, 4)}***` : null, outcome, reason: reason || null }));
+
+function currentActivation() {
+  return control.verifyActivation({
+    text: process.env.OPERATOR_DELETION_ACTIVATION,
+    trust: hooks.trust || require('./operatorDeletionTrust.json'),
+    now: Date.now(),
+    project: process.env.GCLOUD_PROJECT,
+    founderUid: (process.env.OPERATOR_DELETION_FOUNDER_UID || '').trim(),
+    sourceSha256: control.deployedSource(),
+  });
+}
+
+// Everything besides one account's own request events: confirmations, notices, control changes.
+function auditControl(db, writer, request, event, detail) {
+  writer.set(db.doc(`adminAuditLog/operator_deletion_${randomUUID()}`), {
+    action: `operatorDeletion.${event}`, targetType: 'operatorDeletion', adminId: request.auth.uid, createdAt: Timestamp.now(), ...detail });
+}
+
 function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProgress, checkRateLimit }) {
+  // ── Control record ──
+  async function controlStatus(db) {
+    const verdict = currentActivation();
+    const current = control.readControl(await control.controlRef(db).get(), verdict.ok ? verdict : null, Date.now());
+    return { control: { state: current.state, until: current.until || null }, active: verdict.ok };
+  }
+  async function changeControl(db, request, action, active) {
+    await db.runTransaction(async (tx) => {
+      const now = Date.now(); const ref = control.controlRef(db);
+      const current = control.readControl(await tx.get(ref), active, now);
+      if (action === 'open') control.requireControl(current, 'not-halted');
+      // Closing never lifts a halt or repairs a record: only a confirmed recovery does.
+      if (action === 'close' && !['open', 'closed'].includes(current.state)) return;
+      const state = { open: 'open', close: 'closed', halt: 'halted', recover: 'closed' }[action];
+      tx.set(ref, control.controlRecord(state, { by: request.auth.uid, active, now }));
+      auditControl(db, tx, request, action, { from: current.state, to: state });
+    });
+    return controlStatus(db);
+  }
+  // Inside a transaction, or not. An error reading it is a refusal, never a pass.
+  async function assertControl(db, active, needed, read = (ref) => ref.get()) {
+    let snap;
+    try { snap = await read(control.controlRef(db)); } catch (err) {
+      throw refuse('unavailable', 'The control record could not be read, so nothing was erased. Retry.');
+    }
+    control.requireControl(control.readControl(snap, active, Date.now()), needed);
+  }
+
   async function status(db, uid) {
     const doc = refs(db, uid);
     const [snap, user, moderation] = await Promise.all([doc.request.get(), doc.user.get(), doc.moderation.get()]);
@@ -156,10 +280,12 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       // Withdrawing a request does not restore access: the operator has to see this.
       suspended: holdIn(user, moderation) !== null,
       deletion: await deletionProgress(uid),
+      identity: await identityOf(uid, user),
+      ...await controlStatus(db),
     };
   }
 
-  async function record(db, request, { userId: uid, ticket, method }) {
+  async function record(db, request, { userId: uid, ticket, method }, active) {
     if (uid === request.auth.uid) throw refuse('failed-precondition', 'You cannot erase your own account here.');
     const doc = refs(db, uid);
     let account = null;
@@ -173,6 +299,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       const [existing, job, fence, user, moderation] = await Promise.all(
         [doc.request, doc.job, doc.fence, doc.user, doc.moderation].map((ref) => tx.get(ref)),
       );
+      await assertControl(db, active, 'not-halted', (ref) => tx.get(ref));
       const open = existing.exists ? existing.data() : null;
       if (open && open.state !== 'withdrawn') {
         if (open.ticket !== ticket) {
@@ -188,10 +315,15 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
         throw refuse('failed-precondition', 'This account has already been erased.');
       }
       // A deletion its owner started with a fresh sign-in, and could not finish. The account
-      // is already unusable, so there is nothing left to hold.
-      const ownerStarted = fence.exists;
+      // is already unusable, so there is nothing left to hold. Only the owner's own recorded
+      // authorization counts. A fence without it is blocked too, but nobody is known to have
+      // asked: it needs verification, the full hold and a notice like any other request.
+      const ownerStarted = ownerAuthorized(uid, fence.exists ? fence.data() : null, job.exists ? job.data() : null);
       let held = null;
-      if (!ownerStarted) {
+      if (fence.exists && !ownerStarted && method === 'account_email' && !(user.exists && user.data().emailVerified === true)) {
+        throw refuse('failed-precondition', 'This account has no verified e-mail address. Verify by carrier proof.');
+      }
+      if (!fence.exists) {
         if (!account) throw refuse('not-found', 'No such account.');
         held = holdIn(user, moderation);
         if (!account.disabled || held === null) {
@@ -211,6 +343,10 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
         requestedAt,
         requestedBy: request.auth.uid,
         holdSuspendedAt: held === null ? null : Timestamp.fromMillis(held),
+        holdDays: active.activation.procedure.holdDays,
+        dataEpoch: active.activation.dataEpoch,
+        fenced: fence.exists,
+        notice: null,
       });
       audit(db, tx, request, 'request', uid, { ticket, method: recordedMethod, requestedAt });
     });
@@ -222,6 +358,30 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     const open = snap.exists ? snap.data() : null;
     if (!open || open.ticket !== ticket) throw refuse('not-found', 'No deletion request with this ticket.');
     return open;
+  }
+
+  // The account holder was told, or cannot be and the approved procedure allows for that.
+  async function recordNotice(db, request, input, active) {
+    const { userId: uid, ticket, requestId } = input;
+    const { procedure } = active.activation;
+    const [kind, code, allowed] = input.action === 'notice' ? ['sent', input.channel, procedure.channels] : ['exception', input.exception, procedure.exceptions];
+    if (!allowed.includes(code)) throw refuse('failed-precondition', 'The approved procedure does not allow this.');
+    const account = await getAuth().getUser(uid).catch(() => null);
+    await db.runTransaction(async (tx) => {
+      const open = await openRequest(db, tx, uid, ticket);
+      const user = await tx.get(refs(db, uid).user);
+      await assertControl(db, active, 'not-halted', (ref) => tx.get(ref));
+      requireConfirmedRequest(open, requestId);
+      if (open.state !== 'waiting' || open.method === 'owner_started') throw refuse('failed-precondition', 'This request does not need a notice.');
+      const emailVerified = user.exists && user.data().emailVerified === true;
+      if (code === 'account_email' && !emailVerified) throw refuse('failed-precondition', 'This account has no verified e-mail address.');
+      if (code === 'account_phone' && !account?.phoneNumber) throw refuse('failed-precondition', 'This account has no phone number.');
+      if (code === 'no_contact_route' && emailVerified) throw refuse('failed-precondition', 'This account has a verified e-mail address. Use it.');
+      // Recording again starts the notice period again.
+      tx.update(refs(db, uid).request, { notice: { kind, code, recordedAt: Timestamp.now(), recordedBy: request.auth.uid } });
+      auditControl(db, tx, request, input.action, { targetUserId: uid, ticket, requestId, code });
+    });
+    return status(db, uid);
   }
 
   async function withdraw(db, request, { userId: uid, ticket }) {
@@ -246,7 +406,7 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     return status(db, uid);
   }
 
-  async function erase(db, request, { userId: uid, ticket, requestId }) {
+  async function erase(db, request, { userId: uid, ticket, requestId }, active) {
     if (uid === request.auth.uid) throw refuse('failed-precondition', 'You cannot erase your own account here.');
     const doc = refs(db, uid);
     const [snap, job, fence] = await Promise.all([doc.request.get(), doc.job.get(), doc.fence.get()]);
@@ -256,9 +416,19 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     if (job.exists && job.data().state === 'completed') {
       return open.state === 'completed' ? status(db, uid) : finish(db, request, uid, open);
     }
-    // Once the fence exists the account is already being erased, and only finishing is left.
+    await assertControl(db, active, 'open');
+    // Only a deletion somebody is known to have authorized is resumed without the hold: this same
+    // request, already accepted once, or the owner's own.
+    const authorized = (fenceData, jobData, current) =>
+      operatorStarted(fenceData, current.requestId) || ownerAuthorized(uid, fenceData, jobData);
+    const eligible = (fenceData, jobData, current) => {
+      if (authorized(fenceData, jobData, current)) return;
+      requireHoldServed(current, { resumable: Boolean(fenceData) });
+      requireSameEpoch(current, active);
+      requireNotice(current, active.activation.procedure);
+    };
     const resuming = fence.exists;
-    if (!resuming) requireHoldServed(open);
+    eligible(fence.exists ? fence.data() : null, job.exists ? job.data() : null, open);
     await checkRateLimit(request.auth.uid, 'adminEraseAccount', { limit: DAILY_ERASE_LIMIT, windowSec: 86400 });
 
     // Set from the Auth record that checkTarget is given, and judged in gate after the hold.
@@ -267,6 +437,9 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
       await eraseAccount(uid, {
         operator: {
           resuming,
+          requestId,
+          // Between steps: a halt, or a control record that can no longer be verified, stops the rest.
+          checkpoint: () => assertControl(db, active, 'not-halted'),
           // Read from Auth, under the admin-role lock, just before acceptance.
           checkTarget: (account) => {
             refuseStaff(account);
@@ -274,11 +447,12 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
           },
           // Runs inside the transaction that accepts the deletion: everything that made the request
           // eligible is read again here, so none of it can change between the check and the fence.
-          gate: async (tx, { fenced }) => {
+          gate: async (tx, { fence: fenceNow, job: jobNow }) => {
             const current = await openRequest(db, tx, uid, ticket);
             requireConfirmedRequest(current, requestId);
-            if (!fenced) {
-              requireHoldServed(current);
+            await assertControl(db, active, 'open', (ref) => tx.get(ref));
+            eligible(fenceNow, jobNow, current);
+            if (!fenceNow) {
               const [user, moderation, change] = await Promise.all(
                 [tx.get(doc.user), tx.get(doc.moderation), suspensionChangeState(tx, uid)]);
               if (change === 'busy') {
@@ -331,11 +505,39 @@ function createOperatorErasure({ requireCurrentAdmin, eraseAccount, deletionProg
     await requireFounder(request, requireCurrentAdmin);
     const input = parseInput(request.data);
     const db = getFirestore();
-    if (input.action === 'status') return status(db, input.userId);
-    if (input.action === 'request') return record(db, request, input);
-    if (input.action === 'withdraw') return withdraw(db, request, input);
-    return erase(db, request, input);
+    const { assertion, ...asked } = input;
+    try {
+      const verdict = currentActivation();
+      const active = verdict.ok ? verdict : null;
+      if (CONFIRMED.includes(input.action)) {
+        if (!active) throw Object.assign(refuse('failed-precondition', 'Operator deletion is not activated.'), { reason: verdict.reason });
+        if (assertion === undefined) return await control.issueChallenge(db, { uid: request.auth.uid, input: asked, active, now: Date.now() });
+        const confirmed = await control.consumeAssertion(db, { uid: request.auth.uid, input: asked, assertion, active, now: Date.now() });
+        const batch = db.batch();
+        auditControl(db, batch, request, 'confirmed', { ...confirmed, purpose: asked.action, activationSha256: active.sha256, ...(asked.userId && { targetUserId: asked.userId, ticket: asked.ticket }) });
+        await batch.commit();
+      }
+      const result = await perform(db, request, asked, active);
+      logOutcome(asked.action, asked.userId, 'done');
+      return result;
+    } catch (err) {
+      logOutcome(asked.action, asked.userId, 'refused', err.reason || (err instanceof HttpsError ? err.code : 'internal'));
+      throw err;
+    }
   };
+
+  function perform(db, request, input, active) {
+    switch (input.action) {
+      case 'status': return status(db, input.userId);
+      case 'withdraw': return withdraw(db, request, input);
+      case 'request': return record(db, request, input, active);
+      case 'notice':
+      case 'notice_exception': return recordNotice(db, request, input, active);
+      case 'erase': return erase(db, request, input, active);
+      case 'control': return controlStatus(db);
+      default: return changeControl(db, request, input.action, active);
+    }
+  }
 }
 
-module.exports = { createOperatorErasure, HOLD_MS, DAILY_ERASE_LIMIT };
+module.exports = { createOperatorErasure, ownerAuthorized, HOLD_MS, DAILY_ERASE_LIMIT, _operatorDeletionHooks: hooks };

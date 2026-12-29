@@ -1,7 +1,7 @@
 // Functions deployment runner: Operations A and B, then release stages R1..Rn. The one entry point.
 //
-//   node scripts/ci/functions-single-deploy.mjs inspect   --operation A|B|R<n> --plan <path> --plan-pr <n> [--device-proof <file>]
-//   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B|R<n> --plan <path> --plan-pr <n> --decision <file> [--device-proof <file>]
+//   node scripts/ci/functions-single-deploy.mjs inspect   --operation A|B|R<n>|E1 --plan <path> --plan-pr <n> [--device-proof <file>]
+//   node scripts/ci/functions-single-deploy.mjs execute   --operation A|B|R<n>|E1 --plan <path> --plan-pr <n> --decision <file> [--device-proof <file>]
 //   node scripts/ci/functions-single-deploy.mjs reconcile --attempt <id> [--process-gone]
 //   node scripts/ci/functions-single-deploy.mjs dispose   --attempt <id> [--disposition <file>]
 //   node scripts/ci/functions-single-deploy.mjs status
