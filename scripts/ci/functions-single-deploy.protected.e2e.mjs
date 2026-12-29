@@ -167,8 +167,9 @@ describe('the runner on the shared journal', () => {
     return { cloud, deps, cli };
   }
   async function execute(s) {
-    const { expected } = await R.inspect(input(), s.deps);
-    return R.execute({ ...input(), decision: signDecision(expected, key, { now: t0 }).text }, s.deps);
+    const one = input();
+    const { expected } = await R.inspect(one, s.deps);
+    return R.execute({ ...one, decision: signDecision(expected, key, { now: t0 }).text }, s.deps);
   }
   it('publishes the whole attempt, with the build tied to the serving image', async () => {
     const url = remote(); const s = run(url);
@@ -193,9 +194,10 @@ describe('the runner on the shared journal', () => {
   });
   it('does not launch when the launch record cannot be published', async () => {
     const url = remote(); const s = run(url);
-    const { expected } = await R.inspect(input(), s.deps);
+    const one = input();
+    const { expected } = await R.inspect(one, s.deps);
     url.refuse = 'launch';
-    await expect(R.execute({ ...input(), decision: signDecision(expected, key, { now: t0 }).text }, s.deps)).rejects.toThrow('journal-push');
+    await expect(R.execute({ ...one, decision: signDecision(expected, key, { now: t0 }).text }, s.deps)).rejects.toThrow('journal-push');
     expect(s.cli.calls).toEqual([]);
     expect(s.cloud.state.mutations).toBe(0);
     expect(machine(url).attempts().map(a => a.status)).toEqual(['not-applied']);

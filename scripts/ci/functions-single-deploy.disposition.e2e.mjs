@@ -76,12 +76,14 @@ describe('FD-G2: abandoning an attempt that can never be resolved', () => {
     expect(R.status(s.deps).blocking).toEqual([attemptId]);
     expect(s.launch.calls.length).toBe(0);
     expect(s.cloud.state.mutations).toBe(0);
-    const inspected = await R.inspect(inputA(), s.deps);
+    // One device proof for the run: the decision is signed over it.
+    const input = inputA();
+    const inspected = await R.inspect(input, s.deps);
     expect(inspected.blocking).toEqual([`${attemptId} abandoned`]);
     const unnamed = signDecision(inspected.expected, key, { now: t }).text;
-    expect(await refusal(R.execute({ ...inputA(), decision: unnamed }, s.deps))).toBe('journal-unresolved');
+    expect(await refusal(R.execute({ ...input, decision: unnamed }, s.deps))).toBe('journal-unresolved');
     const named = signDecision(inspected.expected, key, { now: t, resolves: [attemptId] }).text;
-    expect((await R.execute({ ...inputA(), decision: named }, s.deps)).status).toBe('verified');
+    expect((await R.execute({ ...input, decision: named }, s.deps)).status).toBe('verified');
     expect(R.status(s.deps).blocking).toEqual([]);
     expect(statusOf(s, attemptId)).toBe('abandoned');
   });
@@ -184,8 +186,9 @@ describe('FD-G2: abandoning an attempt that can never be resolved', () => {
     expect(await refusal(apply(s, attemptId, forged))).toBe('authority-binding');
 
     const done = setup();
-    const inspected = await R.inspect(inputA(), done.deps);
-    const out = await R.execute({ ...inputA(), decision: signDecision(inspected.expected, key, { now: t }).text }, done.deps);
+    const input = inputA();
+    const inspected = await R.inspect(input, done.deps);
+    const out = await R.execute({ ...input, decision: signDecision(inspected.expected, key, { now: t }).text }, done.deps);
     expect(journalOf(done).records(out.attemptId)[0].runner).toEqual(SIM_RUNNER);
   });
 
