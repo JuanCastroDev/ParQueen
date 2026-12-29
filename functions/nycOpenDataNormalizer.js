@@ -414,7 +414,15 @@ const _NYCOD_NOISE = [
   /\(SINGLE ARROW\)/gi,
   /W\/\s*SINGLE ARROW/gi,
 ];
-const _NYCOD_ARROWS = /<-+>|-+>|<-+/g;
+// `<->`, `<--` or `-->`. A run of dashes is tried only from its start, so a long one cannot stall the parser.
+const _NYCOD_ARROWS = /<-+>?|(?<!-)-+>/g;
+
+/** Takes a pattern that ends in ")" out of the text. Text after the last ")" cannot match, so it is not searched. */
+function takeClosed(text, re) {
+  const end = text.lastIndexOf(')') + 1;
+  const head = text.slice(0, end);
+  return { hits: head.match(re), out: head.replace(re, ' ') + text.slice(end) };
+}
 
 /** Splits a sign into schedule text and the non-schedule metadata removed from it. */
 function stripNYCODNoise(text) {
@@ -424,17 +432,16 @@ function stripNYCODNoise(text) {
   if (arrows) provenance.arrows = arrows.map(a => a.trim());
   if (/W\/\s*SINGLE ARROW/i.test(out)) provenance.arrows.push('W/SINGLE ARROW');
   for (const re of _NYCOD_NOISE) {
-    const hits = out.match(re);
-    if (hits) provenance.notes.push(...hits.map(h => h.trim()));
-    out = out.replace(re, ' ');
+    const taken = re.source.endsWith('\\)') ? takeClosed(out, re) : { hits: out.match(re), out: out.replace(re, ' ') };
+    for (const hit of taken.hits || []) provenance.notes.push(hit.trim());
+    out = taken.out;
   }
   out = out.replace(_NYCOD_ARROWS, ' ');
   // Any remaining parenthetical is unrecognised: keep it as provenance, and the
   // caller treats its presence as a reason to be careful rather than to guess.
-  const leftovers = out.match(/\([^)]*\)/g);
-  if (leftovers) provenance.notes.push(...leftovers.map(h => h.trim()));
-  out = out.replace(/\([^)]*\)/g, ' ');
-  return { text: out.replace(/\s+/g, ' ').trim(), provenance, unknownParens: !!leftovers };
+  const { hits: leftovers, out: rest } = takeClosed(out, /\([^)]*\)/g);
+  for (const hit of leftovers || []) provenance.notes.push(hit.trim());
+  return { text: rest.replace(/\s+/g, ' ').trim(), provenance, unknownParens: !!leftovers };
 }
 
 /** "8:30AM" / "9:30" / "MIDNIGHT" / "NOON" → minutes since midnight, or null. */
