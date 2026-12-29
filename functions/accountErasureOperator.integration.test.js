@@ -516,6 +516,29 @@ describe('operator erasure', () => {
     });
   });
 
+  // The alert in docs/OPERATOR_ACCOUNT_DELETION.md filters on these fields. Google Cloud reads them from a line that is
+  // one JSON object.
+  it('writes one log line per action, for the alert, without a personal detail', async () => {
+    const uid = await createAccount('logged');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let lines;
+    try {
+      await call({ action: 'halt' });
+      await call({ action: 'status', userId: uid });
+      await expect(call({ action: 'request', userId: uid, ticket: 'DEL-1', method: 'carrier_proof' })).rejects.toThrow(/halted/);
+      lines = info.mock.calls.map(([line]) => line);
+    } finally {
+      info.mockRestore();
+    }
+    const line = (action, account, outcome, reason) => ({ event: 'operator_deletion', action, account, outcome, reason });
+    expect(lines.map((text) => JSON.parse(text))).toEqual([
+      line('halt', null, 'done', null),
+      line('status', 'er_l***', 'done', null),
+      line('request', 'er_l***', 'refused', 'failed-precondition'),
+    ]);
+    expect(lines.join('')).not.toContain('\n');
+  });
+
   describe('confirming a request', () => {
     it('erases only the request the operator was shown', async () => {
       const uid = await eligible('c_shown');

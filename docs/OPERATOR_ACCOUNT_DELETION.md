@@ -142,8 +142,14 @@ the feature on needs all of:
 5. A reviewed, provenance-signed change that adds that public key, binds the two settings to this one function as
    secrets pinned to one version, and teaches the guard to accept exactly those. **This does not exist yet.** It is
    written after E1, because the activation names the digest of the source it is deployed with.
-6. The rehearsal below, completed and signed off.
-7. The founder's explicit authorization, then the signed activation:
+6. The alert: Google Cloud **Logs Explorer**, paste, **Create alert**, the founder's own e-mail. It then reports
+   everything done with the founder's sign-in, refused calls too, but not mere looking:
+   ```
+   jsonPayload.event="operator_deletion"
+   NOT jsonPayload.action=("status" OR "control")
+   ```
+7. The rehearsal below, completed and signed off.
+8. The founder's explicit authorization, then the signed activation:
    `... source <commit>` for the digest, `... check <payload> <commit>`, `... sign <payload> <commit> <output>`.
 
 **Turning it off:** Halt now; then remove the settings by a reviewed deployment. Revoking the key in the trust file, or
@@ -185,7 +191,7 @@ person's account. Record date, time, person, screenshots and audit entries for e
 5. Same day: open, try to erase S1. Refused: hold, with the date. Same on the day before the hold ends.
 6. S2: record, notify, withdraw, unsuspend. Its request must no longer be usable, and the account must work.
 7. S3: start self-service deletion and interrupt it. Record it here: the method must read *owner started*.
-8. Press Halt now. Every erase is refused; status and withdraw work. Recover: closed, not open.
+8. Press Halt now. The alert reaches the founder. Every erase is refused; status and withdraw work. Recover: closed, not open.
 9. **After the full hold:** open, erase S1, and halt while it runs. The answer must say NOT complete. Recover, open,
    erase again: complete. Compare what remains with step 1.
 10. Leave the window open for an hour: it must read closed.
