@@ -1,0 +1,4 @@
+/* Spanish permission texts. English is in Info.plist. */
+"NSCameraUsageDescription" = "ParQueen usa la cámara cuando fotografías una señal de estacionamiento o tu foto de perfil.";
+"NSLocationWhenInUseUsageDescription" = "ParQueen usa tu ubicación mientras la app está abierta para mostrar Pings cercanos, marcar un lugar que compartes y mostrar información de la calle.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "ParQueen usa tu ubicación mientras la app está abierta para mostrar Pings cercanos, marcar un lugar que compartes y mostrar información de la calle.";
