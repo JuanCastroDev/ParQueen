@@ -79,6 +79,7 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
+    "@grpc/grpc-js": "^1.13.6",
     "postcss": "^8.5.28",
     "undici": "^6.29.2"
   },
