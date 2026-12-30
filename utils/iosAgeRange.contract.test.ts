@@ -15,20 +15,27 @@ describe('iOS Declared Age Range wiring', () => {
     expect(read('ios/App/App/ParQueenBridgeViewController.swift')).toContain('registerPluginInstance(AgeRangePlugin())');
     const jsName = /jsName = "(\w+)"/.exec(plugin)?.[1];
     expect(read('utils/ageRange.ts')).toContain(`registerPlugin<AgeRangePlugin>('${jsName}')`);
-    expect(plugin).toContain('CAPPluginMethod(name: "request"');
+    for (const name of ['check', 'request']) {
+      expect(plugin).toContain(`CAPPluginMethod(name: "${name}", returnType: CAPPluginReturnPromise)`);
+      expect(plugin).toContain(`@objc func ${name}(_ call: CAPPluginCall)`);
+    }
   });
 
-  // California Civil Code 1798.501(e): nobody may ask where no law requires it. Apple knows where one does.
-  it('asks with the one gate, 18, and only where Apple says that a law asks for it', () => {
+  // California Civil Code 1798.501(e) restricts requests that no law requires. The app follows Apple's indication.
+  it('asks with the one gate, 18, and only when Apple indicates that such requirements may apply', () => {
+    const request = plugin.slice(plugin.indexOf('@objc func request('));
     const steps = ['guard #available(iOS 26.2, *) else', 'guard try await AgeRangeService.shared.isEligibleForAgeFeatures else {',
       'call.resolve(["notRequired": true])', 'return', 'requestAgeRange(ageGates: 18, in: viewController)'];
     let at = -1;
     for (const step of steps) {
-      const next = plugin.indexOf(step, at + 1);
+      const next = request.indexOf(step, at + 1);
       expect(next, step).toBeGreaterThan(at);
       at = next;
     }
-    expect(plugin.match(/#available/g)).toHaveLength(1);
+    // The check alone never asks for the range.
+    expect(plugin.slice(0, plugin.indexOf('@objc func request('))).not.toContain('requestAgeRange(');
+    expect(plugin.match(/#available\(iOS 26\.2, \*\)/g)).toHaveLength(2);
+    expect(plugin.match(/#available/g)).toHaveLength(2);
     expect(plugin.match(/requestAgeRange\(/g)).toHaveLength(1);
     // These cases exist only since iOS 27 and do not compile with the Xcode 26 that GitHub uses.
     expect(plugin).not.toMatch(/invalidAccount|declinedOnboarding|\.network/);
