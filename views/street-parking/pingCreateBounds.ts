@@ -1,4 +1,5 @@
 import { doc, getDocFromServer, runTransaction, Timestamp } from 'firebase/firestore';
+import { auth } from '../../firebase';
 import { PING_LIVE_TTL_MS } from '../../utils/pingLifecycle';
 
 /** Locked product cap: reportedAt may be at most 12 hours ahead of trusted time. */
@@ -49,7 +50,53 @@ export function isPingLifetimeWithinBounds(
     return true;
 }
 
-export type PingCreateRejectReason = 'horizon' | 'ttl' | 'rate' | 'origin';
+/**
+ * The five boroughs with their water, as [longitude, latitude]: NYC Open Data wh2p-dxnf, reduced to corners that
+ * leave the official line by no more than 250 m.
+ */
+const CITY_OUTLINE: ReadonlyArray<readonly [number, number]> = [
+    [-74.0521, 40.5075], [-73.9499, 40.5255], [-73.8866, 40.4898], [-73.8768, 40.5012], [-73.8257, 40.5231], [-73.7688, 40.5338],
+    [-73.7581, 40.5555], [-73.7552, 40.5856], [-73.7478, 40.5915], [-73.7374, 40.5931], [-73.7384, 40.6031], [-73.7458, 40.612],
+    [-73.76, 40.6113], [-73.7667, 40.615], [-73.7688, 40.6243], [-73.7433, 40.638], [-73.74, 40.6351], [-73.7414, 40.6469],
+    [-73.7252, 40.652], [-73.7303, 40.7222], [-73.7077, 40.7278], [-73.7, 40.7393], [-73.7016, 40.7525], [-73.7508, 40.7829],
+    [-73.779, 40.8117], [-73.7751, 40.8309], [-73.7452, 40.8715], [-73.7977, 40.8846], [-73.8384, 40.8941], [-73.8414, 40.9042],
+    [-73.8535, 40.9075], [-73.8511, 40.9104], [-73.8595, 40.9005], [-73.9183, 40.9177], [-73.9633, 40.8271], [-74.014, 40.7569],
+    [-74.0262, 40.6998], [-74.0558, 40.6519], [-74.0868, 40.6516], [-74.1431, 40.642], [-74.1856, 40.646], [-74.2022, 40.6309],
+    [-74.2038, 40.606], [-74.1995, 40.5975], [-74.2072, 40.5879], [-74.2153, 40.5602], [-74.2184, 40.557], [-74.2317, 40.5585],
+    [-74.2474, 40.5492], [-74.2506, 40.5419], [-74.2461, 40.521], [-74.2585, 40.5081], [-74.2587, 40.497], [-74.2533, 40.4874],
+    [-74.2281, 40.4774],
+];
+/** Covers the reduced outline and an ordinary GPS error at the city line. */
+const CITY_MARGIN_M = 250;
+
+/**
+ * For now the app offers Pings in New York City only: a product limit of the app, not a security rule. Some other cities forbid helping anybody to reserve a street space, also for
+ * free, so a new city is a decision, not a default.
+ */
+export function isInLaunchArea(lat: unknown, lng: unknown): boolean {
+    if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    let inside = false;
+    let nearest = Infinity;
+    CITY_OUTLINE.forEach(([aLng, aLat], i) => {
+        const [bLng, bLat] = CITY_OUTLINE[(i + 1) % CITY_OUTLINE.length];
+        if ((aLat > lat) !== (bLat > lat) && lng < aLng + (lat - aLat) * (bLng - aLng) / (bLat - aLat)) inside = !inside;
+        // Metres from the point to both ends of this side; flat is exact enough across one city.
+        const [ax, ay, bx, by] = [(aLng - lng) * 84_400, (aLat - lat) * 111_320, (bLng - lng) * 84_400, (bLat - lat) * 111_320];
+        const along = Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)));
+        nearest = Math.min(nearest, Math.hypot(ax + along * (bx - ax), ay + along * (by - ay)));
+    });
+    return inside || nearest <= CITY_MARGIN_M;
+}
+
+/**
+ * US numbers 555-0100 to 555-0199 are set aside for fiction, so no real driver can have one. The app stores' reviewers
+ * sign in with such a number and are seldom in New York, so they may share a Ping where they are. The review notes say so.
+ */
+export function isFictionalNumber(phone: unknown): boolean {
+    return typeof phone === 'string' && /^\+1[2-9]\d{2}55501\d{2}$/.test(phone);
+}
+
+export type PingCreateRejectReason = 'horizon' | 'ttl' | 'rate' | 'origin' | 'area';
 
 /** Deny, do not clamp. minutesLeft is set for a rolling-hour rate denial. */
 export class PingCreateRejected extends Error {
@@ -105,6 +152,9 @@ export interface CommitPingCreateParams {
  * this helper only builds the same-commit shape they require.
  */
 export async function commitPingCreate(db: any, params: CommitPingCreateParams): Promise<void> {
+    if (!isInLaunchArea(params.data.lat, params.data.lng) && !isFictionalNumber(auth?.currentUser?.phoneNumber)) {
+        throw new PingCreateRejected('area');
+    }
     const reportedAt = params.data.reportedAt as { toMillis?: () => number } | undefined;
     const expiresAt = params.data.expiresAt as { toMillis?: () => number } | undefined;
     const reportedAtMs = reportedAt?.toMillis?.();

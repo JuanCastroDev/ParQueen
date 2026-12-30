@@ -21,12 +21,13 @@ import { MapActivityStatus } from './street-parking/MapActivityStatus';
 import { combineHiddenUserIds } from '../utils/hiddenUsers';
 import { countDiscoverable, isPingDiscoverable, pingRelation } from '../utils/pingDiscovery';
 import { getMapboxToken } from '../utils/browserCredentials';
+import { storableAddress } from '../utils/storableAddress';
 import { t, useLang } from '../i18n';
 import { ONBOARDING_V2_ENABLED } from '../utils/onboardingFlags';
 import { markVehicleHintShown, readPingsShared, shouldOfferVehicleHint } from '../utils/vehicleHint';
 import { VehicleIcon } from '../utils/vehicleIcon';
 import { getTitleForCrowns } from '../utils/crowns';
-import { createUserLocationGeohashPersister } from '../utils/userLocationGeohash';
+import { createUserLocationGeohashPersister, forgetStoredGeohash } from '../utils/userLocationGeohash';
 import { checkLocationPermission, getCurrentPosition, isGeolocationAvailable, LocationPositionError, watchPosition, type LocationWatchHandle } from '../utils/geolocation';
 import {
     arrivalFixFromPosition,
@@ -61,13 +62,6 @@ function protocol2LocationRequest(lat: number, lng: number, accuracyMeters: numb
 }
 
 
-const reverseGeocode = async (lng: number, lat: number): Promise<string> => {
-    try {
-        const res = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?types=address&limit=1&access_token=${getMapboxToken()}`);
-        const json = await res.json();
-        return json.features?.[0]?.place_name?.split(',')[0] || '';
-    } catch { return ''; }
-};
 import { MapItem, MapViewProps } from './street-parking/types';
 import { SpotModal } from './street-parking/SpotModal';
 import { useSearch } from './street-parking/useSearch';
@@ -248,14 +242,26 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const userRef = useRef(user);
     useEffect(() => { userRef.current = user; }, [user]);
-    const userLocationGeohashPersisterRef = useRef(createUserLocationGeohashPersister(
-        async (uid, geohash) => {
-            await setDoc(doc(db, 'userLocations', uid), {
-                lastGeohash: geohash,
-                lastGeohashUpdatedAt: serverTimestamp(),
-            }, { merge: true });
-        },
-    ));
+    const writeStoredGeohash = async (uid: string, geohash: string) => {
+        await setDoc(doc(db, 'userLocations', uid), {
+            lastGeohash: geohash,
+            lastGeohashUpdatedAt: serverTimestamp(),
+        }, { merge: true });
+    };
+    const userLocationGeohashPersisterRef = useRef(createUserLocationGeohashPersister(writeStoredGeohash));
+    // Location turned off: the place kept for nearby alerts goes too.
+    useEffect(() => {
+        if (allowLocationTracking || !user?.id || auth.currentUser?.uid !== user.id) return;
+        let stillOff = true;
+        userLocationGeohashPersisterRef.current.reset();
+        void forgetStoredGeohash(
+            user.id,
+            async uid => (await getDoc(doc(db, 'userLocations', uid))).data()?.lastGeohash,
+            // Turned on again in the meantime: the new position stays.
+            async (uid, geohash) => { if (stillOff) await writeStoredGeohash(uid, geohash); },
+        ).catch(e => console.warn('Failed to clear lastGeohash:', (e as any)?.code ?? 'unknown'));
+        return () => { stillOff = false; };
+    }, [allowLocationTracking, user?.id]);
     // Tracks last GPS accuracy reading from watchPosition — used at saveMySpot time
     const lastGpsAccuracyRef = useRef<number | null>(null);
     const lastGpsSampleRef = useRef<LocationSample | null>(null);
@@ -1100,7 +1106,7 @@ export const MapView: React.FC<MapViewProps> = ({
         setShowPostSaveOffer(true);
 
         const [addressResult, curbResult] = await Promise.allSettled([
-            reverseGeocode(lng, lat),
+            storableAddress(lng, lat),
             requestCanonicalCurb(lat, lng),
         ]);
         const response = curbResult.status === 'fulfilled'
@@ -2093,6 +2099,8 @@ export const MapView: React.FC<MapViewProps> = ({
                     setMyCarDepartureError(t('my_car.ping_limit_reached', { minutes: e.minutesLeft ?? 1 }));
                 } else if (e instanceof PingCreateRejected && e.reason === 'horizon') {
                     setMyCarDepartureError(t('ping_errors.horizon'));
+                } else if (e instanceof PingCreateRejected && e.reason === 'area') {
+                    setMyCarDepartureError(t('ping_errors.area'));
                 } else {
                     setMyCarDepartureError(t('my_car.share_error'));
                 }
@@ -2182,6 +2190,8 @@ export const MapView: React.FC<MapViewProps> = ({
                 setPingError(t('ping_errors.rate_limit', { min: error.minutesLeft ?? 1 }));
             } else if (error instanceof PingCreateRejected && error.reason === 'horizon') {
                 setPingError(t('ping_errors.horizon'));
+            } else if (error instanceof PingCreateRejected && error.reason === 'area') {
+                setPingError(t('ping_errors.area'));
             } else {
                 setPingError(t('ping_errors.save_failed'));
             }
@@ -2208,7 +2218,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt,
                     geohash: geofire.geohashForLocation([selectedItem.lat, selectedItem.lng]),
-                    address: await reverseGeocode(selectedItem.lng, selectedItem.lat),
+                    address: await storableAddress(selectedItem.lng, selectedItem.lat),
                 };
                 await commitPingCreate(db, {
                     uid: user.id,
@@ -2260,7 +2270,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt,
                     geohash: geofire.geohashForLocation([pingLocation[1], pingLocation[0]]),
-                    address: await reverseGeocode(pingLocation[0], pingLocation[1]),
+                    address: await storableAddress(pingLocation[0], pingLocation[1]),
                 };
                 try {
                     const newSpotRef = doc(collection(db, "spots"));
@@ -2296,7 +2306,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             reportedAt,
                             expiresAt,
                             geohash,
-                            address: await reverseGeocode(location[0], location[1]),
+                            address: await storableAddress(location[0], location[1]),
                         };
                         try {
                             const newSpotRef = doc(collection(db, "spots"));

@@ -78,6 +78,9 @@ export function departurePingDenialCopy(error: unknown): { title: string; messag
     if (error instanceof PingCreateRejected && error.reason === 'horizon') {
         return { title, message: t('ping_errors.horizon') };
     }
+    if (error instanceof PingCreateRejected && error.reason === 'area') {
+        return { title, message: t('ping_errors.area') };
+    }
     return { title, message: t('ping_errors.save_failed') };
 }
 

@@ -180,6 +180,12 @@ describe('StreetIntelligenceCard — date-bounded suspension fetch', () => {
         localStorage.removeItem(SAVED_SPOT_KEY);
     });
 
+    it('credits OpenStreetMap where its data found the block', async () => {
+        const { renderer } = await renderCard();
+        const credit = renderer.root.findAll(node => node.type === 'a' && node.props.href === 'https://www.openstreetmap.org/copyright');
+        expect(credit).toHaveLength(1);
+    });
+
     it('R5 legacy metadata never establishes complete parking coverage', async () => {
         const { renderer } = await renderCard();
         expect(renderedText(renderer)).not.toContain('Safe Until');

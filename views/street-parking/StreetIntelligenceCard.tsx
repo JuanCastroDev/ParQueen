@@ -613,7 +613,10 @@ export const StreetIntelligenceCard = ({
       {cleaningDetails}
       {timeLimitDetails}
       {meterDetails}
-      <p className="pq-mycar-intel-reason">{t(ruleEvidenceLabelKey(presentation.sources))} {t('street_intel.coverage_disclosure')}</p>
+      <p className="pq-mycar-intel-reason">{t(ruleEvidenceLabelKey(presentation.sources))} {t('street_intel.coverage_disclosure')}{' '}
+        {/* The block and its side are found with OpenStreetMap data, which must be credited where it is used. */}
+        <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
+      </p>
 
       {debugBlock}
     </div>

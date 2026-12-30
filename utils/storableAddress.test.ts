@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { storableAddress } from './storableAddress';
+
+vi.mock('./browserCredentials', () => ({ getMapboxToken: () => 'pk.test' }));
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const answer = (body: unknown, ok = true) => {
+  const fetch = vi.fn().mockResolvedValue({ ok, json: async () => body });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+};
+
+describe('an address that is stored', () => {
+  it('is asked for with the lookup Mapbox allows storing', async () => {
+    const fetch = answer({ features: [{ properties: { name: '120 East 13th Street' } }] });
+    expect(await storableAddress(-73.99, 40.73)).toBe('120 East 13th Street');
+    const url = new URL(fetch.mock.calls[0][0]);
+    expect(url.pathname).toBe('/search/geocode/v6/reverse');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      longitude: '-73.99', latitude: '40.73', types: 'address', limit: '1', permanent: 'true', access_token: 'pk.test',
+    });
+  });
+
+  it('is empty when Mapbox refuses, knows no address or cannot be reached', async () => {
+    answer({ message: 'no card on file' }, false);
+    expect(await storableAddress(0, 0)).toBe('');
+    answer({ features: [] });
+    expect(await storableAddress(0, 0)).toBe('');
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
+    expect(await storableAddress(0, 0)).toBe('');
+  });
+
+  it('is what every Ping and the saved car use', () => {
+    const view = readFileSync(resolve(__dirname, '../views/StreetParkingView.tsx'), 'utf8');
+    expect(view.match(/address: await storableAddress\(/g)).toHaveLength(3);
+    expect(view).not.toMatch(/address: await (?!storableAddress\()/);
+  });
+});
