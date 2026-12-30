@@ -128,7 +128,7 @@ import { LogoutSheet } from './components/LogoutSheet';
 import { AgeNotice } from './components/AgeNotice';
 import { confirmAge, hasConfirmedAge } from './utils/ageConfirmation';
 import { AgeRefusal } from './components/AgeRefusal';
-import { isRefusedByAgeRange } from './utils/ageRange';
+import { useAgeRangeGate } from './hooks/useAgeRangeGate';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
@@ -1034,15 +1034,7 @@ export default function App() {
   // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
   const [logoutAsked, setLogoutAsked] = useState(false);
   const [, setAgeAnswered] = useState(false); // re-renders once the 18+ answer is stored
-  const [ageRefused, setAgeRefused] = useState(false);
-  const ageRangeAskedRef = useRef(false);
-  // Once per start, over the first screen (iPhone only). Nothing waits for the answer, so one that never comes
-  // locks nobody out. A refusal lasts until the app is started again.
-  useEffect(() => {
-    if (loading || ageRangeAskedRef.current) return;
-    ageRangeAskedRef.current = true;
-    void isRefusedByAgeRange().then(setAgeRefused);
-  }, [loading]);
+  const ageGate = useAgeRangeGate(!loading);
   const confirmLogout = async () => {
     await logoutUser();
     await forgetAllReminders();
@@ -1583,7 +1575,7 @@ export default function App() {
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
             {/* Unmounted, not covered: phone sign-in must not go on behind a refusal. */}
-            {ageRefused ? null : renderView()}
+            {ageGate === 'open' ? renderView() : ageGate === 'checking' && <LoadingScreen />}
           </Suspense>
         </ErrorBoundary>
       </main>
@@ -1594,7 +1586,7 @@ export default function App() {
       )}
 
       {/* A new message is already visible while Messages is open (D-05). */}
-      {pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
+      {ageGate === 'open' && pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
         <ForegroundNotificationToast
           title={pushToast.title}
           body={pushToast.body}
@@ -1608,13 +1600,13 @@ export default function App() {
         />
       )}
 
-      {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
+      {ageGate === 'open' && accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {ageRefused && deletePhase === 'idle' && (
+      {ageGate === 'refused' && deletePhase === 'idle' && (
         <AgeRefusal signedIn={!!user} onLogout={handleLogout} onDelete={handleDeleteAccount} />
       )}
 
-      {!ageRefused && user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {ageGate === 'open' && user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
@@ -1631,7 +1623,7 @@ export default function App() {
         </div>
       )}
 
-      {!ageRefused && logoutAsked && currentView === AppView.SETTINGS && (
+      {ageGate === 'open' && logoutAsked && currentView === AppView.SETTINGS && (
         <LogoutSheet
           userId={user?.id ?? null}
           claim={myClaim.claim}
