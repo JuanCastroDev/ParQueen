@@ -59,7 +59,7 @@ import { openJournal, NEEDS_DECISION } from './functions-deploy-journal.mjs';
 import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
 import { gcsStore, mailbox } from './functions-deploy-journal-gcs.mjs';
 import { verifyDecision, verifyDeviceProof, verifyDisposition, decisionTemplate, dispositionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
-import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
+import { liveAdapters, cliGet, federatedGet, envDigest, foreignSecretKeys, CLI_ENV } from './functions-deploy-live.mjs';
 import { loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX } from './provenance-evidence.mjs';
 import { loadWithdrawals, mergeProblems, readHistory, recoveryProblems, verifyHistory, MIRROR_TAG_PREFIX, RENEWAL_REF_PREFIX, WITHDRAWALS_PATH } from './provenance-renewal.mjs';
 import { assertNoRollback, coverWorkspace, evidenceSet, mirrorRuleProblems, readMirrorRules, trustFileProblems, workspaceChanges } from './functions-deploy-evidence.mjs';
@@ -180,6 +180,7 @@ export function liveRuntimeProblems(op, row) {
   for (const [k, v] of Object.entries(P.CLI_DEFAULTS)) if (r[k] !== v) p.push(`${op.function}.${k} ${r[k]} is not the CLI default ${v}: a deploy would change it`);
   const keys = r.secrets.map(s => s.split('=')[0]);
   for (const k of keys) if (!op.secretsRemovable.includes(k)) p.push(`${op.function} has secret ${k} the policy does not remove`);
+  for (const k of foreignSecretKeys(row)) p.push(`${op.function} secret ${k} is in another project`);
   if (r.secretVolumes) p.push(`${op.function} has secret volumes`);
   if (!row.callable) p.push(`${op.function} is not a callable`);
   return p;
@@ -726,7 +727,7 @@ async function assessStage(op, deps, { journal, before, predecessorReceipt, flee
     // after-check fail: the hash is then not the predicted one).
     const declared = discovered.find(d => d.id === want.name).options.secretEnvironmentVariables;
     const secretVersions = Object.fromEntries((Array.isArray(declared) ? declared : []).map(({ key }) => {
-      const m = /^[^=]+=(.+)@([^@]+)$/.exec(row?.runtime.secrets.find(s => s.startsWith(`${key}=`)) || '');
+      const m = /^[^=]+=[^/]+\/(.+)@([^@]+)$/.exec(row?.runtime.secrets.find(s => s.startsWith(`${key}=`)) || '');
       if (!m) refuse('start-state', `${want.name} has no live version of secret ${key}`);
       return [m[1], m[2]];
     }));

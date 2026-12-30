@@ -450,7 +450,8 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
       svcs.set(svc, { name: svc, generation: '4', observedGeneration: '4', uri: `https://${f.id.toLowerCase()}-x.a.run.app`, ingress: 'INGRESS_TRAFFIC_ALL',
         traffic: [{ type: LATEST, percent: 100 }], trafficStatuses: [{ type: LATEST, revision: f.rev, percent: 100 }],
         latestReadyRevision: `${svc}/revisions/${f.rev}`, terminalCondition: { type: 'Ready', state: 'CONDITION_SUCCEEDED' } });
-      iams.set(svc, { bindings: [{ role: 'roles/run.invoker', members: [f.private ? 'serviceAccount:trigger@example.invalid' : 'allUsers'] }], etag: 'BwX' });
+      // The CLI gives a callable everyone and a schedule its own account, and writes no policy for an event.
+      iams.set(svc, { ...(f.private && f.event ? {} : { bindings: [{ role: 'roles/run.invoker', members: [f.private ? `serviceAccount:${f.sa}` : 'allUsers'] }] }), etag: 'BwX' });
       putRevision(svc, f.rev);
     }
     if (f.schedule && region === P.REGION) {

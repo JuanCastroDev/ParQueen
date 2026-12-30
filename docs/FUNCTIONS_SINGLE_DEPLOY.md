@@ -67,9 +67,13 @@ runner; follow the rollout runbook for where they fall.
 policy, with the dotenv env (where the manifest names a `replacesServiceAccount`, exactly that account is accepted too;
 after the stage only the declared one is); every new one is absent; scheduled jobs exist and are enabled; the fleet (committed
 baseline plus what verified receipts created) matches production exactly.
-**After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger is
-not (a repeat checks this before it writes, too); hashes are the predicted labels; uploads equal the sealed manifest; no
+**After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger only
+by its own account: no other member, role or condition, and the invoker check on (a repeat checks this before it writes, too); hashes are the predicted labels; uploads equal the sealed manifest; no
 scheduler job or other service changed. Anything else is `failed` or `unresolved`, exactly as for A and B.
+A secret binding counts as unchanged only with the same project, secret and version; the project's id and number are the same project.
+
+**Not covered here:** roles inherited from the project do not appear in a service's own policy. Verify the effective
+permissions of the trigger accounts and services in Google Cloud before the first stage.
 
 **Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may repeat the same stage;
 functions the failed attempt created are then accepted as present and are redeployed, if they are complete. If the new

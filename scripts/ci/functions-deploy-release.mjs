@@ -7,6 +7,7 @@
 // byte). `functions-deploy-release-manifest.mjs` regenerates it from the functions source.
 import { PROJECT, REGION, CLI_DEFAULTS } from './functions-deploy-policy.mjs';
 import { digestOf, stableJson } from './functions-deploy-artifact.mjs';
+import { foreignSecretKeys, invokerDigest } from './functions-deploy-live.mjs';
 
 export const DEFAULT_BUCKET = '$DEFAULT_BUCKET';
 const fnName = id => `projects/${PROJECT.id}/locations/${REGION}/functions/${id}`;
@@ -84,6 +85,7 @@ export function runtimeProblems(want, row) {
   if (r.minInstanceCount !== CLI_DEFAULTS.minInstanceCount) p.push(`${id} minInstanceCount ${r.minInstanceCount}`);
   if (r.ingressSettings !== CLI_DEFAULTS.ingressSettings) p.push(`${id} ingress ${r.ingressSettings}`);
   if (stableJson(secretKeys(row)) !== stableJson(want.secrets)) p.push(`${id} secrets ${secretKeys(row).join(',') || 'none'}`);
+  for (const k of foreignSecretKeys(row)) p.push(`${id} secret ${k} is in another project`);
   if (r.secretVolumes) p.push(`${id} has secret volumes`);
   if (row.callable !== (want.trigger === 'callable')) p.push(`${id} callable marker differs`);
   p.push(...triggerProblems(want, row));
@@ -151,11 +153,17 @@ export function targetState(op, snap, { priorAttempted = [] } = {}) {
   return { present, create, problems };
 }
 
-// A new callable is reachable by the public (App Check and auth are enforced in code); a new trigger or
-// schedule is not. The CLI sets a callable's public invoker only when it creates the function, so this holds
-// for every function a stage creates, also for one that an earlier attempt of the stage made.
-const invokerProblems = (want, svc) => (want.mode === 'create' && svc && svc.invokerPublic !== (want.trigger === 'callable')
-  ? [`${want.name} public invoker is ${svc.invokerPublic}`] : []);
+// A new callable is reachable by the public (App Check and auth are enforced in code). A new trigger or schedule
+// has either no policy of its own (the CLI writes none for an event) or exactly its own account as the invoker:
+// any other member, role or condition, or a switched-off check, is refused. The CLI sets a callable's public
+// invoker only when it creates the function, so this holds for every function a stage creates, also for one that
+// an earlier attempt of the stage made. Roles inherited from the project are not part of a service's policy.
+export function invokerProblems(want, svc) {
+  if (want.mode !== 'create' || !svc) return [];
+  if (want.trigger === 'callable') return svc.invokerPublic ? [] : [`${want.name} public invoker is false`];
+  const reviewed = [[], [`serviceAccount:${want.serviceAccount}`]].map(invokerDigest);
+  return reviewed.includes(svc.iamSha256) ? [] : [`${want.name} may be invoked by others than its own account`];
+}
 
 // Rows of a verified receipt, for either receipt shape.
 export const receiptRows = receipt => (receipt.after.targets ? receipt.after.targets : [{ target: receipt.after.target, service: receipt.after.service }]);

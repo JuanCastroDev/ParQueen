@@ -291,6 +291,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-live.test.mjs",
+      "title": "T10 complete, strict inventory > accepts a new trigger that only its own account may invoke, and no wider policy"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-live.test.mjs",
       "title": "T10 complete, strict inventory > fails on a cross-project or cross-region parent and a build in another project"
     },
     {
@@ -308,6 +312,10 @@
     {
       "file": "scripts/ci/functions-deploy-live.test.mjs",
       "title": "T10 complete, strict inventory > is not stable while a service reconciles, is not ready, or changes between reads"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-live.test.mjs",
+      "title": "T10 complete, strict inventory > names the project of every secret binding: ours by id, number or omission alike, another one as another"
     },
     {
       "file": "scripts/ci/functions-deploy-live.test.mjs",
@@ -963,6 +971,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > accepts the unchanged Gemini binding when Google names the project by its number, or not at all, after B"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
       "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > blocks B when A drifted after its verified receipt"
     },
     {
@@ -975,7 +987,7 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
-      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a Gemini binding that names another version or another secret after B"
+      "title": "T07/T06 the simulated A→B lifecycle from both denied revisions > refuses a Gemini binding that names another version, another secret or another project after B"
     },
     {
       "file": "scripts/ci/functions-single-deploy.lifecycle.e2e.mjs",
@@ -1211,6 +1223,10 @@
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release failure and recovery > fails a new trigger that others may invoke, and does not repeat the stage over it until its policy is its own"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release failure and recovery > fails an attempt that changes an unrelated function, and blocks what follows"
     },
     {
@@ -1236,6 +1252,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
       "title": "release identity and state checks > refuses an existing function whose runtime identity, or scheduler job, is not the reviewed one"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",
+      "title": "release identity and state checks > refuses an existing function whose secret comes from another project, and accepts ours under any of its names"
     },
     {
       "file": "scripts/ci/functions-single-deploy.release.e2e.mjs",

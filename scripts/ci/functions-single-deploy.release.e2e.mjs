@@ -286,6 +286,14 @@ describe('release identity and state checks', () => {
     expect(await refusal(R.inspect(input('R4'), s.deps))).toMatch(/^schedule-state/);
     s.cloud.jobs.set(job.name, job);
   });
+  it('refuses an existing function whose secret comes from another project, and accepts ours under any of its names', async () => {
+    await through(s, 'R4');
+    const [secret] = fn(s.cloud, 'analyzeSign').serviceConfig.secretEnvironmentVariables;
+    secret.projectId = 'another-project';
+    expect(await refusal(R.inspect(input('R5'), s.deps))).toMatch(/^start-state.*analyzeSign secret GEMINI_API_KEY is in another project/);
+    secret.projectId = P.PROJECT.number;
+    await through(s, 'R5');
+  });
 });
 
 describe('release failure and recovery', () => {
@@ -336,6 +344,27 @@ describe('release failure and recovery', () => {
     expect({ status: again.status, problems: again.problems || [] }).toEqual({ status: 'verified', problems: [] });
     expect(again.receipt.after.targets.map(x => x.service.invokerPublic)).toEqual([true, true, true, true]);
     await through(s, 'R2');
+  });
+  it('fails a new trigger that others may invoke, and does not repeat the stage over it until its policy is its own', async () => {
+    const s = setup(); await through(s, 'A', 'B', 'R1');
+    const [open, unchecked] = ['screenClientChat', 'syncPublicProfile'].map(svcName);
+    halfMade(s, () => {
+      s.cloud.iams.set(open, { bindings: [{ role: 'roles/run.invoker', members: ['allAuthenticatedUsers'] }] });
+      s.cloud.svcs.get(unchecked).invokerIamDisabled = true;
+    });
+    const first = await run(s, 'R2');
+    expect(first.status).toBe('failed');
+    const wide = ['syncPublicProfile', 'screenClientChat'].map(id => `${id} may be invoked by others than its own account`);
+    expect(first.problems).toEqual(expect.arrayContaining(wide));
+    const writes = s.cloud.state.mutations;
+    expect(await refusal(run(s, 'R2', { resolves: [first.attemptId] }))).toBe(`start-state: start-state: ${wide.join('; ')}`);
+    s.cloud.iams.set(open, { etag: 'x' });
+    expect(await refusal(R.inspect(input('R2'), s.deps))).toBe(`start-state: start-state: ${wide[0]}`);
+    expect(s.cloud.state.mutations).toBe(writes);
+    delete s.cloud.svcs.get(unchecked).invokerIamDisabled;
+    const again = await run(s, 'R2', { resolves: [first.attemptId] });
+    expect({ status: again.status, problems: again.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    await through(s, 'R3');
   });
   it('leaves a stage unresolved while a new function has no service; once that function is deleted, reconcile decides and the repeat verifies', async () => {
     const s = setup(); await through(s, 'A', 'B');

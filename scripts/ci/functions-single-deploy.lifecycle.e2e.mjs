@@ -88,11 +88,16 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
   it('accepts a cleared Gemini binding after B', async () => {
     expect(await bindingsAfterB(() => [])).toEqual({ status: 'verified', problems: [] });
   }, 60000);
-  it('refuses a Gemini binding that names another version or another secret after B', async () => {
-    for (const other of [{ version: '99' }, { secret: 'OTHER' }]) {
-      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, ...other })))).toEqual(refusedBinding);
+  it('accepts the unchanged Gemini binding when Google names the project by its number, or not at all, after B', async () => {
+    for (const projectId of [P.PROJECT.number, undefined]) {
+      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, projectId })))).toEqual({ status: 'verified', problems: [] });
     }
   }, 120000);
+  it('refuses a Gemini binding that names another version, another secret or another project after B', async () => {
+    for (const other of [{ version: '99' }, { secret: 'OTHER' }, { projectId: 'another-project' }]) {
+      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, ...other })))).toEqual(refusedBinding);
+    }
+  }, 240000);
   it('refuses a second secret binding after B', async () => {
     expect(await bindingsAfterB(secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }])).toEqual(refusedBinding);
   }, 60000);

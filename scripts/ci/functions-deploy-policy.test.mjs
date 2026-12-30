@@ -78,7 +78,9 @@ describe('T09 main keeps the A/B source safeguards', () => {
     expect(liveRuntimeProblems(A, row(A, { serviceAccountEmail: B.runtime.serviceAccountEmail })).length).toBe(1);
     expect(liveRuntimeProblems(A, row(A, { maxInstanceCount: 'unlimited' })).length).toBe(1);
     expect(liveRuntimeProblems(A, row(A, { ingressSettings: 'ALLOW_INTERNAL_ONLY' })).length).toBe(1);
-    expect(liveRuntimeProblems(A, row(A, { secrets: ['GEMINI_API_KEY=GEMINI_API_KEY@1'] })).length).toBe(1);
+    expect(liveRuntimeProblems(A, row(A, { secrets: [`GEMINI_API_KEY=${P.PROJECT.id}/GEMINI_API_KEY@1`] })).length).toBe(1);
+    expect(liveRuntimeProblems(B, row(B, { secrets: [`GEMINI_API_KEY=${P.PROJECT.id}/GEMINI_API_KEY@1`] }))).toEqual([]);
+    expect(liveRuntimeProblems(B, row(B, { secrets: ['GEMINI_API_KEY=another-project/GEMINI_API_KEY@1'] }))).toEqual(['generateSmartReplies secret GEMINI_API_KEY is in another project']);
     expect(A.runtime.serviceAccountEmail).toBe(`parqueen-user@${P.PROJECT.id}.iam.gserviceaccount.com`);
     expect(B.runtime.serviceAccountEmail).toBe(`parqueen-ai@${P.PROJECT.id}.iam.gserviceaccount.com`);
     expect(B.secretsRemovable).toEqual(['GEMINI_API_KEY']);
