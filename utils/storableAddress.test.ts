@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { storableAddress } from './storableAddress';
+import { STORABLE_ADDRESS_WAIT_MS, storableAddress } from './storableAddress';
 
 vi.mock('./browserCredentials', () => ({ getMapboxToken: () => 'pk.test' }));
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const answer = (body: unknown, ok = true) => {
   const fetch = vi.fn().mockResolvedValue({ ok, json: async () => body });
@@ -30,6 +30,17 @@ describe('an address that is stored', () => {
     expect(await storableAddress(0, 0)).toBe('');
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')));
     expect(await storableAddress(0, 0)).toBe('');
+  });
+
+  // Sharing a Ping waits for it, also "Leaving now".
+  it('is empty when no answer comes in time', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit) => new Promise((_resolve, reject) => {
+      signal!.addEventListener('abort', () => reject(new DOMException('', 'AbortError')));
+    })));
+    const address = storableAddress(0, 0);
+    await vi.advanceTimersByTimeAsync(STORABLE_ADDRESS_WAIT_MS);
+    expect(await address).toBe('');
   });
 
   it('is what every Ping and the saved car use', () => {
