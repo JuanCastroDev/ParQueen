@@ -1559,14 +1559,13 @@ export default function App() {
 
   const isMapView = currentView === AppView.MAP || currentView === AppView.MESSAGES;
 
-  return (
+  const screens = (
     <div className="h-full w-full flex flex-col bg-[var(--color-bg)] text-[var(--color-text)] font-sans selection:bg-queen-500 selection:text-white transition-colors duration-300">
       {AppCheckQaPanel && (
         <Suspense fallback={null}>
           <AppCheckQaPanel />
         </Suspense>
       )}
-      <UpdateRequiredGate />
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
@@ -1597,10 +1596,11 @@ export default function App() {
 
       {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {user && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
+          onDelete={handleDeleteAccount}
           onOpenTerms={() => setViewWithLegalReturn(AppView.TERMS_OF_USE)}
         />
       )}
@@ -1627,7 +1627,7 @@ export default function App() {
           ariaLabel={t('settings.delete_confirm_title')}
           initialFocusRef={deleteCancelRef}
           onDismiss={deletePhase === 'deleting' ? undefined : handleDeleteModalDismiss}
-          overlayClassName="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4"
+          overlayClassName="fixed inset-0 z-[300] bg-black/70 flex items-end sm:items-center justify-center p-4"
           panelClassName="bg-[var(--color-bg)] border border-[var(--color-border)] rounded-2xl p-6 max-w-sm w-full"
         >
             {deletePhase === 'confirming' && (
@@ -1747,4 +1747,6 @@ export default function App() {
       )}
     </div>
   );
+  // Around everything: no screen, sheet or notice may stay reachable once an update is required.
+  return <UpdateRequiredGate>{screens}</UpdateRequiredGate>;
 }

@@ -3,8 +3,8 @@ import { t, useLang } from '../i18n';
 
 /**
  * Shown when the server refuses the signed-in driver's own profile, as it does for a suspended
- * account. Without it every screen just reports a connection problem. Settings stays usable, so
- * the account can still be deleted.
+ * account. Without it every screen just reports a connection problem. Suspending switches off
+ * sign-in, and deleting needs a fresh one, so the text must not send the driver to Settings.
  */
 export function AccountUnavailableNotice({ onDismiss }: { onDismiss: () => void }) {
   useLang();

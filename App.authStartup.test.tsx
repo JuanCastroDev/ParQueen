@@ -108,6 +108,8 @@ const harness = vi.hoisted(() => {
   };
 });
 
+const versionGate = vi.hoisted(() => ({ required: false }));
+vi.mock('./utils/appVersionGate', () => ({ isUpdateRequired: async () => versionGate.required }));
 vi.mock('./firebaseConfig', () => ({
   auth: { name: 'auth' },
   db: { name: 'db' },
@@ -1142,6 +1144,46 @@ describe('account deletion after the phone code', () => {
     expect(treeText(renderer)).toContain(t(message));
     expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
     await act(async () => { renderer.unmount(); });
+  });
+
+  it('lets someone under 18 delete from the age notice, and brings the notice back on Cancel', async () => {
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    await act(async () => {
+      await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+    });
+    const dialogs = (title: string) => renderer.root.findAllByProps({ role: 'dialog', 'aria-label': t(title) }).length;
+    const openDelete = () => act(async () => { renderer.root.findByProps({ 'data-age': 'delete' }).props.onClick(); });
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([true, false]);
+
+    await openDelete();
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([false, true]);
+    await click(renderer, t('settings.delete_cancel'));
+    expect([dialogs('age.title') > 0, dialogs('settings.delete_confirm_title') > 0]).toEqual([true, false]);
+    expect(harness.deleteUser).not.toHaveBeenCalled();
+
+    harness.deleteUser.mockResolvedValueOnce(undefined);
+    await openDelete();
+    await click(renderer, t('settings.delete_account'));
+    expect(harness.deleteUser).toHaveBeenCalledTimes(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  // The update screen lies on top of everything. A tap on it reached the hidden buttons, "Delete account" among them.
+  it.each([false, true])('shows neither the age notice nor the deletion under the update screen (required: %s)', async required => {
+    versionGate.required = required;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    try {
+      await act(async () => { renderer = TestRenderer.create(<App />); });
+      await act(async () => {
+        await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+      });
+      expect(renderer.root.findAllByProps({ role: 'alertdialog' }).length > 0).toBe(required);
+      expect(renderer.root.findAllByProps({ 'data-age': 'delete' }).length > 0).toBe(!required);
+    } finally {
+      versionGate.required = false;
+      await act(async () => { renderer.unmount(); });
+    }
   });
 
   it('reports a failed push unlink, without requesting the deletion', async () => {
