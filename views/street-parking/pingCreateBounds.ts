@@ -146,24 +146,32 @@ export interface CommitPingCreateParams {
     originSpotId?: string | null;
 }
 
+/** Whether the signed-in driver may share a Ping at this place. */
+export function mayPingAt(lat: unknown, lng: unknown): boolean {
+    return isInLaunchArea(lat, lng) || isFictionalNumber(auth?.currentUser?.phoneNumber);
+}
+
+type PingPlaceAndTime = { lat?: unknown; lng?: unknown; reportedAt?: unknown; expiresAt?: unknown };
+
+/** Everything about a new Ping that can be refused without asking the server. */
+function assertPlaceAndTime(data: PingPlaceAndTime): void {
+    if (!mayPingAt(data.lat, data.lng)) throw new PingCreateRejected('area');
+    const reportedAtMs = (data.reportedAt as { toMillis?: () => number } | undefined)?.toMillis?.();
+    const expiresAtMs = (data.expiresAt as { toMillis?: () => number } | undefined)?.toMillis?.();
+    if (reportedAtMs == null || expiresAtMs == null || !isPingLifetimeWithinBounds(reportedAtMs, expiresAtMs)) {
+        throw new PingCreateRejected(
+            reportedAtMs != null && !isReportedAtWithinHorizon(reportedAtMs) ? 'horizon' : 'ttl',
+        );
+    }
+}
+
 /**
  * Atomically writes the Ping, the rolling-hour quota doc, and — for a
  * departure re-ping — the create-once origin marker. Rules are the authority;
  * this helper only builds the same-commit shape they require.
  */
 export async function commitPingCreate(db: any, params: CommitPingCreateParams): Promise<void> {
-    if (!isInLaunchArea(params.data.lat, params.data.lng) && !isFictionalNumber(auth?.currentUser?.phoneNumber)) {
-        throw new PingCreateRejected('area');
-    }
-    const reportedAt = params.data.reportedAt as { toMillis?: () => number } | undefined;
-    const expiresAt = params.data.expiresAt as { toMillis?: () => number } | undefined;
-    const reportedAtMs = reportedAt?.toMillis?.();
-    const expiresAtMs = expiresAt?.toMillis?.();
-    if (reportedAtMs == null || expiresAtMs == null || !isPingLifetimeWithinBounds(reportedAtMs, expiresAtMs)) {
-        throw new PingCreateRejected(
-            reportedAtMs != null && !isReportedAtWithinHorizon(reportedAtMs) ? 'horizon' : 'ttl',
-        );
-    }
+    assertPlaceAndTime(params.data);
 
     const rateRef = doc(db, 'users', params.uid, 'pingCreateRate', 'current');
     const originRef = params.originSpotId ? doc(db, 'originRePings', params.originSpotId) : null;
@@ -199,16 +207,17 @@ export async function commitPingCreate(db: any, params: CommitPingCreateParams):
 }
 
 /**
- * Reads the rolling-hour counter and throws PingCreateRejected('rate') when the next
- * create would be refused. Used before an irreversible step, never instead of
- * commitPingCreate's own check.
+ * Throws PingCreateRejected when this Ping would be refused: its place, its times, or the
+ * rolling-hour counter. Used before an irreversible step, never instead of
+ * commitPingCreate's own checks.
  */
-export async function assertPingCreateAllowed(db: any, uid: string): Promise<void> {
+export async function assertPingCreateAllowed(db: any, uid: string, data: PingPlaceAndTime): Promise<void> {
+    assertPlaceAndTime(data);
     const snap = await getDocFromServer(doc(db, 'users', uid, 'pingCreateRate', 'current'));
     if (!snap.exists()) return;
-    const data = snap.data();
+    const counter = snap.data();
     advancePingRate({
-        spotIds: (data.spotIds ?? []) as string[],
-        createdAtsMs: ((data.createdAts ?? []) as Array<{ toMillis: () => number }>).map((stamp) => stamp.toMillis()),
+        spotIds: (counter.spotIds ?? []) as string[],
+        createdAtsMs: ((counter.createdAts ?? []) as Array<{ toMillis: () => number }>).map((stamp) => stamp.toMillis()),
     }, '', Date.now());
 }

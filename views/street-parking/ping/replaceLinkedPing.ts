@@ -10,14 +10,16 @@ import { pingSharePhase, type OwnPing, type OwnPingRead } from './linkedPing';
  * failure leaves the old Ping exactly as it was (firestore.rules.ping-delete.test.ts).
  * Claimed: the client may not delete a claimed Ping, so its claim has to be cancelled
  * by the server first. That is a second step: it runs only when the driver has seen
- * and accepted the claimed warning, only for the exact claim they saw, and only
- * after the create quota was checked. It cannot be made atomic from the client.
+ * and accepted the claimed warning, only for the exact claim they saw, and only after
+ * everything that could refuse the new Ping (place, times, quota) was checked. It
+ * cannot be made atomic from the client.
  */
 export interface ReplaceLinkedPingDeps {
   /** The Ping the sheet was showing when the driver saved. null when it is gone. */
   shown: OwnPing | null;
   /** Fresh server read. */
   read: () => Promise<OwnPingRead>;
+  /** Rejects with PingCreateRejected when the new Ping would be refused. */
   assertCreateAllowed: () => Promise<void>;
   cancelShown: (shown: OwnPing) => Promise<FinderCancelOutcome>;
   /** Creates the new Ping, deleting oldPingId in the same commit when given. */
@@ -111,7 +113,8 @@ export function replaceProblemCopy(
     case 'claim_changed': return { key: 'ping_flow.change_claimed_now' };
     case 'rejected':
       if (outcome.error.reason === 'rate') return { key: 'ping_errors.rate_limit', params: { min: outcome.error.minutesLeft ?? 1 } };
-      return { key: outcome.error.reason === 'horizon' ? 'ping_errors.horizon' : 'ping_flow.change_failed' };
+      if (outcome.error.reason === 'horizon') return { key: 'ping_errors.horizon' };
+      return { key: outcome.error.reason === 'area' ? 'ping_errors.area' : 'ping_flow.change_failed' };
     case 'cancel_refused': return { key: cancelOutcomeCopyKey(outcome.outcome) ?? 'ping_flow.cancel_failed' };
     case 'cancel_failed': return { key: cancelErrorCopyKey(outcome.error) };
     case 'failed': return { key: 'ping_flow.change_failed' };

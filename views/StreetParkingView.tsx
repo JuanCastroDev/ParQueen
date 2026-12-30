@@ -69,7 +69,7 @@ import { useSpotData } from './street-parking/useSpotData';
 import { useInterestFlow } from './street-parking/useInterestFlow';
 import { ActiveClaimRecovery } from './street-parking/ActiveClaimRecovery';
 import { checkPingRateLimit } from './street-parking/pingRateLimit';
-import { assertPingCreateAllowed, commitPingCreate, isReportedAtWithinHorizon, PingCreateRejected, type PingDeparture } from './street-parking/pingCreateBounds';
+import { assertPingCreateAllowed, commitPingCreate, isReportedAtWithinHorizon, mayPingAt, PingCreateRejected, type PingDeparture } from './street-parking/pingCreateBounds';
 import { reportPingCreationFailure } from './street-parking/pingFailureReporting';
 import { SpotDetailsCard } from './street-parking/SpotDetailsCard';
 import { BottomSheet } from './street-parking/BottomSheet';
@@ -1970,6 +1970,11 @@ export const MapView: React.FC<MapViewProps> = ({
             setMyCarDepartureError(t('ping_errors.horizon'));
             return;
         }
+        // Checked before the cleanup below removes anything.
+        if (!mayPingAt(savedSpot.lat, savedSpot.lng)) {
+            setMyCarDepartureError(t('ping_errors.area'));
+            return;
+        }
 
         setMyCarDepartureLoading(true);
         setMyCarDepartureError(null);
@@ -2451,32 +2456,35 @@ export const MapView: React.FC<MapViewProps> = ({
         setMyCarDepartureError(null);
         setMyCarDepartureTime(departureTime);
         const newSpotRef = doc(collection(db, 'spots'));
-        const create = async (oldPingId: string | null) => {
+        const newPing = () => {
             const reportedAt = departureTime ? Timestamp.fromDate(departureTime) : Timestamp.now();
+            return {
+                lat: savedSpot.lat,
+                lng: savedSpot.lng,
+                type: 'free',
+                status: 'available',
+                finderId: user.id,
+                finderName: user.username || user.fullName || 'Anonymous',
+                finderTitle: getTitleForCrowns(user.crowns || 0),
+                finderVehicleColor: user.vehicleColor || null,
+                finderVehicleType: user.vehicleType || null,
+                finderVehicleBrand: user.vehicleBrand || null,
+                pingMode: departureTime ? 'later' : 'now',
+                source: 'my_car',
+                reportedAt,
+                expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
+                geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
+                address: savedSpot.address,
+            };
+        };
+        const create = async (oldPingId: string | null) => {
             linkedPingIdRef.current = newSpotRef.id;
             try {
                 await commitPingCreate(db, {
                     uid: user.id,
                     spotRef: newSpotRef,
                     deleteRefs: oldPingId ? [doc(db, 'spots', oldPingId)] : [],
-                    data: {
-                        lat: savedSpot.lat,
-                        lng: savedSpot.lng,
-                        type: 'free',
-                        status: 'available',
-                        finderId: user.id,
-                        finderName: user.username || user.fullName || 'Anonymous',
-                        finderTitle: getTitleForCrowns(user.crowns || 0),
-                        finderVehicleColor: user.vehicleColor || null,
-                        finderVehicleType: user.vehicleType || null,
-                        finderVehicleBrand: user.vehicleBrand || null,
-                        pingMode: departureTime ? 'later' : 'now',
-                        source: 'my_car',
-                        reportedAt,
-                        expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
-                        geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                        address: savedSpot.address,
-                    },
+                    data: newPing(),
                 });
             } catch (error) {
                 linkedPingIdRef.current = linkedPingId ?? null;
@@ -2494,7 +2502,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 outcome = await replaceLinkedPing({
                     shown: ownPing.kind === 'found' ? ownPing.ping : null,
                     read: () => readOwnPing(db, user.id, linkedPingId),
-                    assertCreateAllowed: () => assertPingCreateAllowed(db, user.id),
+                    assertCreateAllowed: () => assertPingCreateAllowed(db, user.id, newPing()),
                     cancelShown: shown => cancelOwnPing({
                         db, uid: user.id, pingId: shown.id, confirmed: confirmedPing(shown, user.id),
                     }),
