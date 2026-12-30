@@ -1380,6 +1380,44 @@ describe('Apple age range at start', () => {
     vi.unstubAllGlobals();
   });
 
+  // The screens were open already: a slow check, or a start without a network. Apple's sheet must not open over them.
+  it.each([
+    ['the check took longer than the wait', true],
+    ['the network came back', false],
+  ] as const)('takes the screens away again before a sheet that comes late: %s', async (_name, onLine) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', { ...globalThis.navigator, onLine });
+    const online: Array<() => void> = [];
+    const listen = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener) => {
+      if (type === 'online') online.push(listener as () => void);
+    });
+    let answer!: (given: string) => void;
+    const late = new Promise<string>(resolve => { answer = resolve; });
+    const renderer = await start(onLine ? late : Promise.resolve('unavailable'));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS); });
+    expect([hasLoading(renderer), renderer.root.findAllByProps({ 'data-age': 'confirm' }).length]).toEqual([false, 1]);
+    if (!onLine) {
+      ageRange.ask.mockReturnValue(late);
+      vi.stubGlobal('navigator', { ...globalThis.navigator, onLine: true });
+      await act(async () => { online.forEach(back => back()); });
+    }
+
+    await act(async () => { ageRange.ask.mock.calls.at(-1)![0]!(); });
+    const maps = harness.renderedMapProps.length;
+    // Nor does another account on the phone get past it.
+    for (const user of [{ uid: 'user-a' }, null, { uid: 'user-b' }]) {
+      if (user?.uid !== 'user-a') await authSays(user);
+      expect(held(renderer)).toEqual({ ...HELD, maps });
+    }
+    await act(async () => { answer('under18'); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, [t('age.logout'), t('settings.delete_account')]]);
+    expect([harness.renderedMapProps.length, ageRange.ask.mock.calls.length]).toEqual([maps, onLine ? 1 : 2]);
+    await act(async () => { renderer.unmount(); });
+    listen.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
   it('is not undone by the end of the wait once somebody is refused', async () => {
     vi.useFakeTimers();
     const renderer = await start(Promise.resolve('under18'));
