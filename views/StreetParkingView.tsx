@@ -3,7 +3,7 @@ import { singleFlight } from '../utils/singleFlight';
 import { AppView } from '../types';
 import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { db } from '../firebase';
-import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, serverTimestamp, limit } from 'firebase/firestore';
+import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, limit } from 'firebase/firestore';
 import { auth } from '../firebaseConfig';
 import { detectParkingSide } from '../utils/streetIntelligence';
 import { detectCardinalSide } from '../utils/sweepnyc';
