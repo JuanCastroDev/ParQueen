@@ -18,10 +18,18 @@ describe('iOS Declared Age Range wiring', () => {
     expect(plugin).toContain('CAPPluginMethod(name: "request"');
   });
 
-  it('asks with the one gate, 18, and only on an iPhone that has the API', () => {
-    expect(plugin.indexOf('guard #available(iOS 26.0, *) else')).toBeGreaterThan(0);
-    expect(plugin.indexOf('guard #available(iOS 26.0, *) else')).toBeLessThan(plugin.indexOf('AgeRangeService.shared'));
-    expect(plugin.match(/requestAgeRange\(ageGates: 18, in: viewController\)/g)).toHaveLength(1);
+  // California Civil Code 1798.501(e): nobody may ask where no law requires it. Apple knows where one does.
+  it('asks with the one gate, 18, and only where Apple says that a law asks for it', () => {
+    const steps = ['guard #available(iOS 26.2, *) else', 'guard try await AgeRangeService.shared.isEligibleForAgeFeatures else {',
+      'call.resolve(["notRequired": true])', 'return', 'requestAgeRange(ageGates: 18, in: viewController)'];
+    let at = -1;
+    for (const step of steps) {
+      const next = plugin.indexOf(step, at + 1);
+      expect(next, step).toBeGreaterThan(at);
+      at = next;
+    }
+    expect(plugin.match(/#available/g)).toHaveLength(1);
+    expect(plugin.match(/requestAgeRange\(/g)).toHaveLength(1);
     // These cases exist only since iOS 27 and do not compile with the Xcode 26 that GitHub uses.
     expect(plugin).not.toMatch(/invalidAccount|declinedOnboarding|\.network/);
   });

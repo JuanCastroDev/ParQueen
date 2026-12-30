@@ -6,7 +6,7 @@ vi.mock('@capacitor/core', () => ({
   registerPlugin: () => ({ request: phone.request }),
 }));
 
-import { isRefusedByAgeRange, requestAgeRange } from './ageRange';
+import { isRefusedByAgeRange, mustAskAgeRange, requestAgeRange } from './ageRange';
 
 const MARK = ['parqueen_age_range_asked_v1', '1'];
 const store = new Map<string, string>();
@@ -41,6 +41,24 @@ describe('Apple age range', () => {
     expect(await isRefusedByAgeRange()).toBe(refused);
     expect(stored()).toEqual(marks);
   });
+
+  it('goes on without a mark where no law asks for it, and checks again at the next start', async () => {
+    phone.request.mockResolvedValue({ notRequired: true });
+    expect(await requestAgeRange()).toBe('notRequired');
+    expect(await isRefusedByAgeRange()).toBe(false);
+    expect([stored(), mustAskAgeRange()]).toEqual([[], true]);
+    // The person moved, or a law began.
+    phone.request.mockResolvedValue({ upperBound: 17 });
+    expect(await isRefusedByAgeRange()).toBe(true);
+  });
+
+  it.each([['ios', false, true], ['ios', true, false], ['web', false, false], ['android', false, false]] as const)(
+    'on %s, with the mark set: %s, there is a question to wait for: %s', (platform, marked, waits) => {
+      phone.platform = platform;
+      if (marked) store.set(MARK[0], MARK[1]);
+      expect(mustAskAgeRange()).toBe(waits);
+      expect(phone.request).not.toHaveBeenCalled();
+    });
 
   it('goes on without a mark when the phone has no answer', async () => {
     phone.request.mockRejectedValue(new Error('Age range is not available.'));
