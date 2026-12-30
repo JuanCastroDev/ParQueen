@@ -59,7 +59,7 @@ import { openJournal, NEEDS_DECISION } from './functions-deploy-journal.mjs';
 import { openSharedJournal } from './functions-deploy-journal-remote.mjs';
 import { gcsStore, mailbox } from './functions-deploy-journal-gcs.mjs';
 import { verifyDecision, verifyDeviceProof, verifyDisposition, decisionTemplate, dispositionTemplate, loadDeployAnchor } from './functions-deploy-authority.mjs';
-import { liveAdapters, cliGet, federatedGet, envDigest, CLI_ENV } from './functions-deploy-live.mjs';
+import { liveAdapters, cliGet, federatedGet, envDigest, foreignSecretKeys, CLI_ENV } from './functions-deploy-live.mjs';
 import { loadTrustAnchor, parseStrictJson, RUNNER_PATH, SUITE_PATH, EVIDENCE_REF_PREFIX } from './provenance-evidence.mjs';
 import { loadWithdrawals, mergeProblems, readHistory, recoveryProblems, verifyHistory, MIRROR_TAG_PREFIX, RENEWAL_REF_PREFIX, WITHDRAWALS_PATH } from './provenance-renewal.mjs';
 import { assertNoRollback, coverWorkspace, evidenceSet, mirrorRuleProblems, readMirrorRules, trustFileProblems, workspaceChanges } from './functions-deploy-evidence.mjs';
@@ -180,6 +180,7 @@ export function liveRuntimeProblems(op, row) {
   for (const [k, v] of Object.entries(P.CLI_DEFAULTS)) if (r[k] !== v) p.push(`${op.function}.${k} ${r[k]} is not the CLI default ${v}: a deploy would change it`);
   const keys = r.secrets.map(s => s.split('=')[0]);
   for (const k of keys) if (!op.secretsRemovable.includes(k)) p.push(`${op.function} has secret ${k} the policy does not remove`);
+  for (const k of foreignSecretKeys(row)) p.push(`${op.function} secret ${k} is in another project`);
   if (r.secretVolumes) p.push(`${op.function} has secret volumes`);
   if (!row.callable) p.push(`${op.function} is not a callable`);
   return p;
@@ -232,8 +233,9 @@ const svcOf = (snap, f) => snap.services.find(s => s.name === f.runtime.service)
 export function deniedOccurrences(snap) {
   const out = new Set();
   const denyRev = r => r && P.DENIED.revisions.includes(String(r).split('/').pop());
+  const recorded = f => P.DENIED_LABEL_SIBLINGS.some(s => f.region === P.REGION && s.function === f.id && s.hash === f.hash && s.revision === f.runtime.revision);
   for (const f of snap.functions) {
-    if (P.DENIED.hashes.includes(f.hash)) out.add(`${f.name}#hash`);
+    if (P.DENIED.hashes.includes(f.hash) && !recorded(f)) out.add(`${f.name}#hash`);
     if (denyRev(f.runtime.revision)) out.add(`${f.name}#revision`);
   }
   for (const s of snap.services) {
@@ -327,8 +329,9 @@ export function afterProblems(op, before, after, { predictedHash }) {
     if (['revision', 'secrets'].includes(k)) continue;
     if (stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${op.function}.${k} changed`);
   }
-  const keptSecrets = tb.runtime.secrets.filter(s => !op.secretsRemovable.includes(s.split('=')[0]));
-  if (stableJson(ta.runtime.secrets) !== stableJson(keptSecrets) || stableJson(ta.runtime.secrets) !== stableJson(op.runtime.secrets)) p.push(`${op.function} secrets are not exactly the policy's`);
+  // Either exactly the policy's bindings, or the removable ones exactly as they were (see secretsRemovable).
+  const removable = tb.runtime.secrets.every(s => op.secretsRemovable.includes(s.split('=')[0]));
+  if (!removable || ![op.runtime.secrets, tb.runtime.secrets].some(s => stableJson(ta.runtime.secrets) === stableJson(s))) p.push(`${op.function} secrets are not exactly the policy's`);
   if (ta.runtime.serviceAccountEmail !== op.runtime.serviceAccountEmail || ta.runtime.maxInstanceCount !== op.runtime.maxInstanceCount) p.push(`${op.function} runtime is not the policy's`);
   p.push(...servingProblems(after, ta, ta.runtime.revision));
   const sb = svcOf(before, tb); const sa = svcOf(after, ta);
@@ -346,10 +349,11 @@ export function plannedDelta(op, before, predictedHash) {
     operation: op.id, project: P.PROJECT.id, region: P.REGION, function: t.name,
     change: {
       hash: { from: t.hash, to: predictedHash }, revision: { from: t.runtime.revision, to: 'new revision, 100% of traffic' },
-      secrets: { from: t.runtime.secrets.map(s => s.split('=')[0]), to: op.runtime.secrets },
+      secrets: { from: t.runtime.secrets.map(s => s.split('=')[0]), to: op.runtime.secrets, ...(t.runtime.secrets.length ? { orKept: 'unchanged and unused: the pinned CLI does not clear a binding the source stops declaring' } : {}) },
     },
     unchanged: `every other field of ${op.function}, the other ${before.functions.length - 1} functions and the other ${before.services.length - 1} Cloud Run services`,
-    deniedLeftAfter: op.pendingAfter ? `${op.pendingAfter.function} ${op.pendingAfter.revision} (Operation B)` : 'none',
+    // The functions of DENIED_LABEL_SIBLINGS keep their label too: neither A nor B touches them.
+    deniedLeftAfter: `${op.pendingAfter ? `${op.pendingAfter.function} ${op.pendingAfter.revision} (Operation B), and` : 'none, except'} the labels recorded in DENIED_LABEL_SIBLINGS`,
   };
 }
 
@@ -618,6 +622,14 @@ export function workspaceConfigProblems(bytesOf) {
   if (!Object.values(rc.projects || {}).every(v => v === P.PROJECT.id)) p.push('.firebaserc maps an alias to another project');
   return p;
 }
+// The one file of the guard's own in the workspace (policy: SDK_SHIM). It is sealed with the
+// dependencies, so the predeploy hook verifies it too.
+function writeSdkShim(root) {
+  const { path, text } = P.SDK_SHIM;
+  const file = join(root, ...path.split('/')); mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text, { flag: 'wx', mode: 0o755 });
+  return { path, size: Buffer.byteLength(text), sha256: sha256(Buffer.from(text)), dependency: true };
+}
 async function buildWorkspace(deps, cache, main, toolchain) {
   const parent = mkdtempSync(join(deps.stateDir, 'workspaces', 'ws-'));
   const root = join(parent, 'ws'); mkdirSync(root);
@@ -631,7 +643,7 @@ async function buildWorkspace(deps, cache, main, toolchain) {
   // Every installed byte against the lockfile's own tarballs, before any dependency code runs.
   const locked = verifyLockedInstall(join(root, P.FUNCTIONS_SOURCE), bytesOf('functions/package-lock.json'), { cacheDir: deps.npmCacheDir });
   problemsOr('dependencies-not-locked', locked.problems);
-  const dependencies = { schema: 'parqueen-functions-deploy-dependencies/v1', entries: locked.entries.map(e => ({ ...e, path: `${P.FUNCTIONS_SOURCE}/${e.path}`, dependency: true })) };
+  const dependencies = { schema: 'parqueen-functions-deploy-dependencies/v1', entries: [...locked.entries.map(e => ({ ...e, path: `${P.FUNCTIONS_SOURCE}/${e.path}`, dependency: true })), writeSdkShim(root)] };
   const dependenciesPath = join(parent, 'dependencies.json');
   writeFileSync(dependenciesPath, stableJson(dependencies), { flag: 'wx' });
   const ws = verifyWorkspace(root, manifest, { dependencies });
@@ -715,7 +727,7 @@ async function assessStage(op, deps, { journal, before, predecessorReceipt, flee
     // after-check fail: the hash is then not the predicted one).
     const declared = discovered.find(d => d.id === want.name).options.secretEnvironmentVariables;
     const secretVersions = Object.fromEntries((Array.isArray(declared) ? declared : []).map(({ key }) => {
-      const m = /^[^=]+=(.+)@([^@]+)$/.exec(row?.runtime.secrets.find(s => s.startsWith(`${key}=`)) || '');
+      const m = /^[^=]+=[^/]+\/(.+)@([^@]+)$/.exec(row?.runtime.secrets.find(s => s.startsWith(`${key}=`)) || '');
       if (!m) refuse('start-state', `${want.name} has no live version of secret ${key}`);
       return [m[1], m[2]];
     }));
@@ -747,7 +759,7 @@ export async function prepare(given, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'transitionPrs', 'deviceProof'], 'input-shape');
   if (!Array.isArray(input.transitionPrs) || input.transitionPrs.length > P.LIMITS.maxTransitions) refuse('transition-list');
   const op = P.operation(input.operation);
-  problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true }).map(k => `${k} is set`));
+  problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true, credentialsFile: deps.credentialsFile }).map(k => `${k} is set`));
   const toolchain = await deps.toolchain();
   mkdirSync(join(deps.stateDir, 'workspaces'), { recursive: true });
   const cache = cacheGit(deps);
@@ -1358,7 +1370,7 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
   let shared = null;
   const store = hosted ? gcsStore({ credentialsFile, env }) : null;
   return Object.freeze({
-    hosted,
+    hosted, credentialsFile, // prepare() allows the variable federatedGet set above, at exactly this path
     runner: hosted ? Object.freeze({ runId: Number(env.GITHUB_RUN_ID), runAttempt: Number(env.GITHUB_RUN_ATTEMPT) }) : null,
     ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, store })), mailbox: mailbox(store) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),

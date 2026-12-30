@@ -77,6 +77,14 @@ export function userEnvOf(fn) {
   return Object.fromEntries(Object.entries(hashedEnvOf(fn)).filter(([k]) => !CLI_ENV.includes(k)));
 }
 
+// One secret binding, with the project that holds the secret. Google names our own project by its id, by its
+// number, or not at all; all three read the same here. Any other project stays visible in the row.
+function secretRow({ key, secret, version, projectId }, id) {
+  const project = String(projectId ?? '');
+  if (!isStr(key) || !/^[\w-]+$/.test(secret || '') || !isStr(String(version ?? '')) || !/^[a-z0-9.:-]*$/.test(project)) fail('metadata-incomplete', `${id} secret`);
+  return `${key}=${['', PROJECT.number].includes(project) ? PROJECT.id : project}/${secret}@${version}`;
+}
+
 // The event trigger of a function, or null. Release stages compare it with the reviewed declaration.
 function eventTriggerRow(t, id) {
   if (!t) return null;
@@ -130,10 +138,7 @@ export function functionRow(fn) {
       maxInstanceCount: sc.maxInstanceCount === undefined ? 'unlimited' : intOf(sc.maxInstanceCount, 'metadata-type', `${id}.maxInstanceCount`),
       maxInstanceRequestConcurrency: intOf(sc.maxInstanceRequestConcurrency, 'metadata-incomplete', `${id}.maxInstanceRequestConcurrency`),
       ingressSettings: sc.ingressSettings, allTrafficOnLatestRevision: sc.allTrafficOnLatestRevision === true,
-      secrets: (sc.secretEnvironmentVariables || []).map((s) => {
-        if (!isStr(s.key) || !isStr(s.secret) || !isStr(String(s.version ?? ''))) fail('metadata-incomplete', `${id} secret`);
-        return `${s.key}=${s.secret}@${s.version}`;
-      }).sort(),
+      secrets: (sc.secretEnvironmentVariables || []).map(s => secretRow(s, id)).sort(),
       secretVolumes: (sc.secretVolumes || []).length,
       envKeys: Object.keys(env).sort(), envSha256: envDigest(env),
     },
@@ -151,6 +156,13 @@ function revisionRow(rev, expectedName) {
   if (!/^sha256:[0-9a-f]{64}$/.test(digest || '') || s.imageDigest !== c.image) fail('metadata-image', expectedName);
   return { name: rev.name, image: c.image, imageDigest: digest, ready: succeeded(rev.conditions, 'Ready') };
 }
+
+// The keys of bindings whose secret is not in this project (a row reads KEY=project/SECRET@version).
+export const foreignSecretKeys = row => row.runtime.secrets.filter(s => !s.slice(s.indexOf('=') + 1).startsWith(`${PROJECT.id}/`)).map(s => s.split('=')[0]);
+
+// The digest of a service's whole invocation policy. `members` lists who holds run.invoker, when the check is on.
+const iamDigest = (bindings, checkOff) => digestOf(checkOff ? { bindings, invokerIamDisabled: true } : bindings);
+export const invokerDigest = members => iamDigest(members.length ? [{ role: 'roles/run.invoker', members, condition: null }] : [], false);
 
 // One Cloud Run service, with every route kept (including tags and 0% routes).
 export function serviceRow(svc, iam, revisions) {
@@ -175,7 +187,8 @@ export function serviceRow(svc, iam, revisions) {
     uri: req(svc.uri, 'metadata-incomplete', `${svc.name}.uri`), ingress: req(svc.ingress, 'metadata-incomplete', `${svc.name}.ingress`),
     latestReadyRevision: svc.latestReadyRevision ? svc.latestReadyRevision.split('/').pop() : null,
     traffic, trafficStatuses: statuses,
-    iamSha256: digestOf(bindings), invokerPublic: invoker.includes('allUsers'), invokerSha256: digestOf(invoker),
+    // With the invoker check switched off, anyone may call the service whatever its policy says: the digest differs then.
+    iamSha256: iamDigest(bindings, svc.invokerIamDisabled === true), invokerPublic: invoker.includes('allUsers'), invokerSha256: digestOf(invoker),
     revisions,
   };
 }

@@ -67,13 +67,39 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     const end = await snapshotOf(s);
     expect(R.deniedOccurrences(end)).toEqual([]);
     expect(fnRow(end, 'sendMessage')).toEqual(fnRow(mid, 'sendMessage'));
-    expect(fnRow(end, 'generateSmartReplies').runtime.secrets).toEqual([]);
+    // The pinned CLI does not clear a binding the source stops declaring: it stays, unchanged and unused.
+    expect(fnRow(end, 'generateSmartReplies').runtime.secrets).toEqual(fnRow(before, 'generateSmartReplies').runtime.secrets);
     expect(s.launch.calls.map(c => c.args)).toEqual([
       // Round 2: simulation argv carries an option the real CLI rejects ("unknown option").
       ['deploy', '--project', PID, '--only', 'functions:sendMessage', '--non-interactive', P.SIMULATION_ONLY_ARG],
       ['deploy', '--project', PID, '--only', 'functions:generateSmartReplies', '--non-interactive', P.SIMULATION_ONLY_ARG],
     ]);
     expect(R.status(s.deps).attempts.map(x => [x.operation, x.status])).toEqual([['A', 'verified'], ['B', 'verified']]);
+  }, 60000);
+
+  // A, then B with its secret bindings changed: how B ends.
+  const bindingsAfterB = async (secretsAfter) => {
+    const s = setup({ behaviour: { secretsAfter } });
+    expect((await runA(s)).status).toBe('verified');
+    const { status, problems = [] } = await runB(s);
+    return { status, problems };
+  };
+  const refusedBinding = { status: 'failed', problems: ['generateSmartReplies secrets are not exactly the policy\'s'] };
+  it('accepts a cleared Gemini binding after B', async () => {
+    expect(await bindingsAfterB(() => [])).toEqual({ status: 'verified', problems: [] });
+  }, 60000);
+  it('accepts the unchanged Gemini binding when Google names the project by its number, or not at all, after B', async () => {
+    for (const projectId of [P.PROJECT.number, undefined]) {
+      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, projectId })))).toEqual({ status: 'verified', problems: [] });
+    }
+  }, 120000);
+  it('refuses a Gemini binding that names another version, another secret or another project after B', async () => {
+    for (const other of [{ version: '99' }, { secret: 'OTHER' }, { projectId: 'another-project' }]) {
+      expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, ...other })))).toEqual(refusedBinding);
+    }
+  }, 240000);
+  it('refuses a second secret binding after B', async () => {
+    expect(await bindingsAfterB(secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }])).toEqual(refusedBinding);
   }, 60000);
 
   it('refuses B first, before any launch', async () => {

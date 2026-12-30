@@ -2,7 +2,8 @@
 // is an error. Production-shaped fixtures only; no network.
 import { describe, it, expect } from 'vitest';
 import { liveAdapters, restrictedGet, functionRow, serviceRow, ALLOWED_HOSTS } from './functions-deploy-live.mjs';
-import { fakeCloud, PID } from './functions-deploy-fixtures.mjs';
+import { invokerProblems } from './functions-deploy-release.mjs';
+import { fakeCloud, PID, NUM } from './functions-deploy-fixtures.mjs';
 
 const fast = cloud => liveAdapters({ get: cloud.get });
 const stable = a => a.stableSnapshot({ intervalMs: 0, sleep: async () => {} });
@@ -87,6 +88,37 @@ describe('T10 complete, strict inventory', () => {
     const b = serviceRow(s, { bindings: [{ role: 'roles/run.invoker', members: ['allUsers', 'user:someone@example.invalid'] }] }, rev);
     expect(a.iamSha256).not.toBe(b.iamSha256);
     expect(JSON.stringify(b)).not.toContain('someone@example.invalid');
+  });
+  it('names the project of every secret binding: ours by id, number or omission alike, another one as another', () => {
+    const c = fakeCloud(); const base = fnOf(c, 'generateSmartReplies');
+    const secrets = (projectId, over = {}) => functionRow({ ...base, serviceConfig: { ...base.serviceConfig, secretEnvironmentVariables: [{ key: 'K', secret: 'S', version: '3', ...(projectId === undefined ? {} : { projectId }), ...over }] } }).runtime.secrets;
+    for (const ours of [PID, NUM, '', undefined]) expect(secrets(ours)).toEqual([`K=${PID}/S@3`]);
+    for (const other of ['another-project', '1', `${PID}-2`]) expect(secrets(other)).toEqual([`K=${other}/S@3`]);
+    for (const [project, over] of [[`${PID}/x`], [`projects/${PID}`], [PID, { secret: `projects/${PID}/secrets/S` }], [PID, { version: undefined }]]) {
+      expect(() => secrets(project, over)).toThrow(/^metadata-incomplete: generateSmartReplies secret/);
+    }
+  });
+  it('accepts a new trigger that only its own account may invoke, and no wider policy', () => {
+    const c = fakeCloud(); const s = svcOf(c, 'sendmessage');
+    const rev = [{ name: `${s.name}/revisions/sendmessage-00010-ney`, image: 'i', imageDigest: 'sha256:' + '1'.repeat(64), ready: true }];
+    const own = `serviceAccount:parqueen-user@${PID}.iam.gserviceaccount.com`; const invoker = 'roles/run.invoker';
+    const bind = (role, ...members) => ({ role, members });
+    const problems = (trigger, bindings, over = {}, mode = 'create') => invokerProblems({ name: 'f', mode, trigger, serviceAccount: own.split(':')[1] },
+      serviceRow({ ...s, ...over }, { etag: 'x', ...(bindings ? { bindings } : {}) }, rev));
+    const wide = ['f may be invoked by others than its own account'];
+    const everyone = [bind(invoker, 'allUsers')];
+    for (const trigger of ['event', 'schedule']) {
+      for (const bindings of [undefined, [], [bind(invoker, own)]]) expect(problems(trigger, bindings)).toEqual([]);
+      for (const bindings of [everyone, [bind(invoker, 'allAuthenticatedUsers')], [bind(invoker, 'domain:example.invalid')], [bind(invoker, 'group:all@example.invalid')],
+        [bind(invoker, 'user:someone@example.invalid')], [bind(invoker, `serviceAccount:other@${PID}.iam.gserviceaccount.com`)], [bind(invoker, own, 'allAuthenticatedUsers')],
+        [bind(invoker, own), bind('roles/run.admin', 'allUsers')], [bind('roles/run.servicesInvoker', 'allAuthenticatedUsers')], [bind('projects/x/roles/custom', own)],
+        [{ ...bind(invoker, own), condition: { expression: 'true' } }]]) expect(problems(trigger, bindings), JSON.stringify(bindings)).toEqual(wide);
+      // The policy names nobody, but nobody is checked.
+      for (const bindings of [undefined, [bind(invoker, own)]]) expect(problems(trigger, bindings, { invokerIamDisabled: true })).toEqual(wide);
+      expect(problems(trigger, everyone, {}, 'update')).toEqual([]);
+    }
+    expect(problems('callable', everyone)).toEqual([]);
+    expect(problems('callable', [bind(invoker, own)])).toEqual(['f public invoker is false']);
   });
 });
 

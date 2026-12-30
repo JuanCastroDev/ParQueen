@@ -2,5 +2,11 @@
   "schema": "parqueen-deploy-trust-anchor/v1",
   "repository": "JuanCastroDev/ParQueen",
   "purpose": "functions-deploy",
-  "keys": []
+  "keys": [
+    {
+      "id": "parqueen-deploy-20261230",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAWvPIPy+rSbyB+OC6rp1PkG1gbxBC+crXloij2RTDPOo=\n-----END PUBLIC KEY-----\n",
+      "status": "active"
+    }
+  ]
 }

@@ -7,10 +7,11 @@ import * as R from './functions-single-deploy.mjs';
 import * as P from './functions-deploy-policy.mjs';
 import { openSharedJournal, initializeSharedJournal, commitName, genesisRecord } from './functions-deploy-journal-remote.mjs';
 import { mailbox } from './functions-deploy-journal-gcs.mjs';
+import { federatedGet } from './functions-deploy-live.mjs';
 import { decisionFromInspect, signDocument } from './functions-deploy-sign.mjs';
 import { parseStrictJson } from './provenance-evidence.mjs';
 import {
-  makeKey, makeDeployAnchor, buildCanonical, fakeCloud, fakeCli, simDeps, signDecision, signDeviceProof, tmp,
+  makeKey, makeDeployAnchor, buildCanonical, fakeCloud, fakeCli, federatedTools, simDeps, signDecision, signDeviceProof, tmp,
 } from './functions-deploy-fixtures.mjs';
 
 vi.setConfig({ testTimeout: 120000 });
@@ -266,6 +267,24 @@ describe('the protected runner keeps documents and results out of its public log
     expect(await s.run(argv)).toBe(0);
     Object.assign(s.deps, { env: { GITHUB_API_URL: 'https://example.test' } });
     expect(await s.run(argv)).toBe(1);
+  });
+  it('prepares with the credential variable its own Google client sets, and refuses any other value', async () => {
+    const s = hosted(); const { file, toolsRoot } = federatedTools();
+    const env = { GITHUB_API_URL: 'https://api.github.com' };
+    await federatedGet(toolsRoot, file, { env }); // what the real runner does before prepare()
+    expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe(file);
+    const argv = ['inspect', ...flags, '--plan', repo.planA];
+    Object.assign(s.deps, { hosted: true, env, credentialsFile: file });
+    expect(await s.run(argv)).toBe(0);
+    for (const change of [{ credentialsFile: `${file}.other` }, { credentialsFile: null }, { hosted: false, credentialsFile: file }]) {
+      Object.assign(s.deps, { hosted: true, ...change });
+      expect(await s.run(argv)).toBe(1);
+      expect(s.lines.at(-1)).toContain('REFUSED ambient-environment');
+    }
+    // The first check, before any credential is used, stays strict, and the runner hands its path on.
+    const src = readFileSync(join(R.REPO_ROOT, 'scripts/ci/functions-single-deploy.mjs'), 'utf8').replace(/\r\n/g, '\n');
+    expect(src).toContain("problemsOr('ambient-environment', P.ambientProblems(env, { hosted }).map(");
+    expect(src).toContain('  return Object.freeze({\n    hosted, credentialsFile,');
   });
   it('logs only the code of a refusal and keeps the detail in the store', async () => {
     const s = hosted();

@@ -9,6 +9,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { specOf } from './functions-deploy-release.mjs';
+import { PROJECT } from './functions-deploy-policy.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const MANIFEST_PATH = join(here, 'functions-deploy-release.json');
@@ -34,6 +35,9 @@ export const GROUPS = Object.freeze([
 export const CREATED = Object.freeze(['openConversation', 'startRequest', 'submitReport', 'discoverPings', 'recordConversationEvents', 'syncBlockAuthority',
   'syncPublicProfile', 'screenClientReport', 'screenClientChat', 'notifyNewMessage', 'pushHandoffProgress', 'pushHandoffNotice', 'completeHandoffSuccess',
   'adminEraseAccount']);
+// Functions whose stage also replaces their service account: it accepts exactly this one before it
+// writes, and requires the declared one after.
+export const REPLACED_ACCOUNTS = Object.freeze({ adminSuspendUser: 'parqueen-admin-write', adminUnsuspendUser: 'parqueen-admin-write' });
 // Exported functions no release stage deploys: the two Operations, and one that no screen reaches.
 export const EXCLUDED = Object.freeze(['sendMessage', 'generateSmartReplies', 'generateListingDescription']);
 
@@ -46,7 +50,8 @@ export function buildManifest(discovered) {
     throw new Error(`release grouping does not match the source: ungrouped ${missing.join(',') || '-'}; unknown ${unknown.join(',') || '-'}`);
   }
   return { schema: MANIFEST_SCHEMA, stages: GROUPS.map(([id, title, names]) => ({ id, title,
-    functions: names.split(' ').map(name => ({ ...specOf(discovered.find(d => d.id === name)), mode: CREATED.includes(name) ? 'create' : 'update' })) })) };
+    functions: names.split(' ').map(name => ({ ...specOf(discovered.find(d => d.id === name)), mode: CREATED.includes(name) ? 'create' : 'update',
+      ...(REPLACED_ACCOUNTS[name] ? { replacesServiceAccount: `${REPLACED_ACCOUNTS[name]}@${PROJECT.id}.iam.gserviceaccount.com` } : {}) })) })) };
 }
 export const serialize = manifest => `${JSON.stringify(manifest, null, 1)}\n`;
 export function discoverSource(functionsDir = join(here, '..', '..', 'functions')) {

@@ -139,9 +139,9 @@ describe('separate deployment key (FD-G1)', () => {
       expect(['deploy-anchor', 'authority-shape']).toContain(code(() => load(bad)));
     }
   });
-  it('ships with no deploy key: nothing can be authorized until the founder commits one', () => {
+  it('ships exactly the one enrolled deploy key; a decision signed by any other key is refused', () => {
     const shipped = load(readFileSync(new URL('./functions-deploy-trust-anchor.json', import.meta.url), 'utf8'));
-    expect(shipped.keys).toEqual([]);
+    expect(shipped.keys.map(k => [k.id, k.status])).toEqual([['parqueen-deploy-20261230', 'active']]);
     expect(code(() => verifyDecision(signDecision(expected, key, { now }).text, ctx({ anchor: shipped })))).toBe('authority-unknown-key');
   });
 });

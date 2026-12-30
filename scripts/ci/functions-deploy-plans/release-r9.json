@@ -1,0 +1,15 @@
+{
+  "schema": "parqueen-functions-single-deploy-plan/v2",
+  "operation": "R9",
+  "function": "cleanupExpiredInterests,cleanupExpiredSpotsHourly,cleanAvatarOrphans,incrementTotalSpotsPinged,updateTrustOnSpotDelete,joinWaitlist,confirmWaitlist,unsubscribeWaitlist,generateEmailOTP,verifyEmailOTP",
+  "project": {
+    "id": "parkqueen-46475363-ccf36",
+    "number": "768131391875"
+  },
+  "region": "us-central1",
+  "sourceEvidence": {
+    "pr": 448,
+    "head": "e22f8d16302131bd25faa80fbd11bb36277cc707"
+  },
+  "rationale": "Release stage R9 from the reviewed 1.0 source: 10 named functions."
+}

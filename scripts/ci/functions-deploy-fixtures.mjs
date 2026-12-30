@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as P from './functions-deploy-policy.mjs';
 import { git } from './functions-deploy-artifact.mjs';
 import { liveAdapters } from './functions-deploy-live.mjs';
+import { DEPLOY_IDENTITY, impersonationUrl } from './functions-deploy-credentials.mjs';
 import { decisionForPath } from './provenance-change-guard.mjs';
 import { signedBytes, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, decisionTemplate, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
 import {
@@ -30,6 +31,25 @@ export const tmp = (prefix = 'pqfd-') => mkdtempSync(join(tmpdir(), prefix));
 const sha1 = b => createHash('sha1').update(b).digest('hex');
 const hex = n => randomBytes(n).toString('hex');
 export const readRepo = p => readFileSync(join(REPO, ...p.split('/')));
+
+// ── The protected runner's Google sign-in ────────────────────────────────────────────────────────────
+// The shape google-github-actions/auth v3.1.0 writes.
+export const credential = (over = {}) => ({
+  type: 'external_account', audience: DEPLOY_IDENTITY.audience, subject_token_type: DEPLOY_IDENTITY.subjectTokenType, token_url: DEPLOY_IDENTITY.tokenUrl,
+  credential_source: { url: 'https://pipelines.actions.githubusercontent.com/abc/idtoken?audience=x', headers: { Authorization: 'Bearer test' },
+    format: { type: 'json', subject_token_field_name: 'value' } },
+  service_account_impersonation_url: impersonationUrl(DEPLOY_IDENTITY.serviceAccount), ...over,
+});
+// A credential file and a stand-in for the CLI's sign-in modules, for federatedGet.
+export function federatedTools() {
+  const toolsRoot = tmp('pqfd-tools-'); mkdirSync(join(toolsRoot, 'lib'));
+  const file = join(toolsRoot, 'gha-creds.json'); writeFileSync(file, JSON.stringify(credential()));
+  writeFileSync(join(toolsRoot, 'package.json'), JSON.stringify({ name: 'firebase-tools', version: P.TOOLCHAIN.firebaseTools.version }));
+  writeFileSync(join(toolsRoot, 'lib', 'requireAuth.js'), 'exports.requireAuth = async o => { globalThis.pqAuth = o; };');
+  writeFileSync(join(toolsRoot, 'lib', 'apiv2.js'), 'exports.Client = class {};');
+  writeFileSync(join(toolsRoot, 'lib', 'auth.js'), 'exports.getGlobalDefaultAccount = () => null;');
+  return { toolsRoot, file };
+}
 
 // ── Keys and signed documents ─────────────────────────────────────────────────────────────────────
 export function makeKey(id = 'sim-founder-01', status = 'active') {
@@ -349,10 +369,14 @@ export function releaseCloudSpec(spec, over = {}) {
     event: spec.trigger === 'event', schedule: spec.schedule || null, private: spec.trigger !== 'callable', ...(event ? { eventTrigger: event } : {}), ...over,
   };
 }
-// Production before stage R1: A and B at their denied starts and every function the manifest says exists.
+// The recorded start state before stage R1: A and B at their denied starts and every function the manifest
+// says exists, with the label siblings of the policy and the replaced accounts of the manifest.
 export function releaseFleet() {
   const updates = Object.values(P.RELEASE_STAGES).flatMap(s => s.functions).filter(f => f.mode === 'update');
-  return [...defaultFleet().filter(f => ['sendMessage', 'generateSmartReplies'].includes(f.id)), ...updates.map(f => releaseCloudSpec(f))];
+  const recorded = id => { const s = P.DENIED_LABEL_SIBLINGS.find(x => x.function === id); return s ? { hash: s.hash, rev: s.revision } : {}; };
+  return [...defaultFleet().filter(f => ['sendMessage', 'generateSmartReplies'].includes(f.id)),
+    ...updates.map(f => releaseCloudSpec(f, { ...recorded(f.name), ...(f.replacesServiceAccount ? { sa: f.replacesServiceAccount } : {}) })),
+    { id: 'generateListingDescription', ...recorded('generateListingDescription'), sa: sa('parqueen-ai'), max: 20, secrets: [] }];
 }
 // What discovery reports for the release functions.
 export function releaseDiscovery() {
@@ -426,7 +450,8 @@ export function fakeCloud(fleet = defaultFleet(), { pageSize = 2, standalone = t
       svcs.set(svc, { name: svc, generation: '4', observedGeneration: '4', uri: `https://${f.id.toLowerCase()}-x.a.run.app`, ingress: 'INGRESS_TRAFFIC_ALL',
         traffic: [{ type: LATEST, percent: 100 }], trafficStatuses: [{ type: LATEST, revision: f.rev, percent: 100 }],
         latestReadyRevision: `${svc}/revisions/${f.rev}`, terminalCondition: { type: 'Ready', state: 'CONDITION_SUCCEEDED' } });
-      iams.set(svc, { bindings: [{ role: 'roles/run.invoker', members: [f.private ? 'serviceAccount:trigger@example.invalid' : 'allUsers'] }], etag: 'BwX' });
+      // The CLI gives a callable everyone and a schedule its own account, and writes no policy for an event.
+      iams.set(svc, { ...(f.private && f.event ? {} : { bindings: [{ role: 'roles/run.invoker', members: [f.private ? `serviceAccount:${f.sa}` : 'allUsers'] }] }), etag: 'BwX' });
       putRevision(svc, f.rev);
     }
     if (f.schedule && region === P.REGION) {
@@ -566,9 +591,12 @@ export function fakeCli(cloud, behaviour = {}) {
         cloud.addFunction(releaseCloudSpec(P.releaseSpec(id), { hash: 'a'.repeat(40), rev: `${id.toLowerCase()}-00000-new` }));
         fn = cloud.fns.get(fnFull(id));
       }
+      // The real CLI sends the declared account with every update.
+      if (!behaviour.keepAccount && P.releaseSpec(id)) fn.serviceConfig.serviceAccountEmail = P.releaseSpec(id).serviceAccount;
       const secrets = fn.serviceConfig.secretEnvironmentVariables || [];
       const versions = Object.fromEntries(secrets.filter(x => id !== 'generateSmartReplies').map(x => [x.secret, x.version]));
-      cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2, versions), upload, secrets: id === 'generateSmartReplies' ? [] : secrets });
+      // The real CLI leaves a binding the source no longer declares out of its update mask, so it stays.
+      cloud.deploy(id, { hash: behaviour.hash || oracleLabel(fdir, env2, versions), upload, secrets: id === 'generateSmartReplies' && behaviour.secretsAfter ? behaviour.secretsAfter(secrets) : secrets });
     }
     if (behaviour.result) return behaviour.result;
     return { code: 0, signal: null };

@@ -280,8 +280,9 @@ describe('founder evidence document', () => {
     expect(anchor.keys.map((entry) => ({ id: entry.id, status: entry.status }))).toEqual([
       { id: 'parqueen-founder-20261027', status: 'revoked' },
       { id: 'parqueen-founder-20261028-r1', status: 'active' },
+      { id: 'parqueen-founder-standby-20261230', status: 'active' },
     ]);
-    expect(anchor.keys.filter((entry) => entry.status === 'active')).toHaveLength(1);
+    expect(anchor.keys.filter((entry) => entry.status === 'active')).toHaveLength(2);
     expect(anchor.keys.filter((entry) => entry.status === 'revoked')).toHaveLength(1);
     for (const entry of anchor.keys) {
       expect(entry.publicKey).toContain('BEGIN PUBLIC KEY');
