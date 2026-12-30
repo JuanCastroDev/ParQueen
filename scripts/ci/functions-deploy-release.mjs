@@ -7,6 +7,7 @@
 // byte). `functions-deploy-release-manifest.mjs` regenerates it from the functions source.
 import { PROJECT, REGION, CLI_DEFAULTS } from './functions-deploy-policy.mjs';
 import { digestOf, stableJson } from './functions-deploy-artifact.mjs';
+import { foreignSecretKeys, invokerDigest } from './functions-deploy-live.mjs';
 
 export const DEFAULT_BUCKET = '$DEFAULT_BUCKET';
 const fnName = id => `projects/${PROJECT.id}/locations/${REGION}/functions/${id}`;
@@ -60,7 +61,7 @@ export function declaredProblems(op, discovered) {
     for (const [k, v] of Object.entries(o)) if (!allowed.has(k) && !isReset(v)) p.push(`${want.name} declares option ${k}`);
     if (o.labels && stableJson(o.labels) !== '{}') p.push(`${want.name} declares labels`);
     const declared = specOf(ep);
-    const reviewed = Object.fromEntries(Object.entries(want).filter(([k]) => k !== 'mode'));
+    const reviewed = Object.fromEntries(Object.entries(want).filter(([k]) => !['mode', 'replacesServiceAccount'].includes(k)));
     if (stableJson(declared) !== stableJson(reviewed)) p.push(`${want.name} source declaration differs from the reviewed release manifest`);
   }
   return p;
@@ -69,6 +70,10 @@ export function declaredProblems(op, discovered) {
 const mib = (text) => { const m = /^(\d+)(Mi|Gi|M|G)$/.exec(String(text)); return m ? Number(m[1]) * (m[2].startsWith('G') ? 1024 : 1) : NaN; };
 const secretKeys = row => row.runtime.secrets.map(s => s.split('=')[0]).sort();
 
+// The account an existing target may run under before its stage writes: the declared one, or the old one
+// the manifest names. (After a partial attempt some targets already have the declared one.)
+const accountBefore = (want, row) => (want.replacesServiceAccount && row.runtime.serviceAccountEmail === want.replacesServiceAccount
+  ? { ...want, serviceAccount: want.replacesServiceAccount } : want);
 // Declared identity and runtime against one live row. Used before (a deploy must not silently change
 // anything) and after.
 export function runtimeProblems(want, row) {
@@ -80,6 +85,7 @@ export function runtimeProblems(want, row) {
   if (r.minInstanceCount !== CLI_DEFAULTS.minInstanceCount) p.push(`${id} minInstanceCount ${r.minInstanceCount}`);
   if (r.ingressSettings !== CLI_DEFAULTS.ingressSettings) p.push(`${id} ingress ${r.ingressSettings}`);
   if (stableJson(secretKeys(row)) !== stableJson(want.secrets)) p.push(`${id} secrets ${secretKeys(row).join(',') || 'none'}`);
+  for (const k of foreignSecretKeys(row)) p.push(`${id} secret ${k} is in another project`);
   if (r.secretVolumes) p.push(`${id} has secret volumes`);
   if (row.callable !== (want.trigger === 'callable')) p.push(`${id} callable marker differs`);
   p.push(...triggerProblems(want, row));
@@ -147,6 +153,18 @@ export function targetState(op, snap, { priorAttempted = [] } = {}) {
   return { present, create, problems };
 }
 
+// A new callable is reachable by the public (App Check and auth are enforced in code). A new trigger or schedule
+// has either no policy of its own (the CLI writes none for an event) or exactly its own account as the invoker:
+// any other member, role or condition, or a switched-off check, is refused. The CLI sets a callable's public
+// invoker only when it creates the function, so this holds for every function a stage creates, also for one that
+// an earlier attempt of the stage made. Roles inherited from the project are not part of a service's policy.
+export function invokerProblems(want, svc) {
+  if (want.mode !== 'create' || !svc) return [];
+  if (want.trigger === 'callable') return svc.invokerPublic ? [] : [`${want.name} public invoker is false`];
+  const reviewed = [[], [`serviceAccount:${want.serviceAccount}`]].map(invokerDigest);
+  return reviewed.includes(svc.iamSha256) ? [] : [`${want.name} may be invoked by others than its own account`];
+}
+
 // Rows of a verified receipt, for either receipt shape.
 export const receiptRows = receipt => (receipt.after.targets ? receipt.after.targets : [{ target: receipt.after.target, service: receipt.after.service }]);
 
@@ -161,7 +179,7 @@ export function beforeProblems(op, snap, { predecessorReceipt, state, h }) {
   }
   for (const want of op.functions.filter(f => state.present.includes(f.name))) {
     const row = snap.functions.find(f => f.id === want.name);
-    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(want, row));
+    p.push(...h.servingProblems(snap, row, row.runtime.revision), ...runtimeProblems(accountBefore(want, row), row), ...invokerProblems(want, h.svcOf(snap, row)));
   }
   return p;
 }
@@ -191,22 +209,20 @@ export function afterProblems(op, before, after, { predictedHashes, envSha256, j
     const ta = after.functions.find(f => f.name === fnName(id));
     if (!ta) { p.push(`${id} is missing after the deploy`); continue; }
     if (ta.hash !== predictedHashes[id]) p.push(`${id} hash is not the predicted label`);
-    p.push(...h.servingProblems(after, ta, ta.runtime.revision), ...runtimeProblems(want, ta));
+    const sa = h.svcOf(after, ta);
+    p.push(...h.servingProblems(after, ta, ta.runtime.revision), ...runtimeProblems(want, ta), ...invokerProblems(want, sa));
     if (ta.build.entryPoint !== id) p.push(`${id} entry point ${ta.build.entryPoint}`);
     if (ta.runtime.envSha256 !== envSha256) p.push(`${id} environment is not the reviewed dotenv`);
-    const sa = h.svcOf(after, ta);
     const tb = before.functions.find(f => f.name === ta.name);
     if (tb) {
       if (ta.runtime.revision === tb.runtime.revision) p.push(`${id} revision not replaced`);
       if (ta.build.name === tb.build.name) p.push(`${id} build not replaced`);
       for (const k of ['labelsSha256', 'environment']) if (ta[k] !== tb[k]) p.push(`${id}.${k} changed`);
-      for (const k of Object.keys(tb.runtime)) if (k !== 'revision' && stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${id}.${k} changed`);
+      // runtimeProblems above already required the declared account; only a recorded old one may give way.
+      const mayChange = ['revision', ...(tb.runtime.serviceAccountEmail === want.replacesServiceAccount ? ['serviceAccountEmail'] : [])];
+      for (const k of Object.keys(tb.runtime)) if (!mayChange.includes(k) && stableJson(ta.runtime[k]) !== stableJson(tb.runtime[k])) p.push(`${id}.${k} changed`);
       const sb = h.svcOf(before, tb);
       if (sa) for (const k of ['name', 'uri', 'ingress', 'iamSha256', 'invokerPublic', 'invokerSha256']) if (stableJson(sa[k]) !== stableJson(sb[k])) p.push(`${id} service ${k} changed`);
-    } else if (sa) {
-      // A new callable is reachable by the public (App Check and auth are enforced in code); a new
-      // trigger or schedule is not.
-      if (sa.invokerPublic !== (want.trigger === 'callable')) p.push(`${id} public invoker is ${sa.invokerPublic}`);
     }
   }
   for (const d of h.deniedOccurrences(after)) p.push(`denied state after: ${d}`);
@@ -219,6 +235,7 @@ export function plannedDelta(op, before, predictedHashes, { force }) {
     functions: op.functions.map((f) => {
       const row = before.functions.find(x => x.id === f.name);
       return { name: f.name, change: row ? 'update' : 'create', trigger: f.trigger, serviceAccount: f.serviceAccount,
+        ...(row && row.runtime.serviceAccountEmail !== f.serviceAccount ? { serviceAccountBefore: row.runtime.serviceAccountEmail } : {}),
         hash: { from: row ? row.hash : null, to: predictedHashes[f.name] } };
     }),
     force,

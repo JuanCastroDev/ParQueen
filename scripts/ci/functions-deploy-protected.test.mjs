@@ -3,12 +3,13 @@
 import { describe, it, expect } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as P from './functions-deploy-policy.mjs';
 import { DEPLOY_IDENTITY, impersonationUrl, parseFederationCredential } from './functions-deploy-credentials.mjs';
-import { launchArgumentProblems, processRun, productionLauncher } from './functions-deploy-launcher.mjs';
+import { credential, federatedTools } from './functions-deploy-fixtures.mjs';
+import { launchArgumentProblems, launchEnvironment, processRun, productionLauncher } from './functions-deploy-launcher.mjs';
 import { accessToken, storageRequest, gcsStore } from './functions-deploy-journal-gcs.mjs';
 import { federatedGet } from './functions-deploy-live.mjs';
 import { parseArgs } from './functions-single-deploy.mjs';
@@ -24,13 +25,6 @@ const hostedEnv = () => ({
   GITHUB_API_URL: 'https://api.github.com',
 });
 
-// The shape google-github-actions/auth v3.1.0 writes.
-const credential = (over = {}) => ({
-  type: 'external_account', audience: DEPLOY_IDENTITY.audience, subject_token_type: DEPLOY_IDENTITY.subjectTokenType, token_url: DEPLOY_IDENTITY.tokenUrl,
-  credential_source: { url: 'https://pipelines.actions.githubusercontent.com/abc/idtoken?audience=x', headers: { Authorization: 'Bearer test' },
-    format: { type: 'json', subject_token_field_name: 'value' } },
-  service_account_impersonation_url: impersonationUrl(DEPLOY_IDENTITY.serviceAccount), ...over,
-});
 const parse = over => parseFederationCredential(JSON.stringify(credential(over)));
 
 describe('protected environment', () => {
@@ -49,6 +43,17 @@ describe('protected environment', () => {
     expect(P.ambientProblems({ GITHUB_API_URL: 'https://example.test' }, { hosted: true })).toEqual(['GITHUB_API_URL']);
     expect(P.ambientProblems({ GOOGLE_APPLICATION_CREDENTIALS: 'x', FIREBASE_TOKEN: 'x', HTTPS_PROXY: 'x' }, { hosted: true }))
       .toEqual(['FIREBASE_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS', 'HTTPS_PROXY']);
+  });
+  it('allows the credential variable only on the protected runner, and only at the path that runner was given', () => {
+    const env = { GOOGLE_APPLICATION_CREDENTIALS: 'D:\\a\\gha-creds.json' };
+    const credentialsFile = env.GOOGLE_APPLICATION_CREDENTIALS;
+    expect(P.ambientProblems(env, { hosted: true, credentialsFile })).toEqual([]);
+    for (const options of [{}, { credentialsFile }, { hosted: true }, { hosted: true, credentialsFile: 'D:\\a\\other.json' }]) {
+      expect(P.ambientProblems(env, options)).toEqual(['GOOGLE_APPLICATION_CREDENTIALS']);
+    }
+    for (const empty of ['', undefined]) {
+      expect(P.ambientProblems({ GOOGLE_APPLICATION_CREDENTIALS: empty }, { hosted: true, credentialsFile: empty })).toEqual(['GOOGLE_APPLICATION_CREDENTIALS']);
+    }
   });
 });
 
@@ -73,12 +78,7 @@ describe('federated deploy identity', () => {
     }
   });
   it('uses the federation file with no stored login, and refuses when the CLI has one', async () => {
-    const tools = tmp(); mkdirSync(join(tools, 'lib'));
-    const file = join(tools, 'gha-creds.json'); writeFileSync(file, JSON.stringify(credential()));
-    writeFileSync(join(tools, 'package.json'), JSON.stringify({ name: 'firebase-tools', version: P.TOOLCHAIN.firebaseTools.version }));
-    writeFileSync(join(tools, 'lib', 'requireAuth.js'), 'exports.requireAuth = async o => { globalThis.pqAuth = o; };');
-    writeFileSync(join(tools, 'lib', 'apiv2.js'), 'exports.Client = class {};');
-    writeFileSync(join(tools, 'lib', 'auth.js'), 'exports.getGlobalDefaultAccount = () => null;');
+    const { toolsRoot: tools, file } = federatedTools();
     const env = {};
     const out = await federatedGet(tools, file, { env });
     expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe(file);
@@ -118,6 +118,30 @@ describe('launcher', () => {
     expect((await processRun(join(dir, 'missing.exe'), script, args, { cwd: dir, env, timeoutMs: 30000 })).error).toBe('ENOENT');
     expect((await processRun(process.execPath, script, ['hang'], { cwd: dir, env, timeoutMs: 500 })).timedOut).toBe(true);
   }, 60000);
+});
+
+describe('what the pinned CLI needs beside the sealed workspace', () => {
+  it('keeps the CLI debug log out of the workspace, its permission forecasts off, and adds nothing else but the credential', () => {
+    const cwd = join(tmp(), 'ws');
+    const env = launchEnvironment({ PATH: 'p' }, { cwd, credentialsFile: 'c.json' });
+    expect(Object.keys(env).sort()).toEqual(['FIREBASE_DEBUG_PATH', 'FIREBASE_SKIP_INFORMATIONAL_IAM', 'GOOGLE_APPLICATION_CREDENTIALS', 'PATH']);
+    expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe('c.json');
+    // The launcher cannot be built while execution is disabled, so that it uses this is checked as text.
+    expect(read('scripts/ci/functions-deploy-launcher.mjs')).toContain('env: launchEnvironment(env, { cwd, credentialsFile })');
+    expect(relative(cwd, env.FIREBASE_DEBUG_PATH).split(sep)).toEqual(['..', 'cli-log', 'firebase-debug.log']);
+  });
+  it('writes a shim that starts the installed SDK from where the CLI looks for it', async () => {
+    const root = tmp(); const seen = join(root, 'seen.json');
+    const target = join(root, 'functions', 'node_modules', 'firebase-functions', 'lib', 'bin', 'firebase-functions.js');
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, `require('fs').writeFileSync(${JSON.stringify(seen)}, JSON.stringify(process.argv.slice(2)));`);
+    const shim = join(root, ...P.SDK_SHIM.path.split('/')); mkdirSync(dirname(shim), { recursive: true }); writeFileSync(shim, P.SDK_SHIM.text);
+    expect(P.SDK_SHIM.path).toBe('node_modules/.bin/firebase-functions');
+    expect(P.SDK_SHIM.text).toBe("#!/usr/bin/env node\nrequire('../../functions/node_modules/firebase-functions/lib/bin/firebase-functions.js');\n");
+    const ran = await processRun(process.execPath, shim, ['source-dir'], { cwd: root, env: { SYSTEMROOT: process.env.SYSTEMROOT || '' }, timeoutMs: 30000 });
+    expect(ran.code).toBe(0);
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual(['source-dir']);
+  });
 });
 
 describe('private journal store', () => {
@@ -242,5 +266,10 @@ describe('backend-deploy workflow', () => {
     expect(wf).toContain(`service_account: ${DEPLOY_IDENTITY.serviceAccount}\n`);
     expect(wf).toContain(`node-version: ${P.TOOLCHAIN.node.version.slice(1)}\n`);
     expect(wf).toContain(`npm@${P.TOOLCHAIN.npm.version} `);
+  });
+  it('checks out the committed bytes and installs npm where the guard looks for it', () => {
+    const at = text => { const i = wf.indexOf(text); expect(i).toBeGreaterThan(0); return i; };
+    expect(at('git config --global core.autocrlf false')).toBeLessThan(at('uses: actions/checkout@'));
+    expect(wf).toContain(`npm install -g npm@${P.TOOLCHAIN.npm.version} --prefix (Split-Path (Get-Command node).Source) `);
   });
 });

@@ -14,12 +14,21 @@ Two single-function operations run first, in this order only, then the release s
 | Operation | Function | What it may change | Prerequisites |
 |---|---|---|---|
 | **A** | `sendMessage` | Replace the denied revision with main's source: App Check enforced, max 20 instances, `parqueen-user` service account, product access, the transactional account-deletion fence, authentication, moderation and membership checks. | Physical iPhone TestFlight App Check proof (≤ 7 days old), A plan, A founder decision with its own HOLD exception. |
-| **B** | `generateSmartReplies` | Replace the denied revision with the retired handler: authentication and product access, then `{ replies: [] }`. Max 20 instances, `parqueen-ai` service account. The `GEMINI_API_KEY` binding is the only removal allowed. | A verified **A** receipt in the same environment's journal, A still exactly as receipted on a fresh read, B plan, B founder decision with its own HOLD exception. |
+| **B** | `generateSmartReplies` | Replace the denied revision with the retired handler: authentication and product access, then `{ replies: [] }`. Max 20 instances, `parqueen-ai` service account. The `GEMINI_API_KEY` binding is the only removal allowed; it may also stay, unchanged and unused (below). | A verified **A** receipt in the same environment's journal, A still exactly as receipted on a fresh read, B plan, B founder decision with its own HOLD exception. |
 
 An A decision never authorizes B, and B never runs first. A `generateSmartReplies` that is still
 at its recorded denied starting revision is the expected pending state after A. It does not
 invalidate A. Any other change to it, any other denied state, and any change anywhere else
 fails A.
+
+**The Gemini binding after B.** The pinned Functions SDK (7.4.0) and CLI do not clear a secret binding that the source
+stops declaring (firebase-tools issue 11439, fixed in firebase-functions 7.4.1). So B is `verified` with the binding
+gone or exactly as it was. The deployed handler does not use it; the source invariants of B prove that. Clearing it
+takes a new reviewed `functions/` source.
+
+**Functions that share a denied label.** A label names an upload, not a function. `DENIED_LABEL_SIBLINGS` in the
+policy records three functions that share one with a denied revision, each at its exact revision. A denied label
+anywhere else still refuses.
 
 ## Release stages (after A and B)
 
@@ -55,24 +64,47 @@ with those functions unchanged since the receipt. Index and rules deploys are no
 runner; follow the rollout runbook for where they fall.
 
 **Before** a stage writes: every existing target runs under the reviewed identity, limits, secrets, trigger and retry
-policy, with the dotenv env; every new one is absent; scheduled jobs exist and are enabled; the fleet (committed
+policy, with the dotenv env (where the manifest names a `replacesServiceAccount`, exactly that account is accepted too;
+after the stage only the declared one is); every new one is absent; scheduled jobs exist and are enabled; the fleet (committed
 baseline plus what verified receipts created) matches production exactly.
-**After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger is
-not; hashes are the predicted labels; uploads equal the sealed manifest; no scheduler job or other service changed.
-Anything else is `failed` or `unresolved`, exactly as for A and B.
+**After:** only the named functions changed or appeared; each new callable is publicly invokable and each new trigger only
+by its own account: no other member, role or condition, and the invoker check on (a repeat checks this before it writes, too); hashes are the predicted labels; uploads equal the sealed manifest; no
+scheduler job or other service changed. Anything else is `failed` or `unresolved`, exactly as for A and B.
+A secret binding counts as unchanged only with the same project, secret and version; the project's id and number are the same project.
 
-**Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may retry the same stage;
-functions the failed attempt created are then accepted as present and are redeployed.
+**Not covered here:** roles inherited from the project do not appear in a service's own policy. Verify the effective
+permissions of the trigger accounts and services in Google Cloud before the first stage.
+
+**Partial deploy.** The attempt is `failed`. A new decision that names it in `resolves` may repeat the same stage;
+functions the failed attempt created are then accepted as present and are redeployed, if they are complete. If the new
+revision of an existing function never becomes ready, every read refuses (`inventory-unstable`) until its service is ready
+again.
+
+**A half-made new function.** The creation of a function can stop part way. The guard does not deploy over what is left:
+- It has no service, or one that never becomes ready. Then production cannot be read: `inspect` and `fleet` refuse
+  (`metadata-incomplete` or `inventory-unstable`), and the attempt stays `unresolved`, also after `reconcile` or a day's wait.
+- It is `FAILED`, or a callable without its public invoker, which the CLI sets only when it creates the function. The
+  attempt is `failed`, and `inspect` of the same stage refuses with `start-state` and names the function.
+
+The way out is the same for both. It writes outside the guard, so it needs the founder's written authorization:
+1. Delete exactly that function: `gcloud functions delete <name> --region=us-central1 --project=<project id>`. It must be one
+   the manifest marks `create` and this attempt made. Never delete a function that existed before the stage.
+2. If the attempt reads `unresolved`, run `reconcile`. It then ends `failed`.
+3. `inspect` the same stage again and sign, naming the attempt. The repeat creates the function anew.
 
 **`--force`.** The pinned CLI refuses, non-interactively, to create a retried event function without it, so stages
 that do (R2, R3) add it. It also silences the CLI's other prompts, so the runner checks what they guard first: named
 functions only (nothing can be deleted), no trigger or runtime change, and an existing `gcf-artifacts` cleanup policy
 (otherwise the CLI would create one).
 
-**Not proven, and what a reviewer should test.** Multi-function behaviour of the real CLI was read from its source,
-not run against a project. Live trigger, scheduler and repository shapes are modelled from those sources and public
-API documents. A secret rotated since a function's last deploy makes that stage end `failed` after the write. A
-first-time Eventarc or invoker grant the deploying identity cannot make ends in a failed or partial deploy.
+**Not proven, and what a reviewer should test.** The pinned CLI has run A, B and the release stages under this guard
+only offline, against a local stand-in for Google, not against a project. `inspect` never starts the CLI, so a dry run
+does not test the launch. Live trigger, scheduler and repository shapes are modelled from the CLI's source and public
+API documents. A secret rotated since a function's last deploy makes that stage end `failed` after the write.
+
+**Invokers of event triggers.** The CLI sets none, and Eventarc calls each trigger as its own runtime account. So the
+runtime accounts of the new triggers need `roles/run.invoker` on the project before R2. A grant on a single service,
+made after that service is in a receipt, changes its policy and stops the next stage.
 
 **Founder evidence expires** (14 days by default, 30 at most), and every run re-verifies it for the source, the plan and
 every transition. After that, a signed renewal keeps it usable up to 60 days after the original private run
@@ -105,14 +137,14 @@ unchanged and names neither function; policy tests keep both that way.
 ## How an operation runs
 
 1. **Inspect** (read-only): `node scripts/ci/functions-single-deploy.mjs inspect --operation A --plan scripts/ci/functions-deploy-plans/operation-a.json --plan-pr <N> [--transition-prs <N>,<N>] [--device-proof proof.json]`
-   - Refuses ambient credentials and overrides by name (`FIREBASE_*`, `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`, proxies, `NODE_OPTIONS`, CA overrides, `XDG_CONFIG_HOME`, `GH_HOST`, the session variable), before any read.
+   - Refuses ambient credentials and overrides by name (`FIREBASE_*`, `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`, proxies, `NODE_OPTIONS`, CA overrides, `XDG_CONFIG_HOME`, `GH_HOST`, the session variable), before any read. The protected runner then sets `GOOGLE_APPLICATION_CREDENTIALS` itself, for its own reads; the second check accepts it there only at exactly that path.
    - Verifies the pinned Node and Firebase CLI by content digest, not version.
    - Resolves `main` from GitHub and fetches it from the canonical public URL into the runner's own cache. Replacement objects are ignored, the tree must match, and the clock must agree with GitHub's.
    - Verifies the controller files and trust anchor against the bytes on main.
    - Verifies main's active rules (both required checks from GitHub Actions, strict, no force-push, no deletion).
    - Verifies the source PR and the plan PR separately: merged into main, head unchanged, critical paths classified, founder evidence verified by the existing verifier through its renewal history and mirrors, every changed path identical in the PR's merge result, and every deployable path (and the plan) unchanged on main since that merge.
    - Behaviour evidence: for the source head and the plan head, the newest run of `pr-gate.yml` (event `pull_request`) and of `provenance-change-guard.yml` (event `pull_request_target`) on that exact SHA succeeded, and the named steps (Functions integration and isolated suites, DEPLOY GUARD, DEPLOY SURFACE) ran and succeeded. A skipped step is not evidence.
-   - Seals the functions workspace from main's blobs into a fresh directory, installs exactly the lockfile with scripts disabled, runs offline discovery, and checks the source invariants and required test files.
+   - Seals the functions workspace from main's blobs into a fresh directory, installs exactly the lockfile with scripts disabled, adds one file of its own (`node_modules/.bin/firebase-functions`, which the CLI needs to start the SDK; sealed, never uploaded), runs offline discovery, and checks the source invariants and required test files.
    - Reads the production inventory until it is stable, checks the exact start state and the prerequisites, then requires the function and Cloud Run service names, in every region, to equal the reviewed fleet baseline on main. It prints the readable delta and the decision fields to sign.
 2. **Decision** (outside the runner): the founder signs a `parqueen-founder-deploy-decision/v2` binding every identity printed by inspect, including the digest of the accepted evidence set, plus a HOLD exception clause for that operation. The runner cannot sign. The founder signs with the separate deploy key (FD-G1):
    `node scripts/ci/functions-deploy-sign.mjs sign <inspect report> <output file>`. The HOLD statement it writes names the functions, the window is two hours, and the guard's own verifier must accept the result before it is written.
@@ -125,6 +157,7 @@ unchanged and names neither function; policy tests keep both that way.
    - No change and no operation after the gate opened: `unresolved`, whatever the exit code and however long ago. It blocks and is never relaunched; only a correlated outcome (production changes, or a finished operation on the target appears) ends it, by `reconcile`. An attempt that never surfaces anything stays blocked until the founder abandons it (`dispose`, below).
    - Exactly the planned transition, the predicted label, the hook consumed, and an uploaded archive equal to the sealed manifest file by file: `verified`, with a receipt.
    - Anything else: `failed`. A failed (or abandoned) attempt blocks the next operation until a later founder decision names it in `resolves`: sign that decision with `functions-deploy-sign.mjs sign <report> <output> --resolves <attempt id>`. The confirmation screen lists what it resolves.
+     This repeats a release stage. A or B can be repeated only while production still shows its recorded revision and label. Once a write has landed, `inspect` of the same operation refuses with `start-state` and the next one with `predecessor-missing`. Going on then takes a new reviewed change: a new recorded start and, because the same source would give the label that is already live, new `functions/` source. The function keeps serving meanwhile.
    - An after-read that cannot complete leaves the attempt `unresolved`, which also blocks.
 5. **Reconcile**: `reconcile --attempt <id> [--process-gone]` re-reads production for an unresolved attempt and records a terminal outcome without launching anything. After a crash during launch, `--process-gone` (the operator confirms the runner and the CLI are no longer running) is required before reconcile reads anything; it never replaces the exit record, so such an attempt ends only with a correlated outcome, or stays unresolved until the founder abandons it. Reconcile never synthesizes an exit and applies the same outcome rules.
 
@@ -189,7 +222,7 @@ manual only, from `main` only, behind the `production-backend` environment. Pass
 | Toolchain | The pinned Node and npm, and the Firebase CLI installed by `npm ci` from `scripts/ci/deploy-toolchain` (its tree has its own pin). |
 | Journal | A private Cloud Storage bucket (below). A journal without its first commit is refused. Each publish creates the next numbered commit only if it does not exist, so of two runs from one state only one can publish its reservation. The launch record is published before the launch, or nothing is launched. Commits may only add records. |
 | Public log | The repository is public, and so are its workflow logs. Signed documents are read by name from the bucket's `inbox/`. Full results, refusal details and the CLI's output go to `reports/`. The log carries the mode, the outcome, the attempt id and the report's name. |
-| Launcher | The sealed arguments, directory and environment of the attempt, plus the credential path. It accepts only a scoped `--only functions:` deploy of this project, never a simulation argument. |
+| Launcher | The sealed arguments, directory and environment of the attempt, plus the paths of the credential and of the CLI's debug log (outside the workspace, where the hook would refuse it), and with the CLI's own permission forecast off (it asks for a right this identity must not have; Google still checks every request). It accepts only a scoped `--only functions:` deploy of this project, never a simulation argument. |
 | Receipt | Per function: build id, source generation, upload digest, serving revision and image digest. A serving image the build did not produce fails the attempt. If the build lists no images the receipt says `not-reported`. |
 
 ### Why the journal is a bucket and not a private GitHub repository
@@ -212,8 +245,9 @@ and the founder.
 Each step changes production infrastructure or keys and needs the founder's own authorization.
 
 1. **Deploy key.** `node scripts/ci/functions-deploy-sign.mjs keygen <file outside every repository>`,
-   then commit the printed public entry to `scripts/ci/functions-deploy-trust-anchor.json` in a
-   reviewed pull request. Keep the file and passphrase apart. The provenance key is not used.
+   or an encrypted Ed25519 key made with OpenSSL. Then commit its public entry to
+   `scripts/ci/functions-deploy-trust-anchor.json` in a reviewed pull request. Keep the file and
+   passphrase apart. The provenance key is not used.
 2. **Bucket** (private, versionless, with retention):
 
 ```powershell
@@ -235,23 +269,27 @@ gcloud storage buckets create gs://parqueen-46475363-ccf36-deploy-journal --proj
    account `parqueen-deployer`, with no key. The provider's condition:
    `assertion.repository_id=='1138687459' && assertion.ref=='refs/heads/main' && assertion.environment=='production-backend' && assertion.workflow_ref=='JuanCastroDev/ParQueen/.github/workflows/backend-deploy.yml@refs/heads/main'`.
    The last clause keeps any other workflow on `main` from using the identity.
-6. **Least-privilege roles** for that account, to be confirmed by a read-only dry run and adjusted
-   only by review: Cloud Functions Admin; Service Account User on each runtime account the deployed
-   functions use, and on no other; read-only viewers for Cloud Run, Cloud Build, Cloud Scheduler,
-   Artifact Registry and Secret Manager; Storage Object Viewer on the bucket that holds the functions'
-   uploaded source (normally `gcf-v2-sources-768131391875-us-central1`), which the guard downloads to
-   compare; the two journal bucket roles above. Deploying scheduled and event-triggered functions may
-   also need Cloud Scheduler, Eventarc or Cloud Run Admin; that is **not verified**.
+6. **Least-privilege roles** for that account, adjusted only by review: Cloud Functions Admin (it already covers Cloud
+   Run, Cloud Build, Artifact Registry and Eventarc as far as the CLI uses them); Cloud Scheduler Viewer and Secret
+   Manager Viewer; a custom role with `cloudscheduler.jobs.update`, `firebase.projects.get`,
+   `datastore.databases.getMetadata` and `serviceusage.services.use`; Service Account User on each runtime account the
+   deployed functions use and on the account that builds them (normally the Compute Engine default account), and on no
+   other; Storage Object Viewer on the bucket that holds the functions' uploaded source (normally
+   `gcf-v2-sources-768131391875-us-central1`), which the guard downloads to compare; the two journal bucket roles above.
+   The list comes from the requests that the pinned CLI makes and from Google's role definitions. It is **not verified**
+   against the project: a read-only dry run does not start the CLI.
 7. **Bypass and audit:** an alert on function deployments and on changes to this bucket's policy and
    retention made by any principal other than the deploy account.
 
-Not verified until the first dry run: that the hosted image sets no variable the guard refuses (the
-refusal report names it), the roles in step 6, and whether real Cloud Build records list their images.
+Tried on the hosted image, without a sign-in: it sets no variable the guard refuses (if a later image does,
+the refusal report names it). Not verified until the first dry run: whether real Cloud Build records list their
+images. Not verified until the first real operation: the roles in step 6.
 
 ### Deployment plans
 
 The runner reads its plan from `main`, and a plan names the reviewed source pull request and head.
-After the source is merged, write all eleven in one step, then review them in their own pull request:
+After the source is merged, write all eleven in one step, then review them in a pull request of their own or together with
+the deploy key:
 
 ```powershell
 node scripts/ci/functions-deploy-plans.mjs --pr <number> --head <40-character head> --write
@@ -261,7 +299,7 @@ node scripts/ci/functions-deploy-plans.mjs --pr <number> --head <40-character he
 
 | Decision | Approved design | State |
 |---|---|---|
-| FD-G1 signing | A separate deploy key; the provenance key and past evidence unchanged. | Built. No key exists or is committed. |
+| FD-G1 signing | A separate deploy key; the provenance key and past evidence unchanged. | Built. The public key is enrolled; no decision has been signed. |
 | FD-G2 journal | A private, protected durable journal. | Built on a private bucket. Not created. |
 | FD-G3 runner | GitHub-hosted Windows, founder approval, `main` only. | Workflow written. Environment not created. |
 | FD-G4 identity | Short-lived federated identity, reviewed least privilege, no credential files. | Code accepts only that identity. No IAM change made. |

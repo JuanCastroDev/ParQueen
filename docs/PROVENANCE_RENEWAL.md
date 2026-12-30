@@ -5,7 +5,7 @@ may have expired (14 days by default, 30 at most). A **renewal** is a second sig
 founder ran the private suite again on the same merged head, on this date, for this reason. It lets the
 deploy runner keep relying on a merged pull request. It never authorizes a merge.
 
-Status: tooling only. No renewal, mirror tag, tag ruleset or second key exists. Production execution stays
+Status: the standby key and the first mirrors exist. No renewal has been made. Production execution stays
 closed (`docs/FUNCTIONS_SINGLE_DEPLOY.md`).
 
 ## What does not change
@@ -126,8 +126,10 @@ The merge guard accepts any key listed as `active` in the anchor on main. Two ac
 therefore enough to recover without the affected key and without changing the guard. Production `execute`
 refuses while fewer than two distinct keys are active.
 
-**Enrol the standby (once).** Make a new encrypted Ed25519 key on other media, stored in another place, never
-used for deploy decisions. Then `node scripts/ci/provenance-key-recovery.mjs enroll <id> <public key file>` prints
+**Enrol the standby (once).** Make a new encrypted Ed25519 key, never used for deploy decisions. Keep a copy of
+the encrypted file in another place: on other media, or in cloud storage if its passphrase exists only
+on paper. To sign with it, write an open copy outside every repository (`openssl pkey -in <file> -out <copy>`),
+sign, and delete the copy at once. Then `node scripts/ci/provenance-key-recovery.mjs enroll <id> <public key file>` prints
 the new anchor. Open a pull request with it, signed by the current key. Reviewer:
 `node scripts/ci/provenance-key-recovery.mjs check <anchor file from main> <signing key id>`.
 

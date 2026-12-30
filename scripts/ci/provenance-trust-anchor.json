@@ -12,6 +12,11 @@
       "id": "parqueen-founder-20261028-r1",
       "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAdiM0OaUg3sMzA4Wt2OPV42IFZ0njsBRcEUrmZ667StI=\n-----END PUBLIC KEY-----\n",
       "status": "active"
+    },
+    {
+      "id": "parqueen-founder-standby-20261230",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA5oyoGCG0LJ3uEdWRwXZapsUu0MJaP798g9PpnG68MBU=\n-----END PUBLIC KEY-----\n",
+      "status": "active"
     }
   ]
 }

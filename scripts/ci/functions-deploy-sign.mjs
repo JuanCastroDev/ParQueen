@@ -100,13 +100,17 @@ function anchors() {
   return loadDeployAnchor(read(DEPLOY_ANCHOR_PATH), { provenance: loadTrustAnchor(read(TRUST_ANCHOR_PATH)) });
 }
 
-function terminal() {
+// readline redraws the line it asks on, so it must know a visible question: one printed separately is erased.
+// A hidden question is printed here, because nothing that readline draws may reach the screen while a
+// passphrase is typed.
+export function terminal({ input = process.stdin, screen = process.stdout } = {}) {
   let muted = false;
-  const output = new Writable({ write(chunk, _enc, done) { if (!muted) process.stdout.write(chunk); done(); } });
-  const rl = createInterface({ input: process.stdin, output, terminal: true });
+  const output = new Writable({ write(chunk, _enc, done) { if (!muted) screen.write(chunk); done(); } });
+  const rl = createInterface({ input, output, terminal: true });
   const ask = (text, hidden = false) => new Promise((done) => {
-    process.stdout.write(text); muted = hidden;
-    rl.question('', (answer) => { muted = false; if (hidden) process.stdout.write('\n'); done(answer); });
+    if (hidden) screen.write(text);
+    muted = hidden;
+    rl.question(hidden ? '' : text, (answer) => { muted = false; if (hidden) screen.write('\n'); done(answer); });
   });
   return { ask, close: () => rl.close() };
 }

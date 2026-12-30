@@ -65,15 +65,20 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 60
     steps:
+      # The guard compares its own files with main byte for byte; Git for Windows rewrites line endings by default.
+      - name: Check out committed bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22.23.3
+      # The image points npm's global folder elsewhere; the guard checks the npm beside node.exe.
       - name: Pinned npm
         shell: pwsh
-        run: npm install -g npm@11.20.0 --ignore-scripts --no-audit --no-fund
+        run: npm install -g npm@11.20.0 --prefix (Split-Path (Get-Command node).Source) --ignore-scripts --no-audit --no-fund
       - name: Locked Firebase CLI
         shell: pwsh
         working-directory: scripts/ci/deploy-toolchain

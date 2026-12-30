@@ -51,6 +51,13 @@ export const DENIED = Object.freeze({
   hashes: Object.freeze(['7bf241d51c34e498a7c3f104730cc102bce535e6', 'f19ec1102f899804093629e875c5b386f46d98ea']),
   revisions: Object.freeze(['sendmessage-00010-ney', 'generatesmartreplies-00015-qeb']),
 });
+// A label names an upload, not a function: these three recorded starts share one with a denied revision.
+// Each is accepted only at exactly this revision with this label; a denied label anywhere else refuses.
+export const DENIED_LABEL_SIBLINGS = Object.freeze([
+  Object.freeze({ function: 'analyzeSign', hash: DENIED.hashes[1], revision: 'analyzesign-00015-yok' }),
+  Object.freeze({ function: 'generateListingDescription', hash: DENIED.hashes[1], revision: 'generatelistingdescription-00015-law' }),
+  Object.freeze({ function: 'exchangePhoneAuthSession', hash: DENIED.hashes[0], revision: 'exchangephoneauthsession-00001-guz' }),
+]);
 
 const sa = name => `${name}@${PROJECT.id}.iam.gserviceaccount.com`;
 
@@ -145,7 +152,9 @@ export const OPERATIONS = Object.freeze({
     pendingAfter: null,
     runtime: Object.freeze({ serviceAccountEmail: sa('parqueen-ai'), maxInstanceCount: 20, secrets: Object.freeze([]) }),
     declared: Object.freeze({ serviceAccount: sa('parqueen-ai'), maxInstances: 20, secretKeys: Object.freeze([]) }),
-    // The one permitted runtime change besides the revision: the Gemini binding goes away.
+    // The one permitted runtime change besides the revision: the Gemini binding may go away. The pinned
+    // Functions SDK and CLI do not clear it when the source merely stops declaring it (firebase-tools
+    // issue 11439), so it may also stay exactly as it was. SOURCE.B proves the handler does not use it.
     secretsRemovable: Object.freeze(['GEMINI_API_KEY']),
     source: SOURCE.B,
     requiredTests: Object.freeze([
@@ -256,6 +265,11 @@ export const WORKSPACE_PATHS = Object.freeze([
 ]);
 export const DEPENDENCY_ROOT = 'functions/node_modules';
 export const FUNCTIONS_SOURCE = 'functions';
+// The pinned CLI starts the Functions SDK through node_modules/.bin/firebase-functions, which an install
+// without bin links does not have. The guard writes that one file itself, beside functions/ (where the
+// CLI looks next), so it is never uploaded and every installed file still belongs to a locked tarball.
+export const SDK_SHIM = Object.freeze({ path: 'node_modules/.bin/firebase-functions',
+  text: `#!/usr/bin/env node\nrequire('../../${FUNCTIONS_SOURCE}/node_modules/firebase-functions/lib/bin/firebase-functions.js');\n` });
 
 // Toolchain pinned by content, not by version string. Updating any of them is a reviewed change.
 export const TOOLCHAIN = Object.freeze({
@@ -284,8 +298,11 @@ export const REFUSED_ENV_PATTERNS = Object.freeze([
   /^XDG_CONFIG_HOME$/i, /^GH_HOST$/i, /^GITHUB_API_URL$/i, /^SSL_CERT_(FILE|DIR)$/i, /^PARQUEEN_FUNCTIONS_DEPLOY_SESSION$/i,
 ]);
 // `hosted` allows one variable every GitHub-hosted runner sets itself, and only at its public value.
-export const ambientProblems = (env, { hosted = false } = {}) => Object.keys(env || {})
-  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)).sort();
+// `credentialsFile` allows the one variable the protected runner sets for its own reads, after its
+// first check, and only while it names exactly that file.
+export const ambientProblems = (env, { hosted = false, credentialsFile = null } = {}) => Object.keys(env || {})
+  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)
+    && !(hosted && credentialsFile && k === 'GOOGLE_APPLICATION_CREDENTIALS' && env[k] === credentialsFile)).sort();
 
 // The private journal store (FD-G2): one bucket the deploy identity may only create and read in.
 export const JOURNAL_STORE = Object.freeze({

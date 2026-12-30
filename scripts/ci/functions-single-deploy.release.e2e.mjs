@@ -1,9 +1,12 @@
 // Part of the Functions deploy runner suite: release stages R1..Rn, after Operations A and B.
 // Disposable repositories, ephemeral keys and a fake cloud reached through the runner's real GET
 // adapter. Nothing here touches the network or production.
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import * as P from './functions-deploy-policy.mjs';
 import * as R from './functions-single-deploy.mjs';
+import { MANIFEST_PATH, REPLACED_ACCOUNTS, buildManifest, serialize } from './functions-deploy-release-manifest.mjs';
 import { decide as waitlistDecide } from '../release-preflight/waitlist-deploy-guard.mjs';
 import { selectorOf } from './functions-deploy-release.mjs';
 import {
@@ -49,6 +52,7 @@ async function refusal(promise) {
   throw new Error('expected a refusal');
 }
 const fnName = id => `projects/${PID}/locations/${P.REGION}/functions/${id}`;
+const svcName = id => `projects/${PID}/locations/${P.REGION}/services/${id.toLowerCase()}`;
 const fn = (cloud, id) => cloud.fns.get(fnName(id));
 const rowsOf = cloud => new Map([...cloud.fns].map(([k, v]) => [k, JSON.stringify(v)]));
 
@@ -67,6 +71,10 @@ describe('release manifest', () => {
     expect(P.releaseSpec('adminEraseAccount').mode).toBe('create');
     for (const name of ['adminSuspendUser', 'adminUnsuspendUser']) expect(stageOf(name)).toBeLessThanOrEqual(stageOf('adminEraseAccount'));
     expect(ALL[stageOf('adminEraseAccount')]).toBe('R5');
+  });
+  it('equals its generator in stages, order and modes, and in the two functions whose account it replaces', () => {
+    expect(serialize(buildManifest(releaseDiscovery()))).toBe(readFileSync(MANIFEST_PATH, 'utf8').replace(/\r\n/g, '\n'));
+    expect(Object.keys(REPLACED_ACCOUNTS)).toEqual(['adminSuspendUser', 'adminUnsuspendUser']);
   });
 });
 
@@ -92,6 +100,81 @@ describe('release sequence', () => {
   });
   it('lets the real source through the waitlist guard for every stage', () => {
     for (const stage of Object.values(P.RELEASE_STAGES)) expect(waitlistDecide({ project: P.PROJECT.id, only: selectorOf(stage), source: REPO }).ok).toBe(true);
+  });
+});
+
+describe('the recorded start state', () => {
+  const denied = /^start-state: .*unexpected denied state/;
+  it('records exactly three functions that share a denied label, none of them an operation', () => {
+    expect(P.DENIED_LABEL_SIBLINGS.map(s => s.function)).toEqual(['analyzeSign', 'generateListingDescription', 'exchangePhoneAuthSession']);
+    for (const s of P.DENIED_LABEL_SIBLINGS) {
+      expect(P.DENIED.hashes).toContain(s.hash);
+      expect(P.DENIED.revisions).not.toContain(s.revision);
+      expect(s.revision.startsWith(`${s.function.toLowerCase()}-`)).toBe(true);
+    }
+  });
+  it('accepts them only as recorded: another revision, label or function with a denied label refuses A', async () => {
+    const [sign, listing, phone] = P.DENIED_LABEL_SIBLINGS.map(s => s.function);
+    for (const change of [
+      c => { const f = fn(c, sign); f.serviceConfig.revision = 'analyzesign-00016-new'; },
+      c => { fn(c, listing).labels['firebase-functions-hash'] = P.DENIED.hashes[0]; },
+      c => { fn(c, phone).labels['firebase-functions-hash'] = P.DENIED.hashes[1]; },
+      c => { fn(c, 'claimSpot').labels['firebase-functions-hash'] = P.DENIED.hashes[0]; },
+    ]) {
+      const s = setup(); change(s.cloud);
+      expect(await refusal(R.inspect(input('A'), s.deps))).toMatch(denied);
+      expect(s.cloud.state.mutations).toBe(0);
+    }
+  });
+  it('refuses a denied label on either operation in a later stage too', async () => {
+    const s = setup(); await through(s, 'A', 'B', 'R1');
+    for (const id of ['sendMessage', 'generateSmartReplies']) {
+      const { labels } = fn(s.cloud, id); const now = labels['firebase-functions-hash'];
+      for (const hash of P.DENIED.hashes) {
+        labels['firebase-functions-hash'] = hash;
+        expect(await refusal(R.inspect(input('R2'), s.deps))).toMatch(denied);
+      }
+      labels['firebase-functions-hash'] = now;
+    }
+  });
+  it('says in the delta to sign which denied labels stay after A and after B', async () => {
+    const before = (await setup().deps.live.stableSnapshot()).snapshot;
+    const left = id => R.plannedDelta(P.OPERATIONS[id], before, 'a'.repeat(40)).deniedLeftAfter;
+    expect(left('A')).toBe(`generateSmartReplies ${P.OPERATIONS.B.start.revision} (Operation B), and the labels recorded in DENIED_LABEL_SIBLINGS`);
+    expect(left('B')).toBe('none, except the labels recorded in DENIED_LABEL_SIBLINGS');
+  });
+  it('seals the SDK shim with the workspace: the hook refuses a changed one, and nothing is written', async () => {
+    const seen = [];
+    const s = setup({ behaviour: { before: ({ cwd }) => {
+      const shim = join(cwd, ...P.SDK_SHIM.path.split('/')); seen.push(readFileSync(shim, 'utf8'));
+      chmodSync(shim, 0o644); writeFileSync(shim, `${P.SDK_SHIM.text}// edited`);
+    } } });
+    expect((await run(s, 'A')).status).toBe('not-applied');
+    expect(seen).toEqual([P.SDK_SHIM.text]);
+    expect(s.cloud.state.mutations).toBe(0);
+  });
+  it('moves the two suspension functions off their recorded account in R5, and accepts no other account', async () => {
+    const holder = {};
+    const s = setup({ behaviour: holder });
+    await through(s, 'A', 'B', 'R1', 'R2', 'R3', 'R4');
+    const [from, to] = ['parqueen-admin-write', 'parqueen-admin-auth'].map(n => `${n}@${PID}.iam.gserviceaccount.com`);
+    const accounts = () => ['adminSuspendUser', 'adminUnsuspendUser'].map(id => fn(s.cloud, id).serviceConfig.serviceAccountEmail);
+    expect(accounts()).toEqual([from, from]);
+    const row = fn(s.cloud, 'adminSuspendUser').serviceConfig;
+    row.serviceAccountEmail = `parqueen-user@${PID}.iam.gserviceaccount.com`;
+    expect(await refusal(R.inspect(input('R5'), s.deps))).toMatch(/^start-state.*adminSuspendUser service account differs/);
+    row.serviceAccountEmail = from;
+    const shown = (await R.inspect(input('R5'), s.deps)).delta.functions;
+    expect(shown.filter(f => f.serviceAccountBefore).map(f => [f.name, f.serviceAccountBefore, f.serviceAccount]))
+      .toEqual([['adminSuspendUser', from, to], ['adminUnsuspendUser', from, to]]);
+    holder.keepAccount = true;
+    const kept = await run(s, 'R5');
+    expect(kept.status).toBe('failed');
+    expect(kept.problems.join(';')).toMatch(/adminSuspendUser service account differs from the reviewed one/);
+    holder.keepAccount = false;
+    const retry = await run(s, 'R5', { resolves: [kept.attemptId] });
+    expect({ status: retry.status, problems: retry.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    expect(accounts()).toEqual([to, to]);
   });
 });
 
@@ -203,6 +286,14 @@ describe('release identity and state checks', () => {
     expect(await refusal(R.inspect(input('R4'), s.deps))).toMatch(/^schedule-state/);
     s.cloud.jobs.set(job.name, job);
   });
+  it('refuses an existing function whose secret comes from another project, and accepts ours under any of its names', async () => {
+    await through(s, 'R4');
+    const [secret] = fn(s.cloud, 'analyzeSign').serviceConfig.secretEnvironmentVariables;
+    secret.projectId = 'another-project';
+    expect(await refusal(R.inspect(input('R5'), s.deps))).toMatch(/^start-state.*analyzeSign secret GEMINI_API_KEY is in another project/);
+    secret.projectId = P.PROJECT.number;
+    await through(s, 'R5');
+  });
 });
 
 describe('release failure and recovery', () => {
@@ -230,6 +321,65 @@ describe('release failure and recovery', () => {
     const retry = await run(s, 'R1', { resolves: [first.attemptId] });
     expect({ status: retry.status, problems: retry.problems || [] }).toEqual({ status: 'verified', problems: [] });
     await through(s, 'R2');
+  });
+  // One attempt after which `spoil` leaves new functions half-made, as when a step of their creation fails.
+  const halfMade = (s, spoil) => {
+    const { launch } = s.deps;
+    s.deps.launch = async (...a) => { await launch(...a); spoil(); s.deps.launch = launch; return { code: 2, signal: null }; };
+  };
+  const remove = (s, id) => { s.cloud.fns.delete(fnName(id)); s.cloud.svcs.delete(svcName(id)); };
+  it('refuses to repeat a stage over a new callable without its public invoker, until that function is deleted or its invoker set', async () => {
+    const s = setup(); await through(s, 'A', 'B');
+    // The CLI sets a callable's public invoker only when it creates the function.
+    halfMade(s, () => { for (const id of ['openConversation', 'startRequest']) s.cloud.iams.set(svcName(id), { etag: 'x' }); });
+    const first = await run(s, 'R1');
+    expect(first.status).toBe('failed');
+    const missing = ['openConversation', 'startRequest'].map(id => `${id} public invoker is false`);
+    expect(first.problems).toEqual(expect.arrayContaining(missing));
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toBe(`start-state: start-state: ${missing.join('; ')}`);
+    remove(s, 'openConversation');
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toBe(`start-state: start-state: ${missing[1]}`);
+    s.cloud.iams.set(svcName('startRequest'), { bindings: [{ role: 'roles/run.invoker', members: ['allUsers'] }] });
+    const again = await run(s, 'R1', { resolves: [first.attemptId] });
+    expect({ status: again.status, problems: again.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    expect(again.receipt.after.targets.map(x => x.service.invokerPublic)).toEqual([true, true, true, true]);
+    await through(s, 'R2');
+  });
+  it('fails a new trigger that others may invoke, and does not repeat the stage over it until its policy is its own', async () => {
+    const s = setup(); await through(s, 'A', 'B', 'R1');
+    const [open, unchecked] = ['screenClientChat', 'syncPublicProfile'].map(svcName);
+    halfMade(s, () => {
+      s.cloud.iams.set(open, { bindings: [{ role: 'roles/run.invoker', members: ['allAuthenticatedUsers'] }] });
+      s.cloud.svcs.get(unchecked).invokerIamDisabled = true;
+    });
+    const first = await run(s, 'R2');
+    expect(first.status).toBe('failed');
+    const wide = ['syncPublicProfile', 'screenClientChat'].map(id => `${id} may be invoked by others than its own account`);
+    expect(first.problems).toEqual(expect.arrayContaining(wide));
+    const writes = s.cloud.state.mutations;
+    expect(await refusal(run(s, 'R2', { resolves: [first.attemptId] }))).toBe(`start-state: start-state: ${wide.join('; ')}`);
+    s.cloud.iams.set(open, { etag: 'x' });
+    expect(await refusal(R.inspect(input('R2'), s.deps))).toBe(`start-state: start-state: ${wide[0]}`);
+    expect(s.cloud.state.mutations).toBe(writes);
+    delete s.cloud.svcs.get(unchecked).invokerIamDisabled;
+    const again = await run(s, 'R2', { resolves: [first.attemptId] });
+    expect({ status: again.status, problems: again.problems || [] }).toEqual({ status: 'verified', problems: [] });
+    await through(s, 'R3');
+  });
+  it('leaves a stage unresolved while a new function has no service; once that function is deleted, reconcile decides and the repeat verifies', async () => {
+    const s = setup(); await through(s, 'A', 'B');
+    halfMade(s, () => {
+      const f = fn(s.cloud, 'startRequest'); f.state = 'FAILED'; s.cloud.svcs.delete(svcName('startRequest'));
+      for (const k of ['service', 'revision', 'uri']) delete f.serviceConfig[k];
+    });
+    const { status, attemptId } = await run(s, 'R1');
+    expect(status).toBe('unresolved');
+    const reconciled = async () => (await R.reconcile({ attempt: attemptId, processGone: false }, s.deps)).status;
+    expect(await reconciled()).toBe('unresolved');
+    expect(await refusal(R.inspect(input('R1'), s.deps))).toMatch(/^metadata-incomplete: .*startRequest\.serviceConfig\.service/);
+    remove(s, 'startRequest');
+    expect(await reconciled()).toBe('failed');
+    expect((await run(s, 'R1', { resolves: [attemptId] })).status).toBe('verified');
   });
   it('leaves an unreadable result unresolved until reconcile, and never relaunches', async () => {
     const holder = { down: false };
