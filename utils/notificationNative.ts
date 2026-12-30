@@ -196,6 +196,7 @@ export function createNativeNotificationRegistrationService(
   ): Promise<NotificationRuntimeState> => {
     try {
       const released = !await release.settle();
+      if (release.stopped()) return stateFor('granted');
       const asked = release.mark();
       const abandoned = () => release.mark() !== asked;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
@@ -301,6 +302,7 @@ export function createNativeNotificationRegistrationService(
     releaseForeignToken,
     releaseSignedOut,
     releaseDevicePush: release.release,
+    stopDevicePush: release.stop,
     finishRelease: async () => { await release.settle(); },
     subscribeForeground,
     subscribeOpen,

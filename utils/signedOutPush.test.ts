@@ -155,11 +155,11 @@ function reaches(uid: string): boolean {
 
 async function startApp() {
   vi.resetModules();
-  const { logoutUser } = await import('../database');
+  const { logoutUser, unlinkFcmTokenBeforeDeletion } = await import('../database');
   const { notificationRegistration } = await import('./notificationRegistration');
   const { createNotificationLifecycle } = await import('./notificationLifecycle');
   const lifecycle = createNotificationLifecycle(notificationRegistration, { onState: vi.fn(), onPayload: vi.fn() });
-  return { logoutUser, service: notificationRegistration, lifecycle };
+  return { logoutUser, unlink: unlinkFcmTokenBeforeDeletion, service: notificationRegistration, lifecycle };
 }
 
 const signIn = async (app: Awaited<ReturnType<typeof startApp>>, uid: string, alerts: boolean | null) => {
@@ -404,6 +404,115 @@ describe.each<Platform>(['android', 'ios'])('%s: the token cannot be deleted', (
     expect(reaches('driver-b')).toBe(true);
     expect(reaches('driver-a')).toBe(false);
   });
+});
+
+// The driver stays signed in here, with alerts on: only the answer of Apple's age check has changed.
+describe('iPhone: refused by the age check', () => {
+  beforeEach(() => { world.state.platform = 'ios'; });
+
+  async function openApp() {
+    const app = await startApp();
+    await signIn(app, 'driver-a', true);
+    await settle();
+    expect(reaches('driver-a')).toBe(true);
+    return app;
+  }
+
+  // What App does once the answer is "under 18".
+  async function refuse(app: Awaited<ReturnType<typeof startApp>>) {
+    void app.lifecycle.setUser(null);
+    void app.service.stopDevicePush();
+    void app.unlink('driver-a');
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const devices = () => [...world.state.docs.keys()].filter(path => path.startsWith('users/driver-a/devices/'));
+
+  it('stops alerts at once, takes only this phone off the list, and tells the server nothing else', async () => {
+    const app = await openApp();
+    const token = world.state.token!;
+    world.state.docs.set('users/driver-a/devices/other-phone', { token: 'other', paused: false });
+
+    await refuse(app);
+    expect(reaches('driver-a')).toBe(false);
+    await settle();
+
+    expect([reaches('driver-a'), world.state.alive.has(token), devices()]).toEqual([false, false, ['users/driver-a/devices/other-phone']]);
+    expect(world.state.docs.get('users/driver-a/private/preferences')).toEqual({});
+    expect(world.state.currentUser).toEqual({ uid: 'driver-a' }); // still signed in, to delete the account
+    expect(world.state.apnsRegistered).toBe(true); // and the code for the deletion can reach this phone
+  });
+
+  it('is quiet with no network at all, and deletes the token when it returns', async () => {
+    const app = await openApp();
+    const token = world.state.token!;
+    world.state.online = false;
+
+    await refuse(app);
+    expect(reaches('driver-a')).toBe(false);
+    await networkReturns();
+    expect([reaches('driver-a'), world.state.alive.has(token)]).toEqual([false, false]);
+  });
+
+  it.each(['holdToken', 'holdWrite'] as const)('is not undone by a registration still running (%s)', async (hold) => {
+    const app = await openApp();
+    let release!: () => void;
+    world.state[hold] = new Promise<void>(done => { release = done; });
+    if (hold === 'holdToken') world.drop();
+    const refresh = app.service.refreshGranted('driver-a', true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await refuse(app);
+    release();
+    await refresh;
+    await settle();
+    expect(reaches('driver-a')).toBe(false);
+  });
+
+  it('is not undone by a registration that was waiting for an earlier token to be deleted', async () => {
+    const app = await openApp();
+    let release!: () => void;
+    world.state.holdDelete = new Promise<void>(done => { release = done; });
+    void app.service.releaseDevicePush();
+    const refresh = app.service.refreshGranted('driver-a', true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    await refuse(app);
+    release();
+    await refresh;
+    await settle();
+    expect([reaches('driver-a'), devices()]).toEqual([false, []]);
+  });
+
+  it.each(['enable', 'refreshGranted'] as const)('lets nothing register afterwards, such as %s that was asked for before', async (start) => {
+    const app = await openApp();
+    await refuse(app);
+    await settle();
+
+    const state = await (start === 'enable' ? app.service.enable('driver-a') : app.service.refreshGranted('driver-a', true));
+    await settle();
+    expect([state.registration, reaches('driver-a'), devices()]).toEqual(['not_registered', false, []]);
+  });
+
+  it('comes back by itself at the next start once Apple answers "18 or older"', async () => {
+    const app = await openApp();
+    await refuse(app);
+    await settle();
+
+    const restarted = await startApp();
+    await signIn(restarted, 'driver-a', true);
+    await settle();
+    expect(reaches('driver-a')).toBe(true);
+  });
+});
+
+it('a stopped browser registers nothing either', async () => {
+  world.state.platform = 'web';
+  const app = await startApp();
+  await signIn(app, 'driver-a', true);
+  await app.service.stopDevicePush();
+  await settle();
+  expect((await app.service.refreshGranted('driver-a', true)).registration).toBe('not_registered');
+  expect(reaches('driver-a')).toBe(false);
 });
 
 describe('native halves the fakes stand in for', () => {

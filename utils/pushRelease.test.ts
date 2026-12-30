@@ -48,4 +48,15 @@ describe('taking a phone off push', () => {
     expect(owed()).toBe(false);
     expect(restore).toHaveBeenCalledTimes(1);
   });
+
+  it('stays stopped after the token is gone, unlike a release', async () => {
+    const { release, quiet, owed } = harness(async () => {});
+    await release.release();
+    expect([release.stopped(), await release.settle(), owed()]).toEqual([false, true, false]);
+
+    quiet.mockClear();
+    await release.stop();
+    expect(quiet).toHaveBeenCalled();
+    expect([release.stopped(), await release.settle(), owed()]).toEqual([true, true, false]);
+  });
 });

@@ -25,6 +25,7 @@ const inTime = (work: Promise<unknown>): Promise<boolean> => new Promise(done =>
  */
 export function createPushRelease(deps: PushReleaseDependencies) {
   let requests = 0;
+  let stopped = false;
   let running: Promise<unknown> = Promise.resolve();
   const owed = () => deps.getLocal(PUSH_RELEASE_PENDING_KEY) === '1';
   const quietly = () => deps.quiet().catch(() => undefined);
@@ -46,14 +47,22 @@ export function createPushRelease(deps: PushReleaseDependencies) {
     return attempt;
   };
 
+  /** Returns once the phone is quiet. The deletion carries on, so log out never waits for the network. */
+  const release = async (): Promise<void> => {
+    requests++;
+    deps.setLocal(PUSH_RELEASE_PENDING_KEY, '1');
+    await quietly();
+    void settle();
+  };
+
   return {
-    /** Returns once the phone is quiet. The deletion carries on, so log out never waits for the network. */
-    release: async (): Promise<void> => {
-      requests++;
-      deps.setLocal(PUSH_RELEASE_PENDING_KEY, '1');
-      await quietly();
-      void settle();
+    release,
+    /** Releases, and lets nothing register again until the app is started anew. */
+    stop: (): Promise<void> => {
+      stopped = true;
+      return release();
     },
+    stopped: () => stopped,
     settle,
     /** Lets a registration notice that a release was asked for while it was running. */
     mark: () => requests,

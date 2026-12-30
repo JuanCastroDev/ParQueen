@@ -165,6 +165,7 @@ export function createNotificationRegistrationService(deps: NotificationRegistra
     try {
       if (!await release.settle()) return stateFor('supported', 'granted', 'failed');
       await deleting;
+      if (release.stopped()) return stateFor('supported', 'granted');
       const asked = release.mark();
       const abandoned = () => release.mark() !== asked;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
@@ -253,6 +254,7 @@ export function createNotificationRegistrationService(deps: NotificationRegistra
     releaseForeignToken,
     releaseSignedOut,
     releaseDevicePush: release.release,
+    stopDevicePush: release.stop,
     finishRelease: async () => { await release.settle(); },
     subscribeForeground,
     subscribeOpen,
