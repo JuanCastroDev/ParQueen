@@ -11,7 +11,7 @@ const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore, Timestamp } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
 const { getStorage } = require('firebase-admin/storage');
-const { parseArgs } = require('../scripts/erase-one-account.js');
+const { parseArgs, operations } = require('../scripts/erase-one-account.js');
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT;
 const DAY = 24 * 60 * 60 * 1000;
@@ -372,6 +372,41 @@ describe('when it runs', () => {
     await expectUntouched(['failed']);
     expect((await erase()).out).toContain('ERASURE COMPLETE.');
     expect(await events()).toEqual(['complete', 'failed', 'start']);
+  });
+
+  // Between accepting the deletion and carrying it out the lock is free for a moment. Run in this process,
+  // so that the role is given at exactly that point.
+  it.each(['staff', 'admin'])('deletes nothing when the account is made %s after the deletion was accepted', async (role) => {
+    const { deleteAccount } = require('./index.js');
+    const { suspensionChangeState } = require('./suspensionAccess.js');
+    const { FieldValue } = require('firebase-admin/firestore');
+    const here = getAuth();
+    let moment = {};
+    const act = operations({
+      db: getFirestore(), auth: here, suspensionChangeState, Timestamp, FieldValue,
+      deleteAccount: { run: async (request) => {
+        moment = { fenced: await exists(paths.fence), locked: await exists('adminRoleLock/singleton') };
+        await auth.setCustomUserClaims(UID, { role });
+        return deleteAccount.run(request);
+      } },
+    }, parseArgs([...base(), '--apply', `--confirm=ERASE ${UID}`]));
+    await expect(act.report().then(act.erase)).rejects.toThrow('NOT COMPLETE. It became a staff account. Remove the role first.\nReason: staff');
+
+    expect(moment).toEqual({ fenced: true, locked: false });
+    expect(Object.hasOwn(here, 'getUser')).toBe(false);
+    for (const path of [paths.user, paths.moderation, `userLocations/${UID}`, 'chats/eraseone-chat']) expect(await exists(path), path).toBe(true);
+    expect((await bucket.file(`avatars/${UID}/photo.jpg`).exists())[0]).toBe(true);
+    expect((await auth.getUser(UID)).phoneNumber).toBe(PHONE);
+    expect(await exists('adminRoleLock/singleton')).toBe(false);
+    expect((await records()).find((entry) => entry.action.endsWith('.failed'))).toMatchObject({ errorCode: 'staff', step: null });
+
+    // It stays so until the role is gone. Then the same command finishes.
+    expect((await erase()).out).toContain('staff account');
+    expect(await exists(paths.user)).toBe(true);
+    await auth.setCustomUserClaims(UID, null);
+    expect((await erase()).out).toContain('ERASURE COMPLETE.');
+    expect(await exists(paths.user)).toBe(false);
+    expect(await events()).toEqual(['complete', 'failed', 'refused', 'start', 'start']);
   });
 
   it('keeps one record for every failed attempt, without any text from the account', async () => {

@@ -18,6 +18,11 @@
  *      with accepting the deletion. An interrupted one goes on when the same command is run again.
  * Never prints a phone number, an e-mail address or a message.
  *
+ * Give or take away no staff role while it runs, by any tool. It checks for a role when it accepts the
+ * deletion and once more before the first thing is deleted, both under the lock that setStaffRole holds.
+ * That lock lasts two minutes at a time: a role given later, during a long deletion, stops it only before
+ * the sign-in account is removed, when the data is already gone.
+ *
  * Uses Application Default Credentials (see migrate-private-profile.js):
  *   $env:GCLOUD_PROJECT = "parkqueen-46475363-ccf36"
  *   node scripts/erase-one-account.js --uid=<account ID> --reason=<owner|minor> --ticket=<your reference>
@@ -268,7 +273,8 @@ function operations({ db, auth, deleteAccount, suspensionChangeState, Timestamp,
   /**
    * The decision. In one transaction: everything is read again, and either it is refused and nothing is
    * written, or the deletion is accepted with the fence that deleteAccount then resumes from. A role cannot
-   * change meanwhile (the lock), nor can a suspension be lifted afterwards (it reads the fence).
+   * change meanwhile (the lock), nor can a suspension be lifted afterwards (it reads the fence). A role given
+   * after it is found by runDeletion.
    */
   const accept = (attemptId) => withRoleLock(async (stillLocked) => {
     const account = await signIn();
@@ -309,6 +315,28 @@ function operations({ db, auth, deleteAccount, suspensionChangeState, Timestamp,
     if (requestId && request?.requestId === requestId) tx.update(refs.request, { state: 'completed', completedAt: FieldValue.serverTimestamp() });
   });
 
+  /**
+   * deleteAccount takes the lock again and, before it deletes anything, reads the sign-in account afresh. For
+   * its own callers a role there is no obstacle. Here it is: this read then fails, and deleteAccount stops.
+   */
+  async function runDeletion() {
+    let staff = false;
+    auth.getUser = async (id) => {
+      const account = await Object.getPrototypeOf(auth).getUser.call(auth, id);
+      staff = id === uid && Boolean(account.customClaims?.role);
+      if (staff) throw new Error('staff');
+      return account;
+    };
+    try {
+      await deleteAccount.run({ auth: { uid, token: { uid, auth_time: Math.floor(Date.now() / 1000) } }, data: {} });
+      return null;
+    } catch (error) {
+      return staff ? Object.assign(new Error('It became a staff account. Remove the role first.'), { code: 'staff' }) : error;
+    } finally {
+      delete auth.getUser;
+    }
+  }
+
   async function erase(seen) {
     const attemptId = randomUUID();
     const note = (event, details) => {
@@ -332,14 +360,7 @@ function operations({ db, auth, deleteAccount, suspensionChangeState, Timestamp,
       if (codeOf(error) === 'aborted') throw new Error(`NOTHING WAS CHANGED. Run the same command again in two minutes.\n${error.message}`);
       throw error;
     }
-    let failure = null;
-    if (!accepted.finished) {
-      try {
-        await deleteAccount.run({ auth: { uid, token: { uid, auth_time: Math.floor(Date.now() / 1000) } }, data: {} });
-      } catch (error) {
-        failure = error;
-      }
-    }
+    const failure = accepted.finished ? null : await runDeletion();
     // Success is what the job record says, never that the call returned.
     const job = (await refs.job.get()).data();
     if (job?.state !== 'completed') {
@@ -348,7 +369,8 @@ function operations({ db, auth, deleteAccount, suspensionChangeState, Timestamp,
         ? Object.keys(job.steps ?? {}).find((name) => job.steps[name] === 'error') ?? null : null;
       const errorCode = codeOf(failure);
       await note('failed', { errorCode, step });
-      throw new Error(`NOT COMPLETE. Run the same command again.\nReason: ${errorCode}${step ? `, at the step ${step}` : ''}`);
+      const next = errorCode === 'staff' ? failure.message : 'Run the same command again.';
+      throw new Error(`NOT COMPLETE. ${next}\nReason: ${errorCode}${step ? `, at the step ${step}` : ''}`);
     }
     await recordCompletion();
   }
@@ -407,4 +429,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseArgs, HOLD_DAYS };
+module.exports = { parseArgs, operations, HOLD_DAYS };
