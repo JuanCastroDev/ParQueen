@@ -407,7 +407,8 @@ jobs:
               "export compliance ITSAppUsesNonExemptEncryption: FAIL",
               "obsolete camera plugin artifacts: ABSENT",
               "aps-environment: production",
-              "UIBackgroundModes: fetch",
+              "Spanish permission texts: PASS",
+              "Spanish permission texts: FAIL",
               "UIBackgroundModes: remote-notification",
               "FIREBASE_APPCHECK_DEBUG_TOKEN\\s*=(?!=)",
               "appcheck-debug-",
@@ -873,7 +874,7 @@ jobs:
           expected = {
               "CFBundleIdentifier": "app.parqueen",
               "CFBundleShortVersionString": "1.0",
-              "CFBundleVersion": "15",
+              "CFBundleVersion": "16",
               "CFBundleDisplayName": "ParQueen",
           }
           failed = False
@@ -889,6 +890,14 @@ jobs:
               print("privacy purpose NSCameraUsageDescription: PASS")
           else:
               print("privacy purpose NSCameraUsageDescription: FAIL")
+              failed = True
+          purposes = ("NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription")
+          spanish_file = app / "es.lproj" / "InfoPlist.strings"
+          spanish = plistlib.loads(spanish_file.read_bytes()) if spanish_file.is_file() else {}
+          if all(isinstance(spanish.get(key), str) and spanish[key].strip() and spanish[key] != info.get(key) for key in purposes):
+              print("Spanish permission texts: PASS")
+          else:
+              print("Spanish permission texts: FAIL")
               failed = True
           if info.get("ITSAppUsesNonExemptEncryption") is False:
               print("export compliance ITSAppUsesNonExemptEncryption: FALSE")
@@ -935,14 +944,9 @@ jobs:
               sys.exit(1)
           print("App Attest entitlement: production")
           background_modes = info.get("UIBackgroundModes")
-          if (
-              not isinstance(background_modes, list)
-              or "fetch" not in background_modes
-              or "remote-notification" not in background_modes
-          ):
+          if background_modes != ["remote-notification"]:
               print("UIBackgroundModes: FAIL")
               sys.exit(1)
-          print("UIBackgroundModes: fetch")
           print("UIBackgroundModes: remote-notification")
           allowed = {
               "application-identifier",

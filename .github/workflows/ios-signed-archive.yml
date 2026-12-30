@@ -67,7 +67,7 @@ jobs:
             echo "::error::PRODUCT_BUNDLE_IDENTIFIER is not exactly app.parqueen."
             exit 1
           fi
-          for setting in "MARKETING_VERSION = 1.0;" "CURRENT_PROJECT_VERSION = 15;" "IPHONEOS_DEPLOYMENT_TARGET = 15.0;" "CODE_SIGN_STYLE = Automatic;"; do
+          for setting in "MARKETING_VERSION = 1.0;" "CURRENT_PROJECT_VERSION = 16;" "IPHONEOS_DEPLOYMENT_TARGET = 15.0;" "CODE_SIGN_STYLE = Automatic;"; do
             if ! grep -F -q "${setting}" "${PBX}"; then
               echo "::error::Missing expected project setting: ${setting}"
               exit 1
@@ -316,7 +316,8 @@ jobs:
               "export compliance ITSAppUsesNonExemptEncryption: FAIL",
               "obsolete camera plugin artifacts: ABSENT",
               "aps-environment: production",
-              "UIBackgroundModes: fetch",
+              "Spanish permission texts: PASS",
+              "Spanish permission texts: FAIL",
               "UIBackgroundModes: remote-notification",
               "FIREBASE_APPCHECK_DEBUG_TOKEN\\s*=(?!=)",
               "appcheck-debug-",
@@ -552,7 +553,11 @@ jobs:
           echo "build: ${BUILD}"
           test "${IDENT}" = "app.parqueen"
           test "${VERSION}" = "1.0"
-          test "${BUILD}" = "15"
+          test "${BUILD}" = "16"
+          for KEY in NSCameraUsageDescription NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription; do
+            test -n "$(/usr/libexec/PlistBuddy -c "Print :${KEY}" "${APP}/es.lproj/InfoPlist.strings")"
+          done
+          echo "Spanish permission texts: PRESENT"
           echo "ad-hoc archive probe: PASS"
 
   dispatch-guard:
@@ -936,7 +941,7 @@ jobs:
           expected = {
               "CFBundleIdentifier": "app.parqueen",
               "CFBundleShortVersionString": "1.0",
-              "CFBundleVersion": "15",
+              "CFBundleVersion": "16",
               "CFBundleDisplayName": "ParQueen",
           }
           failed = False
@@ -952,6 +957,14 @@ jobs:
               print("privacy purpose NSCameraUsageDescription: PASS")
           else:
               print("privacy purpose NSCameraUsageDescription: FAIL")
+              failed = True
+          purposes = ("NSCameraUsageDescription", "NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription")
+          spanish_file = app / "es.lproj" / "InfoPlist.strings"
+          spanish = plistlib.loads(spanish_file.read_bytes()) if spanish_file.is_file() else {}
+          if all(isinstance(spanish.get(key), str) and spanish[key].strip() and spanish[key] != info.get(key) for key in purposes):
+              print("Spanish permission texts: PASS")
+          else:
+              print("Spanish permission texts: FAIL")
               failed = True
           if info.get("ITSAppUsesNonExemptEncryption") is False:
               print("export compliance ITSAppUsesNonExemptEncryption: FALSE")
@@ -998,14 +1011,9 @@ jobs:
               sys.exit(1)
           print("App Attest entitlement: production")
           background_modes = info.get("UIBackgroundModes")
-          if (
-              not isinstance(background_modes, list)
-              or "fetch" not in background_modes
-              or "remote-notification" not in background_modes
-          ):
+          if background_modes != ["remote-notification"]:
               print("UIBackgroundModes: FAIL")
               sys.exit(1)
-          print("UIBackgroundModes: fetch")
           print("UIBackgroundModes: remote-notification")
           allowed = {
               "application-identifier",

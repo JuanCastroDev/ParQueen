@@ -53,7 +53,7 @@ describe('native iOS phone auth project contract', () => {
     expect(release).toContain('OTHER_LDFLAGS = (');
     expect(release).toContain('"$(inherited)",');
     expect(release).toContain('"-ObjC",');
-    expect(release).toContain('CURRENT_PROJECT_VERSION = 15;');
+    expect(release).toContain('CURRENT_PROJECT_VERSION = 16;');
     expect(release).toContain('MARKETING_VERSION = 1.0;');
     expect(release).toContain('CODE_SIGN_ENTITLEMENTS = App/App.entitlements;');
   });
@@ -76,9 +76,9 @@ describe('native iOS phone auth project contract', () => {
     expect(info).toContain('<string>app-1-768131391875-ios-1356ad05455bd17a3196b6</string>');
     expect(info).toContain('<key>FirebaseAppDelegateProxyEnabled</key>');
     expect(info).toContain('<false/>');
-    expect(info).toContain('<key>UIBackgroundModes</key>');
-    expect(info).toContain('<string>fetch</string>');
-    expect(info).toContain('<string>remote-notification</string>');
+    // Only what phone sign-in uses: nothing in the app does a background fetch.
+    expect(info).toMatch(/<key>UIBackgroundModes<\/key>\s*<array>\s*<string>remote-notification<\/string>\s*<\/array>/);
+    expect(appDelegate).not.toContain('performFetchWithCompletionHandler');
     expect(info).toContain('<key>ITSAppUsesNonExemptEncryption</key>');
     expect(appDelegate).toContain('FirebaseApp.configure()');
     expect(appDelegate).toContain('registerForRemoteNotifications()');
@@ -126,10 +126,10 @@ describe('native iOS phone auth project contract', () => {
       '.github/workflows/ios-testflight-upload.yml',
     ]) {
       const source = read(workflow);
-      expect(source).toContain('UIBackgroundModes: fetch');
       expect(source).toContain('UIBackgroundModes: remote-notification');
-      expect(source).toContain('"fetch" not in background_modes');
-      expect(source).toContain('"remote-notification" not in background_modes');
+      expect(source).toContain('background_modes != ["remote-notification"]');
+      expect(source).toContain('Spanish permission texts: FAIL');
+      expect(source).toContain('"CFBundleVersion": "16"');
     }
   });
 });
