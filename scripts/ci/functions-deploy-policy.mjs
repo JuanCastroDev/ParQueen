@@ -298,8 +298,11 @@ export const REFUSED_ENV_PATTERNS = Object.freeze([
   /^XDG_CONFIG_HOME$/i, /^GH_HOST$/i, /^GITHUB_API_URL$/i, /^SSL_CERT_(FILE|DIR)$/i, /^PARQUEEN_FUNCTIONS_DEPLOY_SESSION$/i,
 ]);
 // `hosted` allows one variable every GitHub-hosted runner sets itself, and only at its public value.
-export const ambientProblems = (env, { hosted = false } = {}) => Object.keys(env || {})
-  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)).sort();
+// `credentialsFile` allows the one variable the protected runner sets for its own reads, after its
+// first check, and only while it names exactly that file.
+export const ambientProblems = (env, { hosted = false, credentialsFile = null } = {}) => Object.keys(env || {})
+  .filter(k => REFUSED_ENV_PATTERNS.some(p => p.test(k)) && !(hosted && k === 'GITHUB_API_URL' && env[k] === GITHUB_API)
+    && !(hosted && credentialsFile && k === 'GOOGLE_APPLICATION_CREDENTIALS' && env[k] === credentialsFile)).sort();
 
 // The private journal store (FD-G2): one bucket the deploy identity may only create and read in.
 export const JOURNAL_STORE = Object.freeze({

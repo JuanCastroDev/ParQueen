@@ -758,7 +758,7 @@ export async function prepare(given, deps) {
   exactKeys(input, ['operation', 'plan', 'planPr', 'transitionPrs', 'deviceProof'], 'input-shape');
   if (!Array.isArray(input.transitionPrs) || input.transitionPrs.length > P.LIMITS.maxTransitions) refuse('transition-list');
   const op = P.operation(input.operation);
-  problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true }).map(k => `${k} is set`));
+  problemsOr('ambient-environment', P.ambientProblems(deps.env, { hosted: deps.hosted === true, credentialsFile: deps.credentialsFile }).map(k => `${k} is set`));
   const toolchain = await deps.toolchain();
   mkdirSync(join(deps.stateDir, 'workspaces'), { recursive: true });
   const cache = cacheGit(deps);
@@ -1369,7 +1369,7 @@ async function productionReadDeps(env = process.env, { credentialsFile = null, t
   let shared = null;
   const store = hosted ? gcsStore({ credentialsFile, env }) : null;
   return Object.freeze({
-    hosted,
+    hosted, credentialsFile, // prepare() allows the variable federatedGet set above, at exactly this path
     runner: hosted ? Object.freeze({ runId: Number(env.GITHUB_RUN_ID), runAttempt: Number(env.GITHUB_RUN_ATTEMPT) }) : null,
     ...(hosted ? { openJournal: (dir, { environment }) => (shared ||= openSharedJournal(dir, { environment, store })), mailbox: mailbox(store) } : {}),
     environment: 'production', env, stateDir, canonicalUrl: P.CANONICAL_GIT_URL, clock: () => Date.now(), github: async p => ghApi(p),

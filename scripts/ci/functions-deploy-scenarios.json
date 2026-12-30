@@ -543,6 +543,10 @@
     },
     {
       "file": "scripts/ci/functions-deploy-protected.test.mjs",
+      "title": "protected environment > allows the credential variable only on the protected runner, and only at the path that runner was given"
+    },
+    {
+      "file": "scripts/ci/functions-deploy-protected.test.mjs",
       "title": "what the pinned CLI needs beside the sealed workspace > keeps the CLI debug log out of the workspace, its permission forecasts off, and adds nothing else but the credential"
     },
     {
@@ -1036,6 +1040,10 @@
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
       "title": "the protected runner keeps documents and results out of its public log > logs only the code of a refusal and keeps the detail in the store"
+    },
+    {
+      "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",
+      "title": "the protected runner keeps documents and results out of its public log > prepares with the credential variable its own Google client sets, and refuses any other value"
     },
     {
       "file": "scripts/ci/functions-single-deploy.protected.e2e.mjs",

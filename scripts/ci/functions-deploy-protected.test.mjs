@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import * as P from './functions-deploy-policy.mjs';
 import { DEPLOY_IDENTITY, impersonationUrl, parseFederationCredential } from './functions-deploy-credentials.mjs';
+import { credential, federatedTools } from './functions-deploy-fixtures.mjs';
 import { launchArgumentProblems, launchEnvironment, processRun, productionLauncher } from './functions-deploy-launcher.mjs';
 import { accessToken, storageRequest, gcsStore } from './functions-deploy-journal-gcs.mjs';
 import { federatedGet } from './functions-deploy-live.mjs';
@@ -24,13 +25,6 @@ const hostedEnv = () => ({
   GITHUB_API_URL: 'https://api.github.com',
 });
 
-// The shape google-github-actions/auth v3.1.0 writes.
-const credential = (over = {}) => ({
-  type: 'external_account', audience: DEPLOY_IDENTITY.audience, subject_token_type: DEPLOY_IDENTITY.subjectTokenType, token_url: DEPLOY_IDENTITY.tokenUrl,
-  credential_source: { url: 'https://pipelines.actions.githubusercontent.com/abc/idtoken?audience=x', headers: { Authorization: 'Bearer test' },
-    format: { type: 'json', subject_token_field_name: 'value' } },
-  service_account_impersonation_url: impersonationUrl(DEPLOY_IDENTITY.serviceAccount), ...over,
-});
 const parse = over => parseFederationCredential(JSON.stringify(credential(over)));
 
 describe('protected environment', () => {
@@ -49,6 +43,17 @@ describe('protected environment', () => {
     expect(P.ambientProblems({ GITHUB_API_URL: 'https://example.test' }, { hosted: true })).toEqual(['GITHUB_API_URL']);
     expect(P.ambientProblems({ GOOGLE_APPLICATION_CREDENTIALS: 'x', FIREBASE_TOKEN: 'x', HTTPS_PROXY: 'x' }, { hosted: true }))
       .toEqual(['FIREBASE_TOKEN', 'GOOGLE_APPLICATION_CREDENTIALS', 'HTTPS_PROXY']);
+  });
+  it('allows the credential variable only on the protected runner, and only at the path that runner was given', () => {
+    const env = { GOOGLE_APPLICATION_CREDENTIALS: 'D:\\a\\gha-creds.json' };
+    const credentialsFile = env.GOOGLE_APPLICATION_CREDENTIALS;
+    expect(P.ambientProblems(env, { hosted: true, credentialsFile })).toEqual([]);
+    for (const options of [{}, { credentialsFile }, { hosted: true }, { hosted: true, credentialsFile: 'D:\\a\\other.json' }]) {
+      expect(P.ambientProblems(env, options)).toEqual(['GOOGLE_APPLICATION_CREDENTIALS']);
+    }
+    for (const empty of ['', undefined]) {
+      expect(P.ambientProblems({ GOOGLE_APPLICATION_CREDENTIALS: empty }, { hosted: true, credentialsFile: empty })).toEqual(['GOOGLE_APPLICATION_CREDENTIALS']);
+    }
   });
 });
 
@@ -73,12 +78,7 @@ describe('federated deploy identity', () => {
     }
   });
   it('uses the federation file with no stored login, and refuses when the CLI has one', async () => {
-    const tools = tmp(); mkdirSync(join(tools, 'lib'));
-    const file = join(tools, 'gha-creds.json'); writeFileSync(file, JSON.stringify(credential()));
-    writeFileSync(join(tools, 'package.json'), JSON.stringify({ name: 'firebase-tools', version: P.TOOLCHAIN.firebaseTools.version }));
-    writeFileSync(join(tools, 'lib', 'requireAuth.js'), 'exports.requireAuth = async o => { globalThis.pqAuth = o; };');
-    writeFileSync(join(tools, 'lib', 'apiv2.js'), 'exports.Client = class {};');
-    writeFileSync(join(tools, 'lib', 'auth.js'), 'exports.getGlobalDefaultAccount = () => null;');
+    const { toolsRoot: tools, file } = federatedTools();
     const env = {};
     const out = await federatedGet(tools, file, { env });
     expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBe(file);

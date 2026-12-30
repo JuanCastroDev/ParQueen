@@ -13,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as P from './functions-deploy-policy.mjs';
 import { git } from './functions-deploy-artifact.mjs';
 import { liveAdapters } from './functions-deploy-live.mjs';
+import { DEPLOY_IDENTITY, impersonationUrl } from './functions-deploy-credentials.mjs';
 import { decisionForPath } from './provenance-change-guard.mjs';
 import { signedBytes, DECISION_SCHEMA, DEVICE_PROOF_SCHEMA, decisionTemplate, DEPLOY_ANCHOR_PURPOSE } from './functions-deploy-authority.mjs';
 import {
@@ -30,6 +31,25 @@ export const tmp = (prefix = 'pqfd-') => mkdtempSync(join(tmpdir(), prefix));
 const sha1 = b => createHash('sha1').update(b).digest('hex');
 const hex = n => randomBytes(n).toString('hex');
 export const readRepo = p => readFileSync(join(REPO, ...p.split('/')));
+
+// ── The protected runner's Google sign-in ────────────────────────────────────────────────────────────
+// The shape google-github-actions/auth v3.1.0 writes.
+export const credential = (over = {}) => ({
+  type: 'external_account', audience: DEPLOY_IDENTITY.audience, subject_token_type: DEPLOY_IDENTITY.subjectTokenType, token_url: DEPLOY_IDENTITY.tokenUrl,
+  credential_source: { url: 'https://pipelines.actions.githubusercontent.com/abc/idtoken?audience=x', headers: { Authorization: 'Bearer test' },
+    format: { type: 'json', subject_token_field_name: 'value' } },
+  service_account_impersonation_url: impersonationUrl(DEPLOY_IDENTITY.serviceAccount), ...over,
+});
+// A credential file and a stand-in for the CLI's sign-in modules, for federatedGet.
+export function federatedTools() {
+  const toolsRoot = tmp('pqfd-tools-'); mkdirSync(join(toolsRoot, 'lib'));
+  const file = join(toolsRoot, 'gha-creds.json'); writeFileSync(file, JSON.stringify(credential()));
+  writeFileSync(join(toolsRoot, 'package.json'), JSON.stringify({ name: 'firebase-tools', version: P.TOOLCHAIN.firebaseTools.version }));
+  writeFileSync(join(toolsRoot, 'lib', 'requireAuth.js'), 'exports.requireAuth = async o => { globalThis.pqAuth = o; };');
+  writeFileSync(join(toolsRoot, 'lib', 'apiv2.js'), 'exports.Client = class {};');
+  writeFileSync(join(toolsRoot, 'lib', 'auth.js'), 'exports.getGlobalDefaultAccount = () => null;');
+  return { toolsRoot, file };
+}
 
 // ── Keys and signed documents ─────────────────────────────────────────────────────────────────────
 export function makeKey(id = 'sim-founder-01', status = 'active') {

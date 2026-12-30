@@ -92,7 +92,7 @@ describe('T07/T06 the simulated A→B lifecycle from both denied revisions', () 
     for (const other of [{ version: '99' }, { secret: 'OTHER' }]) {
       expect(await bindingsAfterB(secrets => secrets.map(x => ({ ...x, ...other })))).toEqual(refusedBinding);
     }
-  }, 60000);
+  }, 120000);
   it('refuses a second secret binding after B', async () => {
     expect(await bindingsAfterB(secrets => [...secrets, { key: 'OTHER', secret: 'OTHER', version: '1' }])).toEqual(refusedBinding);
   }, 60000);

@@ -133,7 +133,7 @@ unchanged and names neither function; policy tests keep both that way.
 ## How an operation runs
 
 1. **Inspect** (read-only): `node scripts/ci/functions-single-deploy.mjs inspect --operation A --plan scripts/ci/functions-deploy-plans/operation-a.json --plan-pr <N> [--transition-prs <N>,<N>] [--device-proof proof.json]`
-   - Refuses ambient credentials and overrides by name (`FIREBASE_*`, `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`, proxies, `NODE_OPTIONS`, CA overrides, `XDG_CONFIG_HOME`, `GH_HOST`, the session variable), before any read.
+   - Refuses ambient credentials and overrides by name (`FIREBASE_*`, `GOOGLE_*`, `GCLOUD_*`, `CLOUDSDK_*`, proxies, `NODE_OPTIONS`, CA overrides, `XDG_CONFIG_HOME`, `GH_HOST`, the session variable), before any read. The protected runner then sets `GOOGLE_APPLICATION_CREDENTIALS` itself, for its own reads; the second check accepts it there only at exactly that path.
    - Verifies the pinned Node and Firebase CLI by content digest, not version.
    - Resolves `main` from GitHub and fetches it from the canonical public URL into the runner's own cache. Replacement objects are ignored, the tree must match, and the clock must agree with GitHub's.
    - Verifies the controller files and trust anchor against the bytes on main.
