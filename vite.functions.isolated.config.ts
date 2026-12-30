@@ -22,6 +22,8 @@ export default defineConfig({
       // S4 t699u: approved malformed-expiry policy N.
       'functions/deletedUserClaimRelease.expiryRepair.emulator.integration.test.js',
       'functions/accountErasureOperator.integration.test.js',
+      // The operator's own erasure command, as a command line.
+      'scripts/erase-one-account.emulator.test.mjs',
       // H1: real HTTP account-deletion flow is selected separately by name.
       'functions/deleteAccount.integration.test.js',
     ],

@@ -97,6 +97,7 @@ export default defineConfig(({ command, mode }) => {
           'firestore.rules.launch.test.ts',
           'firestore.rules.handoff-notices.test.ts',
           'scripts/migrations.emulator.test.mjs',
+          'scripts/erase-one-account.emulator.test.mjs',
           'firestore.rules.ping-delete.test.ts',
           'storage.rules.test.ts',
           'functions/*.integration.test.*',
