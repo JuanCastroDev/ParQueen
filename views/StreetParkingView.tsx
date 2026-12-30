@@ -27,7 +27,9 @@ import { ONBOARDING_V2_ENABLED } from '../utils/onboardingFlags';
 import { markVehicleHintShown, readPingsShared, shouldOfferVehicleHint } from '../utils/vehicleHint';
 import { VehicleIcon } from '../utils/vehicleIcon';
 import { getTitleForCrowns } from '../utils/crowns';
-import { createUserLocationGeohashPersister, forgetStoredGeohash } from '../utils/userLocationGeohash';
+import { createUserLocationGeohashPersister } from '../utils/userLocationGeohash';
+import { writeStoredGeohash } from '../utils/storedGeohash';
+import { locationOffSince } from '../utils/locationAccess';
 import { checkLocationPermission, getCurrentPosition, isGeolocationAvailable, LocationPositionError, watchPosition, type LocationWatchHandle } from '../utils/geolocation';
 import {
     arrivalFixFromPosition,
@@ -181,6 +183,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // Capture the initial tracking permission so the map-init effect doesn't need it as a dep
     const allowLocationTrackingRef = useRef(allowLocationTracking);
+    allowLocationTrackingRef.current = allowLocationTracking; // the watch below outlives a change of the permission
 
     const [selectedItem, setSelectedItem] = useState<any | null>(null);
     const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
@@ -244,26 +247,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const userRef = useRef(user);
     useEffect(() => { userRef.current = user; }, [user]);
-    const writeStoredGeohash = async (uid: string, geohash: string) => {
-        await setDoc(doc(db, 'userLocations', uid), {
-            lastGeohash: geohash,
-            lastGeohashUpdatedAt: serverTimestamp(),
-        }, { merge: true });
-    };
     const userLocationGeohashPersisterRef = useRef(createUserLocationGeohashPersister(writeStoredGeohash));
-    // Location turned off: the place kept for nearby alerts goes too.
-    useEffect(() => {
-        if (allowLocationTracking || !user?.id || auth.currentUser?.uid !== user.id) return;
-        let stillOff = true;
-        userLocationGeohashPersisterRef.current.reset();
-        void forgetStoredGeohash(
-            user.id,
-            async uid => (await getDoc(doc(db, 'userLocations', uid))).data()?.lastGeohash,
-            // Turned on again in the meantime: the new position stays.
-            async (uid, geohash) => { if (stillOff) await writeStoredGeohash(uid, geohash); },
-        ).catch(e => console.warn('Failed to clear lastGeohash:', (e as any)?.code ?? 'unknown'));
-        return () => { stillOff = false; };
-    }, [allowLocationTracking, user?.id]);
     // Tracks last GPS accuracy reading from watchPosition — used at saveMySpot time
     const lastGpsAccuracyRef = useRef<number | null>(null);
     const lastGpsSampleRef = useRef<LocationSample | null>(null);
@@ -1652,7 +1636,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     try {
                         const newGeohash = geofire.geohashForLocation([latitude, longitude]);
                         void userLocationGeohashPersisterRef.current.persist({
-                            trackingAllowed: allowLocationTrackingRef.current,
+                            trackingAllowed: allowLocationTrackingRef.current && locationOffSince() === null,
                             authUid: auth.currentUser?.uid ?? null,
                             ownerUid: userRef.current?.id ?? null,
                             geohash: newGeohash,

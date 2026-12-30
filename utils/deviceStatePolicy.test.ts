@@ -44,6 +44,7 @@ describe('device state keep-list', () => {
     clearDeviceState('logout');
     expect(keysOf(local)).toEqual([
       'hasSeenOnboarding',
+      'locationOffSince',
       'parqueen_analytics_pending_optout_v1_driver-a',
       'parqueen_lang',
       'parqueen_push_release_pending_v1',

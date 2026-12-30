@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createUserLocationGeohashPersister, forgetStoredGeohash } from './userLocationGeohash';
+import { createUserLocationGeohashPersister, storedGeohashWasCut } from './userLocationGeohash';
 
 const authorizedInput = {
   trackingAllowed: true,
@@ -45,7 +45,7 @@ describe('userLocations geohash persistence ownership', () => {
     const persister = createUserLocationGeohashPersister(() => new Promise<void>(resolve => { releases.push(resolve); }));
 
     const first = persister.persist(authorizedInput);
-    persister.reset();
+    storedGeohashWasCut();
     releases[0]();
     await expect(first).resolves.toBe('written');
 
@@ -55,7 +55,7 @@ describe('userLocations geohash persistence ownership', () => {
     await expect(second).resolves.toBe('written');
     await expect(persister.persist(authorizedInput)).resolves.toBe('skipped');
 
-    persister.reset();
+    storedGeohashWasCut();
     void persister.persist(authorizedInput);
     expect(releases).toHaveLength(3);
   });
@@ -96,29 +96,12 @@ describe('userLocations geohash persistence ownership', () => {
   });
 });
 
-describe('stored place when location is off', () => {
-  const run = async (stored: unknown) => {
-    const writes: Array<[string, string]> = [];
-    const result = await forgetStoredGeohash('uid-1', async () => stored, async (uid, geohash) => { writes.push([uid, geohash]); });
-    return { result, writes };
-  };
-
-  it('cuts the stored code to its first letter', async () => {
-    expect(await run('dr5ru7k')).toEqual({ result: 'forgotten', writes: [['uid-1', 'd']] });
-  });
-
-  it.each([undefined, null, '', 'd', 7])('writes nothing when there is no place stored (%s)', async (stored) => {
-    expect(await run(stored)).toEqual({ result: 'nothing', writes: [] });
-  });
-
-  it('is connected in the map view, for the signed-in person, only while location is off', () => {
-    const view = readFileSync('views/StreetParkingView.tsx', 'utf8').replace(/\r\n/g, '\n');
-    const effect = view.slice(view.indexOf('// Location turned off:'), view.indexOf('}, [allowLocationTracking, user?.id]);'));
-    expect(effect).toContain('if (allowLocationTracking || !user?.id || auth.currentUser?.uid !== user.id) return;');
-    expect(effect).toContain('void forgetStoredGeohash(');
-    // The next position is written again, and nothing is cut once location is back on.
-    expect(effect).toContain('userLocationGeohashPersisterRef.current.reset();');
-    expect(effect).toContain('if (stillOff) await writeStoredGeohash(uid, geohash);');
-    expect(effect).toContain('return () => { stillOff = false; };');
-  });
+it('is connected: the app cuts the stored place on every screen, and the map follows the permission', () => {
+  const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+  expect(read('App.tsx')).toContain('\n  useLocationOff(user?.id ?? null, locationAccess, setLocationAccess);\n');
+  const view = read('views/StreetParkingView.tsx');
+  expect(view).toContain('createUserLocationGeohashPersister(writeStoredGeohash)');
+  expect(view).toContain('\n    allowLocationTrackingRef.current = allowLocationTracking;');
+  expect(view).toContain('trackingAllowed: allowLocationTrackingRef.current && locationOffSince() === null,');
+  expect(view).not.toContain("'userLocations'");
 });

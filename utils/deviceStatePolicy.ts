@@ -40,6 +40,8 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
   // collection, is never sent anywhere, and is removed as soon as the server confirms the choice.
   { key: 'parqueen_analytics_pending_optout_v1_', prefix: true, store: 'local', keepOn: LOGOUT_ONLY, why: 'an unsaved analytics opt-out must not be lost' },
 
+  { key: 'locationOffSince', store: 'local', keepOn: LOGOUT_ONLY, why: 'one time, no place and no account: signing in again is not a new decision to turn location off' },
+
   // Account-scoped or location-scoped: always removed.
   { key: AGE_CONFIRMED_KEY, store: 'local', keepOn: NEVER, why: 'whoever signs in next confirms their own age' },
   { key: AGE_RANGE_ASKED_KEY, store: 'local', keepOn: NEVER, why: 'Apple is asked again for whoever uses the phone next' },
