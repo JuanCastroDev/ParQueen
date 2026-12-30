@@ -48,6 +48,17 @@ describe('18+ confirmation', () => {
     expect([onConfirm, onLogout, onDelete, onOpenTerms].map(fn => fn.mock.calls.length)).toEqual([1, 1, 1, 1]);
   });
 
+  // A modal makes everything behind it inert. Drawn under the full-screen location question, it left a screen whose buttons did nothing.
+  it('lies above the location question, and so does the deletion it can open', () => {
+    const source = (...file: string[]) => readFileSync(path.join(__dirname, '..', ...file), 'utf8');
+    const location = Number(/position: fixed;\s+inset: 0;\s+z-index: (\d+);/.exec(source('views', 'location-prompt', 'locationPrompt.css'))?.[1]);
+    const layer = (classes: string) => Number(/ z-\[?(\d+)\]?/.exec(classes)?.[1]);
+    const deletion = /handleDeleteModalDismiss\}\s+overlayClassName="([^"]+)"/.exec(source('App.tsx'))?.[1] ?? '';
+    expect(location).toBeGreaterThan(0);
+    expect(layer(render().root.findByProps({ 'data-modal-root': '' }).props.className)).toBeGreaterThan(location);
+    expect(layer(deletion)).toBeGreaterThan(location);
+  });
+
   // No one can delete an account from an e-mail, so no text may send people there for it.
   it.each(['en', 'es'] as const)('does not promise a deletion by e-mail in %s', lang => {
     setLang(lang);

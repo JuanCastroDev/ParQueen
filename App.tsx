@@ -1628,7 +1628,7 @@ export default function App() {
           ariaLabel={t('settings.delete_confirm_title')}
           initialFocusRef={deleteCancelRef}
           onDismiss={deletePhase === 'deleting' ? undefined : handleDeleteModalDismiss}
-          overlayClassName="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4"
+          overlayClassName="fixed inset-0 z-[300] bg-black/70 flex items-end sm:items-center justify-center p-4"
           panelClassName="bg-[var(--color-bg)] border border-[var(--color-border)] rounded-2xl p-6 max-w-sm w-full"
         >
             {deletePhase === 'confirming' && (

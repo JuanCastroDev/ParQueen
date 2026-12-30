@@ -13,6 +13,8 @@ interface AgeNoticeProps {
  * Asked once of an account that was already signed in when the 18+ rule arrived. New sign-ins confirm
  * on the phone-number screen and never see this. Someone under 18 can delete the account right here: nobody
  * can do it for them from an e-mail.
+ * It lies above every other screen, the location question (200) included: a modal makes what is behind it inert,
+ * so anything drawn over it would be a screen whose buttons do nothing.
  */
 export function AgeNotice({ onConfirm, onLogout, onDelete, onOpenTerms }: AgeNoticeProps) {
   useLang();
@@ -21,7 +23,7 @@ export function AgeNotice({ onConfirm, onLogout, onDelete, onOpenTerms }: AgeNot
     <AccessibleModal
       ariaLabel={t('age.title')}
       initialFocusRef={confirmRef}
-      overlayClassName="fixed inset-0 z-[70] bg-black/70 flex items-end sm:items-center justify-center p-4"
+      overlayClassName="fixed inset-0 z-[300] bg-black/70 flex items-end sm:items-center justify-center p-4"
       panelClassName="bg-[var(--color-bg)] border border-[var(--color-border)] rounded-2xl p-6 max-w-sm w-full max-h-full overflow-y-auto"
     >
       <h2 className="text-xl font-bold text-[var(--color-text)] mb-2">{t('age.title')}</h2>
