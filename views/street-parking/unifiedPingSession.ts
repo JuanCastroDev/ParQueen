@@ -209,6 +209,7 @@ export function resolvingSpotForLeavingLater(
   input: {
     lat: number;
     lng: number;
+    /** The address of the Ping just created, which is always one that may be stored. */
     address: string;
     sessionId: string;
     linkedPingId: string;
@@ -220,6 +221,7 @@ export function resolvingSpotForLeavingLater(
     lat: input.lat,
     lng: input.lng,
     address: input.address,
+    addressSource: input.address ? 'permanent' : null,
     savedAt: input.savedAt,
     sessionId: input.sessionId,
     linkedPingId: input.linkedPingId,

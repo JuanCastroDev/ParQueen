@@ -36,5 +36,10 @@ describe('an address that is stored', () => {
     const view = readFileSync(resolve(__dirname, '../views/StreetParkingView.tsx'), 'utf8');
     expect(view.match(/address: await storableAddress\(/g)).toHaveLength(3);
     expect(view).not.toMatch(/address: await (?!storableAddress\()/);
+    // The parked car: every place that publishes asks for the address that may be stored (one per flow), and the
+    // reminder timer keeps no other. savedSpot.address is only put on the screen.
+    expect(view.match(/await savedSpotAddress\(savedSpot\)/g)).toHaveLength(3);
+    expect(view).toContain('startTimer(minutes, storableSavedAddress(savedSpot),');
+    expect(view.match(/savedSpot\??\.address/g)).toHaveLength(view.match(/address=\{savedSpot\??\.address/g)!.length);
   });
 });

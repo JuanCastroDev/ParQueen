@@ -94,9 +94,11 @@ import { recordParkingAnalyticsEvent } from '../utils/parkingAnalytics';
 import { useMapChromePadding } from './street-parking/useMapChromePadding';
 import {
     myCarPingId,
+    storableSavedAddress,
     type SavedSpot,
 } from '../utils/savedSpot';
 import { useSavedSpotSession } from '../hooks/useSavedSpotSession';
+import { useSavedSpotAddress } from '../hooks/useSavedSpotAddress';
 import { publishMyCarPing } from './street-parking/myCarPingPublish';
 import { notifyOwnerLeaving, ownerLeaveNow } from './street-parking/ownerLeaveNow';
 import { PingCreateSheet } from './street-parking/ping/PingCreateSheet';
@@ -430,6 +432,8 @@ export const MapView: React.FC<MapViewProps> = ({
         onCheck(now);
     }));
     const savedSpot = savedSpotSession.savedSpot;
+    /** The address of the parked car for storing or publishing. The one on the session itself is only for showing. */
+    const savedSpotAddress = useSavedSpotAddress(savedSpotSession);
     // Always-current mirror of savedSpot.linkedPingId — set synchronously before any
     // Firestore write so the marker filter is correct even before React re-renders.
     const linkedPingIdRef = useRef<string | null>(savedSpot?.linkedPingId ?? null);
@@ -1105,17 +1109,14 @@ export const MapView: React.FC<MapViewProps> = ({
         if (epoch !== spotEpochRef.current || !savedSpotSession.create(resolvingSpot)) return;
         setShowPostSaveOffer(true);
 
-        const [addressResult, curbResult] = await Promise.allSettled([
-            storableAddress(lng, lat),
+        const [, curbResult] = await Promise.allSettled([
+            savedSpotAddress(resolvingSpot), // puts the address on the session itself
             requestCanonicalCurb(lat, lng),
         ]);
         const response = curbResult.status === 'fulfilled'
             ? curbResult.value
             : ({ protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' } as const);
-        const patch: Partial<SavedSpot> = {
-            address: addressResult.status === 'fulfilled' ? addressResult.value : '',
-            ...canonicalResponseFields(response),
-        };
+        const patch: Partial<SavedSpot> = canonicalResponseFields(response);
         dbg(`canonical curb: status=${patch.curbResolutionStatus}`);
         commitSpotIfCurrent(epoch, resolvingSpot.sessionId, patch);
         } finally {
@@ -1123,7 +1124,8 @@ export const MapView: React.FC<MapViewProps> = ({
         }
     };
 
-    // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates
+    // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates.
+    // The other driver's address is only shown until the car's own was looked up.
     const saveMySpotFromCoords = (lat: number, lng: number, address: string): boolean => {
         if (!user) return false;
         const epoch = ++spotEpochRef.current;
@@ -2027,6 +2029,8 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         } catch { /* non-fatal */ }
 
+        const address = await savedSpotAddress(savedSpot);
+
         // Gate 2, the optimistic link and the rollback live in publishMyCarPing.
         // Every step is keyed to this session and account, so nothing is published
         // for a session that ended (or an account that changed) meanwhile.
@@ -2059,7 +2063,7 @@ export const MapView: React.FC<MapViewProps> = ({
                         reportedAt,
                         expiresAt,
                         geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                        address: savedSpot.address,
+                        address,
                     },
                 });
             },
@@ -2456,6 +2460,7 @@ export const MapView: React.FC<MapViewProps> = ({
         setMyCarDepartureError(null);
         setMyCarDepartureTime(departureTime);
         const newSpotRef = doc(collection(db, 'spots'));
+        let address = '';
         const newPing = () => {
             const reportedAt = departureTime ? Timestamp.fromDate(departureTime) : Timestamp.now();
             return {
@@ -2474,7 +2479,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 reportedAt,
                 expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
                 geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                address: savedSpot.address,
+                address,
             };
         };
         const create = async (oldPingId: string | null) => {
@@ -2493,6 +2498,7 @@ export const MapView: React.FC<MapViewProps> = ({
             return newSpotRef.id;
         };
         try {
+            address = await savedSpotAddress(savedSpot); // before anything is cancelled
             const earlierId = unconfirmedReplacementRef.current;
             const earlier = earlierId ? await readOwnPing(db, user.id, earlierId).catch(() => null) : null;
             let outcome: ReplaceLinkedPingOutcome;
@@ -2619,6 +2625,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 }
                 return;
             }
+            const address = await savedSpotAddress(savedSpot);
             const reportedAt = Timestamp.now();
             const newSpotRef = doc(collection(db, 'spots'));
             await commitPingCreate(db, {
@@ -2640,7 +2647,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
                     geohash: geofire.geohashForLocation([parkedLat, parkedLng]),
-                    address: savedSpot.address,
+                    address,
                 },
             });
             savedSpotSession.linkPing(sessionId, newSpotRef.id);
@@ -2972,7 +2979,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             timer: parkingTimer.timer
                                 ? { expiresAt: parkingTimer.timer.expiresAt, minutesRemaining: parkingTimer.minutesRemaining ?? 0, alertOff: parkingTimer.alertOff }
                                 : null,
-                            onStartTimer: minutes => parkingTimer.startTimer(minutes, savedSpot.address || '', () => setShowSessionSheet(true)),
+                            onStartTimer: minutes => parkingTimer.startTimer(minutes, storableSavedAddress(savedSpot), () => setShowSessionSheet(true)),
                             onClearTimer: parkingTimer.clearTimer,
                         }}
                         onStopSharing={cancelLinkedPing}

@@ -37,7 +37,7 @@ const B = 'uid-b';
 
 const baseSpot: SavedSpot = {
   ownerUid: A,
-  lat: 40.7128, lng: -74.006, address: '123 Main St', savedAt: NOW,
+  lat: 40.7128, lng: -74.006, address: '123 Main St', addressSource: 'permanent', savedAt: NOW,
   sessionId: 'abc', linkedPingId: null, segmentId: 'seg1', parkingSide: 'North',
   restrictionVersionId: 'v1', segmentStreetName: 'Main St',
   streetIntelStatus: 'found', streetIntelReason: null, streetIntelCheckedAt: null,
@@ -95,7 +95,7 @@ const stored = () => {
 };
 
 const PERSISTED_KEYS = [
-  'ownerUid', 'lat', 'lng', 'address', 'savedAt', 'sessionId', 'linkedPingId', 'segmentId', 'parkingSide',
+  'ownerUid', 'lat', 'lng', 'address', 'addressSource', 'savedAt', 'sessionId', 'linkedPingId', 'segmentId', 'parkingSide',
   'restrictionVersionId', 'segmentStreetName', 'streetIntelStatus', 'streetIntelReason', 'streetIntelCheckedAt',
   'curbProtocolVersion', 'curbResolutionStatus', 'curbSelector', 'curbSideConfirmation', 'curbRefreshAttempted',
   'sideConfidence', 'confirmedParkingSide', 'drivingSide', 'publicRules', 'publicSchedules', 'regulationStatus',
@@ -121,6 +121,15 @@ describe('persistence and restoration', () => {
     expect(stored()).not.toHaveProperty('gpsAccuracyMeters');
     expect(stored()).not.toHaveProperty('extraLocation');
     expect(Object.keys(toPersistedSavedSpot(baseSpot))).toEqual(PERSISTED_KEYS);
+  });
+
+  it.each([
+    ['no source', undefined], ['null', null], ['an unknown source', 'temporary'], ['a wrong type', { permanent: true }],
+  ])('writes an address with %s nowhere, and keeps everything else', (_name, addressSource) => {
+    store.set(SAVED_SPOT_KEY, JSON.stringify({ ...baseSpot, addressSource }));
+    expect(readSavedSpot(NOW, A)).toEqual({ ...baseSpot, addressSource: null }); // still shown once
+    expect(stored()).toEqual({ ...toPersistedSavedSpot(baseSpot), address: '', addressSource: null });
+    expect(readSavedSpot(NOW, A)).toEqual({ ...baseSpot, address: '', addressSource: null });
   });
 
   it('never writes a spot without an owner', () => {
@@ -233,7 +242,8 @@ describe('sessions saved before ownership was recorded (finding 3)', () => {
       sessionId: SESSION, savedAt: releasedAppPayload.savedAt, segmentId: 'seg1', gpsAccuracyMeters: null,
     });
     expect(Object.keys(stored())).toEqual(PERSISTED_KEYS);
-    expect(readSavedSpot(NOW, A)).toEqual(claimed);
+    // The released app's address is still shown, but no longer kept: nothing says it may be stored.
+    expect(readSavedSpot(NOW, A)).toEqual({ ...claimed, address: '' });
     expect(hasUnverifiedSavedSpot(NOW)).toBe(false);
     expect(readSavedSpot(NOW, B)).toBeNull();
   });
@@ -339,7 +349,7 @@ describe('in-place upgrade and rollback', () => {
     expect(stored().gpsAccuracyMeters).toBeUndefined();
     // A second read is stable and does not write again.
     writes.length = 0;
-    expect(readSavedSpot(NOW, A)).toEqual(spot);
+    expect(readSavedSpot(NOW, A)).toEqual({ ...spot, address: '' });
     expect(writes).toEqual([]);
   });
 

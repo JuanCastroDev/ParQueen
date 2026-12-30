@@ -4,6 +4,7 @@ import { doc, updateDoc, deleteDoc, Timestamp, collection, query, where, getDocs
 import { MapItem } from './types';
 import { getDistance, drawRoute, clearRoute, NYC_CENTER } from './utils';
 import { getPingExpiresAtMs } from '../../utils/pingLifecycle';
+import { storableAddress } from '../../utils/storableAddress';
 import { commitPingCreate, PING_SCHEDULE_HORIZON_MS, PingCreateRejected } from './pingCreateBounds';
 import { cancelClaimCallable, cancelLegacyClaimCallable } from './cancelClaimCallable';
 import {
@@ -1217,7 +1218,8 @@ export function useInterestFlow({
                     reportedAt,
                     expiresAt,
                     geohash: spotSnap.geohash || '',
-                    address: spotSnap.address || '',
+                    // Asked for again: the other driver's app may have used a lookup whose answer must not be stored.
+                    address: await storableAddress(spotSnap.lng, spotSnap.lat),
                     originSpotId: spotSnap.id,
                 },
             });
