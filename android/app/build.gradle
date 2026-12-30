@@ -122,8 +122,10 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            // R8. From 2027-02-15 Google Play expects it in apps above 10 MB of DEX. Keep the
+            // "-optimize" file: the plain proguard-android.txt switches optimization off.
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
     }
