@@ -110,6 +110,8 @@ const harness = vi.hoisted(() => {
 
 const versionGate = vi.hoisted(() => ({ required: false }));
 vi.mock('./utils/appVersionGate', () => ({ isUpdateRequired: async () => versionGate.required }));
+const ageRange = vi.hoisted(() => ({ isRefused: vi.fn(async () => false) }));
+vi.mock('./utils/ageRange', () => ({ isRefusedByAgeRange: ageRange.isRefused }));
 vi.mock('./firebaseConfig', () => ({
   auth: { name: 'auth' },
   db: { name: 'db' },
@@ -128,7 +130,7 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: unknown, ...path: string[]) => ({ __path: path.join('/') })),
   getDoc: harness.getDoc,
   onSnapshot: harness.onSnapshot,
-  updateDoc: vi.fn(),
+  updateDoc: vi.fn(async () => {}),
   deleteField: vi.fn(),
   collection: vi.fn(),
   query: vi.fn(),
@@ -193,6 +195,7 @@ vi.mock('./utils/phoneReauth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   startPhoneReauthentication: harness.startReauth,
 }));
+vi.mock('./views/CreateAccountView', () => ({ CreateAccountView: () => 'PHONE_NUMBER_SCREEN' }));
 vi.mock('./views/SettingsView', () => ({
   SettingsView: (props: unknown) => {
     harness.settingsProps.push(props);
@@ -1245,6 +1248,109 @@ describe('account deletion after the phone code', () => {
     expect(harness.finishAccountDeletion).not.toHaveBeenCalled();
     expect(treeText(renderer)).not.toContain(t('settings.delete_failed'));
     expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+});
+
+describe('Apple age range at start', () => {
+  const start = async (refused: Promise<boolean>) => {
+    ageRange.isRefused.mockReset().mockReturnValue(refused);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    return renderer;
+  };
+  const authSays = (user: { uid: string } | null) => act(async () => {
+    await harness.listeners[0](user && { ...user, getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+  });
+  const buttons = (renderer: TestRenderer.ReactTestRenderer) => renderer.root.findAllByType('button').map(button => button.props.children);
+  const refusals = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findAll(node => node.type === 'div' && node.props.role === 'dialog' && node.props['aria-label'] === t('age.refused_title')).length;
+  const press = (renderer: TestRenderer.ReactTestRenderer, action: string) =>
+    act(async () => { await renderer.root.findByProps({ 'data-age-refused': action }).props.onClick(); });
+
+  beforeEach(() => {
+    harness.store.clear();
+    harness.store.set('locationAccessChoice', 'granted');
+    harness.listeners.length = 0;
+    harness.getDoc.mockReset().mockResolvedValue({ exists: () => true });
+    harness.signOut.mockReset().mockResolvedValue(undefined);
+    harness.deleteUser.mockReset().mockResolvedValue(undefined);
+    harness.renderedMapProps.length = 0;
+    Object.assign(auth, { currentUser: { uid: 'user-a', phoneNumber: '+15555550100' } });
+  });
+
+  afterEach(() => {
+    delete (auth as { currentUser?: unknown }).currentUser;
+    ageRange.isRefused.mockReset().mockResolvedValue(false);
+  });
+
+  it('asks once per start, and not before the first screen is there', async () => {
+    const renderer = await start(Promise.resolve(false));
+    expect(hasLoading(renderer)).toBe(true);
+    expect(ageRange.isRefused).not.toHaveBeenCalled();
+    await authSays(null);
+    expect(ageRange.isRefused).toHaveBeenCalledTimes(1);
+    await authSays({ uid: 'user-a' });
+    await authSays(null);
+    expect(ageRange.isRefused).toHaveBeenCalledTimes(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('asks a signed-in person too, and leaves the app usable while there is no answer', async () => {
+    const renderer = await start(new Promise(() => {}));
+    await authSays({ uid: 'user-a' });
+    expect(ageRange.isRefused).toHaveBeenCalledTimes(1);
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+    expect(refusals(renderer)).toBe(0);
+    await authSays(null);
+    expect(buttons(renderer).length).toBeGreaterThan(0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('leaves a refused person who is signed out nothing to go on with, for the whole session', async () => {
+    harness.store.set('hasSeenOnboarding', '1'); // the phone-number screen would come first
+    let refuse!: (refused: boolean) => void;
+    const renderer = await start(new Promise(resolve => { refuse = resolve; }));
+    await authSays(null);
+    await act(async () => { await import('./views/CreateAccountView'); await Promise.resolve(); });
+    expect(treeText(renderer)).toContain('PHONE_NUMBER_SCREEN');
+
+    await act(async () => { refuse(true); });
+    for (let round = 0; round < 2; round++) {
+      expect([refusals(renderer), buttons(renderer)]).toEqual([1, []]);
+      expect(treeText(renderer)).not.toContain('PHONE_NUMBER_SCREEN');
+      await authSays(null);
+    }
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('lets a refused person who is signed in only log out or delete the account', async () => {
+    const renderer = await start(Promise.resolve(true));
+    await authSays({ uid: 'user-a' });
+    const choices = [t('age.logout'), t('settings.delete_account')];
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, choices]);
+    expect(renderer.root.findAllByProps({ 'data-age': 'confirm' })).toEqual([]);
+
+    // Cancelling the deletion leads back here and nowhere else.
+    await press(renderer, 'delete');
+    expect([refusals(renderer), buttons(renderer)]).toEqual([0, [t('settings.delete_cancel'), t('settings.delete_account')]]);
+    await act(async () => { renderer.root.findAllByType('button')[0].props.onClick(); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, choices]);
+
+    await press(renderer, 'logout');
+    expect(harness.signOut).toHaveBeenCalledTimes(1);
+    Object.assign(auth, { currentUser: null });
+    await authSays(null);
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, []]);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('deletes the account of a refused person', async () => {
+    const renderer = await start(Promise.resolve(true));
+    await authSays({ uid: 'user-a' });
+    await press(renderer, 'delete');
+    await act(async () => { await renderer.root.findAllByType('button')[1].props.onClick(); });
+    expect(harness.deleteUser).toHaveBeenCalledWith('user-a');
     await act(async () => { renderer.unmount(); });
   });
 });
