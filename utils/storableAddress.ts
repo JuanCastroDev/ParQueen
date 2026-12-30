@@ -3,13 +3,19 @@ import { getMapboxToken } from './browserCredentials';
 /** A Ping is shared without an address rather than late. */
 export const STORABLE_ADDRESS_WAIT_MS = 6000;
 
+// One handoff stores the same point up to three times: its record, the saved car, the next Ping. Each lookup costs.
+let latest: { point: string; address: string } | null = null;
+
 /**
- * The street address of a point that is going to be stored: on a Ping, or with the saved car.
+ * The street address of a point that is going to be stored: on a Ping, with the saved car, or in the record of
+ * a handoff.
  * Mapbox lets an address be stored only when it was asked for with `permanent=true`. Every other lookup in
  * the app is for showing on the screen and must not be stored. No answer gives '': the screens then name the
  * place without an address.
  */
 export async function storableAddress(lng: number, lat: number): Promise<string> {
+  const point = `${lng},${lat}`;
+  if (latest?.point === point) return latest.address;
   const controller = new AbortController();
   const limit = setTimeout(() => controller.abort(), STORABLE_ADDRESS_WAIT_MS);
   try {
@@ -20,7 +26,9 @@ export async function storableAddress(lng: number, lat: number): Promise<string>
     );
     if (!response.ok) return '';
     const name = (await response.json())?.features?.[0]?.properties?.name;
-    return typeof name === 'string' ? name : '';
+    if (typeof name !== 'string' || !name) return '';
+    latest = { point, address: name };
+    return name;
   } catch {
     return '';
   } finally {

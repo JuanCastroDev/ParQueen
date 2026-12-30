@@ -80,6 +80,7 @@ vi.mock('./claimSpotCallable', () => ({ claimSpotCallable, prepareClaimIntentCal
 
 const { reportCriticalActionFailure } = vi.hoisted(() => ({ reportCriticalActionFailure: vi.fn() }));
 vi.mock('../../utils/errorReporting', () => ({ reportCriticalActionFailure }));
+vi.mock('../../utils/storableAddress', () => ({ storableAddress: vi.fn(async () => '') }));
 
 import { useInterestFlow } from './useInterestFlow';
 

@@ -23,6 +23,20 @@ describe('an address that is stored', () => {
     });
   });
 
+  // A handoff's record, the saved car and the next Ping are one point.
+  it('is asked for once while the point stays the same, and again after no answer', async () => {
+    const fetch = answer({ features: [{ properties: { name: '7 Avenue A' } }] });
+    expect([await storableAddress(-73.98, 40.72), await storableAddress(-73.98, 40.72)]).toEqual(['7 Avenue A', '7 Avenue A']);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(await storableAddress(-73.98, 40.7201)).toBe('7 Avenue A');
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    answer({ features: [] });
+    expect(await storableAddress(-73.97, 40.71)).toBe('');
+    answer({ features: [{ properties: { name: '9 Avenue B' } }] });
+    expect(await storableAddress(-73.97, 40.71)).toBe('9 Avenue B');
+  });
+
   it('is empty when Mapbox refuses, knows no address or cannot be reached', async () => {
     answer({ message: 'no card on file' }, false);
     expect(await storableAddress(0, 0)).toBe('');
@@ -52,5 +66,14 @@ describe('an address that is stored', () => {
     expect(view.match(/await savedSpotAddress\(savedSpot\)/g)).toHaveLength(3);
     expect(view).toContain('startTimer(minutes, storableSavedAddress(savedSpot),');
     expect(view.match(/savedSpot\??\.address/g)).toHaveLength(view.match(/address=\{savedSpot\??\.address/g)!.length);
+  });
+
+  // The record of a handoff that worked, of one that did not, and the next Ping. The address of the other
+  // driver's Ping is only put on the screen.
+  it('is what a handoff stores', () => {
+    const flow = readFileSync(resolve(__dirname, '../views/street-parking/useInterestFlow.ts'), 'utf8');
+    expect(flow.match(/address: await storableAddress\(spotSnap\.lng, spotSnap\.lat\)/g)).toHaveLength(3);
+    expect(flow.match(/spotSnap\.address/g)).toHaveLength(1);
+    expect(flow).toContain("setHandoffSpotCoords({ lat: spotSnap.lat, lng: spotSnap.lng, address: spotSnap.address || '' });");
   });
 });

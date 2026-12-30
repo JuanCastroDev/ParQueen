@@ -72,6 +72,7 @@ vi.mock('firebase/firestore', () => ({
 }));
 
 vi.mock('../../utils/errorReporting', () => ({ reportCriticalActionFailure: vi.fn() }));
+vi.mock('../../utils/storableAddress', () => ({ storableAddress: vi.fn(async () => '') }));
 const { completeHandoffSuccessCallable } = vi.hoisted(() => ({
   completeHandoffSuccessCallable: vi.fn(async () => ({ outcome: 'awarded' })),
 }));

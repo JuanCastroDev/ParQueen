@@ -76,6 +76,9 @@ const { captureClientException, reportCriticalActionFailure } = vi.hoisted(() =>
   reportCriticalActionFailure: vi.fn(),
 }));
 vi.mock('../../utils/errorReporting', () => ({ captureClientException, reportCriticalActionFailure }));
+const OWN_ADDRESS = '2 Own Lookup St';
+const { storableAddress } = vi.hoisted(() => ({ storableAddress: vi.fn(async (_lng: number, _lat: number) => '') }));
+vi.mock('../../utils/storableAddress', () => ({ storableAddress }));
 
 const { recordParkingAnalyticsEvent } = vi.hoisted(() => ({
   recordParkingAnalyticsEvent: vi.fn(),
@@ -256,6 +259,7 @@ function mountDurableFinder() {
 
 describe('useInterestFlow — terminal handoff outcomes', () => {
   beforeEach(() => {
+    storableAddress.mockReset().mockResolvedValue(OWN_ADDRESS);
     addDoc.mockClear();
     getDoc.mockReset();
     getDocs.mockClear();
@@ -322,7 +326,7 @@ describe('useInterestFlow — terminal handoff outcomes', () => {
       outcome: 'participant_success',
       role: 'claimer',
       failureReason: null,
-      address: '1 Main St',
+      address: OWN_ADDRESS,
     });
     expect(documents.get('spotFeedback/spot-1_driver-1').createdAt.toMillis).toEqual(expect.any(Function));
     expect([...documents.keys()].filter((path) => path.startsWith('spotNotifications/'))).toHaveLength(0);
@@ -565,6 +569,27 @@ describe('useInterestFlow — terminal handoff outcomes', () => {
     expect(setSelectedItem).toHaveBeenCalledWith(null);
   });
 
+  // The Ping's address may come from an older app, whose lookup allowed no storing. A claim that was recovered
+  // after a restart may even carry the Ping's ID there.
+  describe.each([['its own lookup', OWN_ADDRESS], ['no address when that fails', '']])('records %s', (_name, own) => {
+    it.each([
+      ['a success', '1 Main St', 'success'], ['a success of a recovered claim', 'spot-1', 'success'],
+      ['a failure', '1 Main St', 'failed'], ['a failure of a recovered claim', 'spot-1', 'failed'],
+    ] as const)('for %s, never the address of the Ping', async (_case, onPing, outcome) => {
+      storableAddress.mockResolvedValue(own);
+      const { getFlow } = mount(user, { ...spot, title: onPing, address: onPing });
+      await arrive(getFlow);
+      await act(async () => { await getFlow().handleHandoffOutcome(outcome); });
+      if (outcome === 'failed') await act(async () => { await getFlow().handleFailureReason('Other'); });
+
+      expect(storableAddress.mock.calls).toEqual([[spot.lng, spot.lat]]);
+      expect(feedbackPaths()).toEqual(['spotFeedback/spot-1_driver-1']);
+      expect(documents.get('spotFeedback/spot-1_driver-1')).toMatchObject({
+        address: own, outcome: outcome === 'failed' ? 'failed' : 'participant_success',
+      });
+    });
+  });
+
   it('duplicate failed submission creates feedback only once', async () => {
     const { getFlow } = mount();
     await arrive(getFlow);
@@ -583,7 +608,9 @@ describe('useInterestFlow — terminal handoff outcomes', () => {
     expect(updatesTo('spotFeedback')).toHaveLength(0);
   });
 
-  it('retry after already-committed failed feedback closes cleanly without another write', async () => {
+  // The answer to the first try was lost. The second lookup may answer something else, or nothing.
+  it.each([OWN_ADDRESS, ''])('retry after already-committed failed feedback closes cleanly without another write (%s)', async (own) => {
+    storableAddress.mockResolvedValue(own);
     documents.set('spotFeedback/spot-1_driver-1', {
       spotId: 'spot-1', userId: 'driver-1', finderId: 'finder-1',
       outcome: 'failed', failureReason: "Couldn't find the location", address: '1 Main St',
