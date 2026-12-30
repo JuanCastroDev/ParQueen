@@ -9,7 +9,7 @@ export const termsText: LegalText = {
     sections: [
       { title: "1. Agreement and age", blocks: [
         { p: ["ParQueen (the “Service”) is offered in the United States by Juan Castro Caballero, an independent developer (“we”). By continuing at sign-in, or by using it, you agree to these Terms and acknowledge the Privacy Policy (parqueen.app/privacy). If you do not agree, do not use the Service."] },
-        { p: ["You must be at least 18 years old to create an account or use ParQueen. By creating an account or continuing to use the Service, you confirm that you are. This is your own declaration; we do not verify it. On an iPhone that supports it, the app also asks Apple for your age range where a law requires that, and it does not open for anyone Apple reports as under 18."] },
+        { p: ["You must be at least 18 years old to create an account or use ParQueen. By creating an account or continuing to use the Service, you confirm that you are. This is your own declaration; we do not verify it. On supported iPhones, ParQueen may request your age range from Apple when Apple indicates that age-related legal requirements may apply. If Apple reports that you are under 18, ParQueen restricts your access to the Service."] },
       ] },
       { title: "2. The Service", blocks: [
         { p: ["ParQueen lets drivers share street parking spaces they are leaving (Pings), find and claim Pings nearby, and message each other about them. It also offers street-cleaning reminders, public street information, optional notifications and AI-assisted reading of parking signs. The Service is free. We sign you in with a code sent by text message. Message and data rates may apply."] },
@@ -85,7 +85,7 @@ export const termsText: LegalText = {
     sections: [
       { title: "1. Acuerdo y edad", blocks: [
         { p: ["ParQueen (el “Servicio”) es ofrecido en Estados Unidos por Juan Castro Caballero, desarrollador independiente (“nosotros”). Al continuar para iniciar sesión, o al usarlo, aceptas estos Términos y reconoces la Política de privacidad (parqueen.app/privacy). Si no estás de acuerdo, no uses el Servicio."] },
-        { p: ["Debes tener al menos 18 años para crear una cuenta o usar ParQueen. Al crear una cuenta o seguir usando el Servicio, confirmas que los tienes. Es tu propia declaración; no la verificamos. En un iPhone compatible, la app también le pide a Apple tu rango de edad donde una ley lo exige, y no se abre para nadie que Apple indique como menor de 18 años."] },
+        { p: ["Debes tener al menos 18 años para crear una cuenta o usar ParQueen. Al crear una cuenta o seguir usando el Servicio, confirmas que los tienes. Es tu propia declaración; no la verificamos. En los iPhone compatibles, ParQueen puede pedirle a Apple tu rango de edad cuando Apple indica que podrían aplicarse requisitos legales relacionados con la edad. Si Apple informa que tienes menos de 18 años, ParQueen restringe tu acceso al Servicio."] },
       ] },
       { title: "2. El Servicio", blocks: [
         { p: ["ParQueen permite a los conductores compartir espacios de estacionamiento en la calle que van a dejar (Pings), encontrar y solicitar Pings cercanos y enviarse mensajes sobre ellos. También ofrece recordatorios de limpieza de calles, información pública de la calle, notificaciones opcionales y lectura de señales de estacionamiento con ayuda de inteligencia artificial. El Servicio es gratuito. Iniciamos tu sesión con un código enviado por mensaje de texto. Pueden aplicarse tarifas de mensajes y datos."] },

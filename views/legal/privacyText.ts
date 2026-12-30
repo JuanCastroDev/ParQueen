@@ -76,7 +76,7 @@ export const privacyText: LegalText = {
         { p: ["We use access controls and encrypted connections. No online service can guarantee absolute security. If a security incident affects your information, we tell you as the law requires."] },
       ] },
       { title: "8. Age", blocks: [
-        { p: ["ParQueen is for people 18 and older and is not directed to children. On an iPhone that supports it, the app asks Apple for your age range where a law requires that. If Apple answers that you are under 18, you cannot use ParQueen. We store only that the question was asked, on your phone, and never the answer. We also ask you to confirm your age when you continue; we do not verify it, and we do not ask for your date of birth or identity documents."] },
+        { p: ["ParQueen is for people 18 and older and is not directed to children. On supported iPhones, ParQueen requests your age range from Apple when Apple indicates that age-related legal requirements may apply. If Apple answers that you are under 18, you cannot use ParQueen. We store only that the question was asked, on your phone, and never the answer. We also ask you to confirm your age when you continue; we do not verify it, and we do not ask for your date of birth or identity documents."] },
         { p: ["If you believe that someone under 18 uses ParQueen, write to us. If we learn that a user is under 18, we close the account and delete the information within 30 days, except what the law lets us keep for safety."] },
       ] },
       { title: "9. Your privacy rights", blocks: [
@@ -172,7 +172,7 @@ export const privacyText: LegalText = {
         { p: ["Usamos controles de acceso y conexiones cifradas. Ningún servicio en línea puede garantizar seguridad absoluta. Si un incidente de seguridad afecta tu información, te avisamos como exige la ley."] },
       ] },
       { title: "8. Edad", blocks: [
-        { p: ["ParQueen es para personas de 18 años o más y no está dirigida a menores. En un iPhone compatible, la app le pide a Apple tu rango de edad donde una ley lo exige. Si Apple responde que tienes menos de 18 años, no puedes usar ParQueen. Guardamos solo que se hizo la pregunta, en tu teléfono, y nunca la respuesta. También te pedimos confirmar tu edad al continuar; no la verificamos ni pedimos tu fecha de nacimiento ni documentos de identidad."] },
+        { p: ["ParQueen es para personas de 18 años o más y no está dirigida a menores. En los iPhone compatibles, ParQueen le pide a Apple tu rango de edad cuando Apple indica que podrían aplicarse requisitos legales relacionados con la edad. Si Apple responde que tienes menos de 18 años, no puedes usar ParQueen. Guardamos solo que se hizo la pregunta, en tu teléfono, y nunca la respuesta. También te pedimos confirmar tu edad al continuar; no la verificamos ni pedimos tu fecha de nacimiento ni documentos de identidad."] },
         { p: ["Si crees que una persona menor de 18 años usa ParQueen, escríbenos. Si sabemos que un usuario es menor de 18 años, cerramos la cuenta y borramos la información en un plazo de 30 días, salvo lo que la ley nos permite conservar por seguridad."] },
       ] },
       { title: "9. Tus derechos de privacidad", blocks: [
