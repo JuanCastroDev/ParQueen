@@ -14,6 +14,7 @@ import { LEGAL_PATHS } from '../utils/legalRoutes';
 import type { ThemePreference } from '../utils/themePreference';
 import { isAndroidSharePlatform } from '../utils/sharePlatform';
 import { AnalyticsConsentSwitch } from './AnalyticsConsentSwitch';
+import { productAnalyticsBuilt } from '../utils/posthogAnalyticsRuntime';
 import { AiPhotoConsentRow } from './AiPhotoConsentRow';
 import { getAppInfo, type AppInfo } from '../utils/nativeBridge';
 import { maskPhoneNumber } from '../utils/reauthBeforeDelete';
@@ -255,10 +256,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ user, setView, onBac
                             </div>
                         </div>
 
-                        <AnalyticsConsentSwitch
-                            userId={user?.id ?? null}
-                            rowClass={rowClass}
-                        />
+                        {productAnalyticsBuilt() && (
+                            <AnalyticsConsentSwitch
+                                userId={user?.id ?? null}
+                                rowClass={rowClass}
+                            />
+                        )}
 
                         <AiPhotoConsentRow
                             key={user?.id ?? 'signed-out'}

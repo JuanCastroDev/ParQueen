@@ -280,12 +280,12 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
                         t('create_account.send')
                     )}
                 </button>
-                <p className="mt-3 text-center text-[11px] leading-relaxed text-[var(--color-text-secondary)]">
+                <p className="mt-3 text-center text-[13px] leading-relaxed text-[var(--color-text-secondary)]">
                     {t('legal.signup_prefix')}{' '}
                     <a
                         href={LEGAL_PATHS.terms}
                         onClick={event => openLegal('terms', event)}
-                        className="font-semibold text-[var(--color-info)] hover:underline"
+                        className="font-semibold text-[var(--color-info)] underline"
                     >
                         {t('legal.terms')}
                     </a>{' '}
@@ -293,7 +293,7 @@ export const CreateAccountView: React.FC<CreateAccountViewProps> = ({ onContinue
                     <a
                         href={LEGAL_PATHS.privacy}
                         onClick={event => openLegal('privacy', event)}
-                        className="font-semibold text-[var(--color-info)] hover:underline"
+                        className="font-semibold text-[var(--color-info)] underline"
                     >
                         {t('legal.privacy')}
                     </a>.

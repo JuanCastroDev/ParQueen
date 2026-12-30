@@ -22,9 +22,11 @@ describe('public account deletion page', () => {
     expect(page).toContain('Eliminar tu cuenta de ParQueen');
   });
 
-  it('says in both languages that nobody can delete an account from an e-mail', () => {
-    expect(page).toContain('we cannot delete an account from an e-mail');
-    expect(page).toContain('no podemos eliminar una cuenta a partir de un correo electrónico');
+  it('offers help in both languages to somebody who cannot sign in, after a check, a notice and a wait', () => {
+    expect(page).toContain('We check that the account is yours, send a notice to the contact details on the account, wait 14 days');
+    expect(page).toContain('Comprobamos que la cuenta es tuya, enviamos un aviso a los datos de contacto de la cuenta, esperamos 14 días');
+    expect(page).toContain('do not send ID documents or sign-in codes');
+    expect(page).toContain('No envíes documentos de identidad ni códigos de acceso');
     expect(page).not.toMatch(/subject|asunto/i);
   });
 
@@ -33,9 +35,12 @@ describe('public account deletion page', () => {
     for (const words of [page, read('i18n/es.ts')]) expect(words).toMatch(/Una vez eliminada, (tu cuenta )?no se puede recuperar/);
   });
 
-  it('uses only the published contact address and states no retention period', () => {
-    expect(new Set(page.match(/[\w.-]+@[\w-]+\.\w+/g))).toEqual(new Set(['privacy@parqueen.app']));
-    expect(read('views/PrivacyPolicyView.tsx')).toContain('privacy@parqueen.app');
-    expect(page).not.toMatch(/\b\d+\s+(days?|months?|years?|días?|mes(es)?|años?)\b/i);
+  it('uses only the published contact addresses and states only the promised times', () => {
+    expect(new Set(page.match(/[\w.-]+@[\w-]+\.\w+/g))).toEqual(new Set(['privacy@parqueen.app', 'hello@parqueen.app']));
+    expect(read('views/legal/privacyText.ts')).toContain('privacy@parqueen.app');
+    // The answer to a request, the wait before a deletion on request, and an account of a minor. Nothing about how long
+    // the kept records stay: they have no automatic end date.
+    expect(new Set(page.match(/\b\d+\s+(days?|months?|years?|días?|mes(es)?|años?)\b/gi))).toEqual(
+      new Set(['45 days', '14 days', '30 days', '45 días', '14 días', '30 días', '18 años']));
   });
 });
