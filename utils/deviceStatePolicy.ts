@@ -27,6 +27,7 @@ export const LANG_EXPLICIT_KEY = 'parqueen_lang_explicit_v1'; // gitleaks:allow 
 export const PUSH_DEVICE_ID_KEY = 'parqueen_push_device_id_v1';
 export const PUSH_PAUSED_KEY = 'parqueen_push_paused_v1';
 export const AGE_CONFIRMED_KEY = 'parqueen_age_18_confirmed_v1';
+export const AGE_RANGE_ASKED_KEY = 'parqueen_age_range_asked_v1';
 export const AI_PHOTO_CONSENT_KEY_PREFIX = 'parqueen_ai_photo_consent_v1_'; // gitleaks:allow (storage key name)
 
 export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
@@ -41,6 +42,7 @@ export const DEVICE_STATE_INVENTORY: readonly DeviceStateEntry[] = [
 
   // Account-scoped or location-scoped: always removed.
   { key: AGE_CONFIRMED_KEY, store: 'local', keepOn: NEVER, why: 'whoever signs in next confirms their own age' },
+  { key: AGE_RANGE_ASKED_KEY, store: 'local', keepOn: NEVER, why: 'Apple is asked again for whoever uses the phone next' },
   { key: LANG_EXPLICIT_KEY, store: 'local', keepOn: NEVER, why: 'language choice waiting for an account' },
   { key: 'parqueen_onboarding_intent_v1', store: 'local', keepOn: NEVER, why: 'pending onboarding intention' },
   { key: 'locationAccessChoice', store: 'local', keepOn: NEVER, why: 'read again from the phone on the next start' },

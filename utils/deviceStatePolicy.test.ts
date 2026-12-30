@@ -64,7 +64,7 @@ describe('device state keep-list', () => {
     clearDeviceState('logout');
     for (const key of ['pq_saved_spot', 'pq_parking_timer', 'parqueen_recent_scans', 'lastReadChat_driver-a',
       'parqueen_onboarding_intent_v1', 'parqueen_lang_explicit_v1', 'locationAccessChoice', 'pendingUpdatesCount',
-      'streetCleaningReminder', 'parqueen_push_device_id_v1', 'some_future_key']) {
+      'streetCleaningReminder', 'parqueen_push_device_id_v1', 'parqueen_age_range_asked_v1', 'some_future_key']) {
       expect(local.getItem(key), key).toBeNull();
     }
     // The second driver uses the phone and logs out too: still nothing from either of them.
