@@ -24,12 +24,17 @@ describe('an address that is stored', () => {
   });
 
   // A handoff's record, the saved car and the next Ping are one point.
-  it('is asked for once while the point stays the same, and again after no answer', async () => {
+  it('is not asked for again right after an answer for the same point, but is after no answer or another point', async () => {
     const fetch = answer({ features: [{ properties: { name: '7 Avenue A' } }] });
     expect([await storableAddress(-73.98, 40.72), await storableAddress(-73.98, 40.72)]).toEqual(['7 Avenue A', '7 Avenue A']);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(await storableAddress(-73.98, 40.7201)).toBe('7 Avenue A');
     expect(fetch).toHaveBeenCalledTimes(2);
+    // Only the latest answer is kept, so nobody may promise one lookup for each handoff.
+    await storableAddress(-73.98, 40.72);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await Promise.all([storableAddress(-73.96, 40.7), storableAddress(-73.96, 40.7)]);
+    expect(fetch).toHaveBeenCalledTimes(5);
 
     answer({ features: [] });
     expect(await storableAddress(-73.97, 40.71)).toBe('');

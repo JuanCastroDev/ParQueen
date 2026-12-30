@@ -4,6 +4,8 @@ import { getMapboxToken } from './browserCredentials';
 export const STORABLE_ADDRESS_WAIT_MS = 6000;
 
 // One handoff stores the same point up to three times: its record, the saved car, the next Ping. Each lookup costs.
+// Only the latest answer is kept, so this saves most repeats, not all: the same point is asked for again after no
+// answer, after another point in between, after a restart, and by two lookups at the same time.
 let latest: { point: string; address: string } | null = null;
 
 /**

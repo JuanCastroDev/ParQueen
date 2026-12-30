@@ -101,6 +101,15 @@ describe('public legal copy', () => {
     for (const phrase of wanted.terms) expect(terms).toContain(phrase);
   });
 
+  // The founder's words of 30 December 2026. What utils/ageRange.ts keeps is the day, after these two answers only.
+  it('says exactly what the phone keeps of Apple’s age question', () => {
+    const said = (lang: 'en' | 'es') => JSON.stringify(privacyText[lang]);
+    expect(said('en')).toContain('When Apple reports that you are 18 or older, or you decline to share your age range, we store only the date of the request on your phone. We never store Apple’s answer.');
+    expect(said('es')).toContain('Cuando Apple indica que tienes 18 años o más, o decides no compartir tu rango de edad, solo guardamos en tu teléfono la fecha de la solicitud. Nunca guardamos la respuesta de Apple.');
+    expect(said('en')).not.toContain('only that the question was asked');
+    expect(said('es')).not.toContain('solo que se hizo la pregunta');
+  });
+
   it('uses the public-facing ParQueen brand consistently', () => {
     const legalCopy = [
       renderedText(<PrivacyPolicyView onBack={vi.fn()} />),
