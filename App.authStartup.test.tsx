@@ -108,6 +108,8 @@ const harness = vi.hoisted(() => {
   };
 });
 
+const versionGate = vi.hoisted(() => ({ required: false }));
+vi.mock('./utils/appVersionGate', () => ({ isUpdateRequired: async () => versionGate.required }));
 vi.mock('./firebaseConfig', () => ({
   auth: { name: 'auth' },
   db: { name: 'db' },
@@ -1165,6 +1167,23 @@ describe('account deletion after the phone code', () => {
     await click(renderer, t('settings.delete_account'));
     expect(harness.deleteUser).toHaveBeenCalledTimes(1);
     await act(async () => { renderer.unmount(); });
+  });
+
+  // The update screen lies on top of everything. A tap on it reached the hidden buttons, "Delete account" among them.
+  it.each([false, true])('shows neither the age notice nor the deletion under the update screen (required: %s)', async required => {
+    versionGate.required = required;
+    let renderer!: TestRenderer.ReactTestRenderer;
+    try {
+      await act(async () => { renderer = TestRenderer.create(<App />); });
+      await act(async () => {
+        await harness.listeners[0]({ uid: 'user-a', getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+      });
+      expect(renderer.root.findAllByProps({ role: 'alertdialog' }).length > 0).toBe(required);
+      expect(renderer.root.findAllByProps({ 'data-age': 'delete' }).length > 0).toBe(!required);
+    } finally {
+      versionGate.required = false;
+      await act(async () => { renderer.unmount(); });
+    }
   });
 
   it('reports a failed push unlink, without requesting the deletion', async () => {

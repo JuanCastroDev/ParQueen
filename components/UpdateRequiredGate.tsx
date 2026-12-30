@@ -4,7 +4,7 @@ import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { isUpdateRequired } from '../utils/appVersionGate';
 
 /** Covers the app when this build is no longer supported. See utils/appVersionGate. */
-export const UpdateRequiredGate: React.FC = () => {
+export const UpdateRequiredGate: React.FC<{ onRequired?: () => void }> = ({ onRequired }) => {
     useLang();
     const [required, setRequired] = useState(false);
     const dialogRef = useRef<HTMLDivElement>(null);
@@ -13,7 +13,11 @@ export const UpdateRequiredGate: React.FC = () => {
 
     useEffect(() => {
         let cancelled = false;
-        void isUpdateRequired().then(result => { if (!cancelled) setRequired(result); });
+        void isUpdateRequired().then(result => {
+            if (cancelled) return;
+            setRequired(result);
+            if (result) onRequired?.();
+        });
         return () => { cancelled = true; };
     }, []);
 

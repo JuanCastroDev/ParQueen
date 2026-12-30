@@ -356,6 +356,7 @@ export default function App() {
   const [accountUnavailable, setAccountUnavailable] = useState(false);
   const prevTitleRef = useRef<string | null>(null);
   const privateEmailRef = useRef<string | undefined>(undefined);
+  const [updateRequired, setUpdateRequired] = useState(false);
   const [deletePhase, setDeletePhase] = useState<'idle' | 'confirming' | 'deleting' | 'failed' | 'reauth_entering_phone' | 'reauth_verifying_otp'>('idle');
   const [deletionOutcome, setDeletionOutcome] = useState<DeletionOutcome>('not_started');
   const [checkingDeletion, setCheckingDeletion] = useState(false);
@@ -1566,7 +1567,7 @@ export default function App() {
           <AppCheckQaPanel />
         </Suspense>
       )}
-      <UpdateRequiredGate />
+      <UpdateRequiredGate onRequired={() => setUpdateRequired(true)} />
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
@@ -1597,7 +1598,8 @@ export default function App() {
 
       {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {/* Not under the update screen: a tap on it would press the buttons of a window that nobody sees. */}
+      {user && !updateRequired && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
@@ -1623,7 +1625,7 @@ export default function App() {
           onConfirm={confirmLogout}
         />
       )}
-      {deletePhase !== 'idle' && (
+      {deletePhase !== 'idle' && !updateRequired && (
         <AccessibleModal
           ariaLabel={t('settings.delete_confirm_title')}
           initialFocusRef={deleteCancelRef}
