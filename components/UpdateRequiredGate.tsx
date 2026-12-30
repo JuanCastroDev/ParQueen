@@ -3,8 +3,11 @@ import { t, useLang } from '../i18n';
 import { useModalAccessibility } from '../hooks/useModalAccessibility';
 import { isUpdateRequired } from '../utils/appVersionGate';
 
-/** Covers the app when this build is no longer supported. See utils/appVersionGate. */
-export const UpdateRequiredGate: React.FC<{ onRequired?: () => void }> = ({ onRequired }) => {
+/**
+ * Takes the place of the app when this build is no longer supported. See utils/appVersionGate.
+ * What it wraps is unmounted, not covered: a hidden button could still be tapped, focused or read out.
+ */
+export const UpdateRequiredGate: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     useLang();
     const [required, setRequired] = useState(false);
     const dialogRef = useRef<HTMLDivElement>(null);
@@ -13,15 +16,11 @@ export const UpdateRequiredGate: React.FC<{ onRequired?: () => void }> = ({ onRe
 
     useEffect(() => {
         let cancelled = false;
-        void isUpdateRequired().then(result => {
-            if (cancelled) return;
-            setRequired(result);
-            if (result) onRequired?.();
-        });
+        void isUpdateRequired().then(result => { if (!cancelled) setRequired(result); });
         return () => { cancelled = true; };
     }, []);
 
-    if (!required) return null;
+    if (!required) return <>{children}</>;
     return (
         <div
             ref={dialogRef}

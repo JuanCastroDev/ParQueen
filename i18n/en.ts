@@ -1194,7 +1194,7 @@ const en: Record<string, string> = {
     'street_intel.evidence_unknown': 'Not known',
 
     'settings.delete_confirm_title': 'Delete your account?',
-    'settings.delete_confirm_body': 'This permanently removes your parking history, messages, and profile. This cannot be undone.',
+    'settings.delete_confirm_body': 'This permanently removes your parking history, messages, and profile. Once your account is deleted, it cannot be recovered.',
     'settings.delete_deleting': 'Deleting your data…',
     'settings.delete_success': 'Account deleted',
     'settings.delete_failed': 'Deletion failed. Tap Retry or contact support.',

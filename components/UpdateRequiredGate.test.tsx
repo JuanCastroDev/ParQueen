@@ -10,12 +10,12 @@ import { UpdateRequiredGate } from './UpdateRequiredGate';
 
 async function renderGate() {
     let renderer!: TestRenderer.ReactTestRenderer;
-    await act(async () => { renderer = TestRenderer.create(<UpdateRequiredGate />); });
+    await act(async () => { renderer = TestRenderer.create(<UpdateRequiredGate><button>Delete account</button></UpdateRequiredGate>); });
     return renderer;
 }
 
 describe('UpdateRequiredGate', () => {
-    it('covers the app with no way past when this build is too old', async () => {
+    it('takes the place of the app, with no way past, when this build is too old', async () => {
         gate.required = true;
         const renderer = await renderGate();
         const dialog = renderer.root.findByProps({ role: 'alertdialog' });
@@ -24,8 +24,8 @@ describe('UpdateRequiredGate', () => {
         expect(renderer.root.findAllByType('button')).toEqual([]);
     });
 
-    it('shows nothing otherwise', async () => {
+    it('shows only the app otherwise', async () => {
         gate.required = false;
-        expect((await renderGate()).toJSON()).toBeNull();
+        expect((await renderGate()).toJSON()).toMatchObject({ type: 'button', children: ['Delete account'] });
     });
 });

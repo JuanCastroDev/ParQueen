@@ -13,7 +13,7 @@ interface AgeNoticeProps {
  * Asked once of an account that was already signed in when the 18+ rule arrived. New sign-ins confirm
  * on the phone-number screen and never see this. Someone under 18 can delete the account right here: nobody
  * can do it for them from an e-mail.
- * It lies above the location question (200), and App does not show it while an update is required: a modal makes what is behind it inert,
+ * It lies above the location question (200), and is unmounted once an update is required: a modal makes what is behind it inert,
  * so anything drawn over it would be a screen whose buttons do nothing.
  */
 export function AgeNotice({ onConfirm, onLogout, onDelete, onOpenTerms }: AgeNoticeProps) {

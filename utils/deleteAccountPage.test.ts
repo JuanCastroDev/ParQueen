@@ -28,6 +28,11 @@ describe('public account deletion page', () => {
     expect(page).not.toMatch(/subject|asunto/i);
   });
 
+  it('says in the app and here, in both languages, that a deleted account cannot be recovered', () => {
+    for (const words of [page, read('i18n/en.ts')]) expect(words).toMatch(/[Oo]nce (that is done|your account is deleted), it cannot be recovered/);
+    for (const words of [page, read('i18n/es.ts')]) expect(words).toMatch(/Una vez eliminada, (tu cuenta )?no se puede recuperar/);
+  });
+
   it('uses only the published contact address and states no retention period', () => {
     expect(new Set(page.match(/[\w.-]+@[\w-]+\.\w+/g))).toEqual(new Set(['privacy@parqueen.app']));
     expect(read('views/PrivacyPolicyView.tsx')).toContain('privacy@parqueen.app');

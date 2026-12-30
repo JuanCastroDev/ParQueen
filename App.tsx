@@ -356,7 +356,6 @@ export default function App() {
   const [accountUnavailable, setAccountUnavailable] = useState(false);
   const prevTitleRef = useRef<string | null>(null);
   const privateEmailRef = useRef<string | undefined>(undefined);
-  const [updateRequired, setUpdateRequired] = useState(false);
   const [deletePhase, setDeletePhase] = useState<'idle' | 'confirming' | 'deleting' | 'failed' | 'reauth_entering_phone' | 'reauth_verifying_otp'>('idle');
   const [deletionOutcome, setDeletionOutcome] = useState<DeletionOutcome>('not_started');
   const [checkingDeletion, setCheckingDeletion] = useState(false);
@@ -1560,14 +1559,13 @@ export default function App() {
 
   const isMapView = currentView === AppView.MAP || currentView === AppView.MESSAGES;
 
-  return (
+  const screens = (
     <div className="h-full w-full flex flex-col bg-[var(--color-bg)] text-[var(--color-text)] font-sans selection:bg-queen-500 selection:text-white transition-colors duration-300">
       {AppCheckQaPanel && (
         <Suspense fallback={null}>
           <AppCheckQaPanel />
         </Suspense>
       )}
-      <UpdateRequiredGate onRequired={() => setUpdateRequired(true)} />
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
@@ -1598,8 +1596,7 @@ export default function App() {
 
       {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {/* Not under the update screen: a tap on it would press the buttons of a window that nobody sees. */}
-      {user && !updateRequired && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
@@ -1625,7 +1622,7 @@ export default function App() {
           onConfirm={confirmLogout}
         />
       )}
-      {deletePhase !== 'idle' && !updateRequired && (
+      {deletePhase !== 'idle' && (
         <AccessibleModal
           ariaLabel={t('settings.delete_confirm_title')}
           initialFocusRef={deleteCancelRef}
@@ -1750,4 +1747,6 @@ export default function App() {
       )}
     </div>
   );
+  // Around everything: no screen, sheet or notice may stay reachable once an update is required.
+  return <UpdateRequiredGate>{screens}</UpdateRequiredGate>;
 }

@@ -1193,7 +1193,7 @@ const es: Record<string, string> = {
     'street_intel.evidence_unknown': 'Sin información',
 
     'settings.delete_confirm_title': '¿Eliminar tu cuenta?',
-    'settings.delete_confirm_body': 'Esto elimina permanentemente tu historial de estacionamiento, mensajes y perfil. Esta acción no se puede deshacer.',
+    'settings.delete_confirm_body': 'Esto elimina permanentemente tu historial de estacionamiento, mensajes y perfil. Una vez eliminada, tu cuenta no se puede recuperar.',
     'settings.delete_deleting': 'Eliminando tus datos…',
     'settings.delete_success': 'Cuenta eliminada',
     'settings.delete_failed': 'La eliminación falló. Intenta de nuevo o contacta soporte.',

@@ -74,6 +74,6 @@ describe('18+ confirmation', () => {
 
   it('is shown to a signed-in account that never answered, and not over the legal pages', () => {
     const app = readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
-    expect(app).toContain('{user && !updateRequired && deletePhase === \'idle\' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (');
+    expect(app).toContain('{user && deletePhase === \'idle\' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (');
   });
 });
