@@ -316,6 +316,7 @@ jobs:
               "export compliance ITSAppUsesNonExemptEncryption: FAIL",
               "obsolete camera plugin artifacts: ABSENT",
               "aps-environment: production",
+              "Declared Age Range entitlement: TRUE",
               "Spanish permission texts: PASS",
               "Spanish permission texts: FAIL",
               "UIBackgroundModes: remote-notification",
@@ -1010,6 +1011,10 @@ jobs:
               print("App Attest entitlement: FAIL")
               sys.exit(1)
           print("App Attest entitlement: production")
+          if entitlements.get("com.apple.developer.declared-age-range") is not True:
+              print("Declared Age Range entitlement: FAIL")
+              sys.exit(1)
+          print("Declared Age Range entitlement: TRUE")
           background_modes = info.get("UIBackgroundModes")
           if background_modes != ["remote-notification"]:
               print("UIBackgroundModes: FAIL")
@@ -1023,6 +1028,7 @@ jobs:
               "get-task-allow",
               "aps-environment",
               "com.apple.developer.devicecheck.appattest-environment",
+              "com.apple.developer.declared-age-range",
           }
           unexpected = sorted(key for key in entitlements if key not in allowed)
           if unexpected:

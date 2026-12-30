@@ -25,6 +25,7 @@
 		A1B5D5172F00000100AA0017 /* FirebaseMessaging in Frameworks */ = {isa = PBXBuildFile; productRef = A1B5D5182F00000100AA0018 /* FirebaseMessaging */; };
 		A1B5D5102F00000100AA0010 /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = A1B5D5122F00000100AA0012 /* FirebaseAppCheck */; };
 		A1B5D5132F00000100AA0013 /* DeviceSettingsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */; };
+		A1B5D51D2F00000100AA001D /* AgeRangePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B5D51E2F00000100AA001E /* AgeRangePlugin.swift */; };
 		A1B5D51A2F00000100AA001A /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A1B5D51B2F00000100AA001B /* InfoPlist.strings */; };
 		A1B5D5142F00000100AA0014 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B5D5162F00000100AA0016 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
@@ -47,6 +48,7 @@
 		A1B5D50E2F00000100AA000E /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSettingsPlugin.swift; sourceTree = "<group>"; };
+		A1B5D51E2F00000100AA001E /* AgeRangePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgeRangePlugin.swift; sourceTree = "<group>"; };
 		A1B5D51C2F00000100AA001C /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		A1B5D5162F00000100AA0016 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -93,6 +95,7 @@
 				A1B5D5042F00000100AA0004 /* ParQueenBridgeViewController.swift */,
 				A1B5D5112F00000100AA0011 /* AppCheckBridgePlugin.swift */,
 				A1B5D5152F00000100AA0015 /* DeviceSettingsPlugin.swift */,
+				A1B5D51E2F00000100AA001E /* AgeRangePlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -211,6 +214,7 @@
 				A1B5D5022F00000100AA0002 /* ParQueenBridgeViewController.swift in Sources */,
 				A1B5D50F2F00000100AA000F /* AppCheckBridgePlugin.swift in Sources */,
 				A1B5D5132F00000100AA0013 /* DeviceSettingsPlugin.swift in Sources */,
+				A1B5D51D2F00000100AA001D /* AgeRangePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -364,6 +368,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-weak_framework",
+					DeclaredAgeRange,
 				);
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
@@ -391,6 +397,8 @@
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+					"-weak_framework",
+					DeclaredAgeRange,
 				);
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;

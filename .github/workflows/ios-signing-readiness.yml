@@ -102,6 +102,13 @@ jobs:
             echo "::error::Debug entitlements must set aps-environment to development."
             exit 1
           fi
+          for name in App AppDebug; do
+            COMPACT="$(tr -d '[:space:]' < "ios/App/App/${name}.entitlements")"
+            if [[ "${COMPACT}" != *'<key>com.apple.developer.declared-age-range</key><true/>'* ]]; then
+              echo "::error::${name}.entitlements must set Declared Age Range to true."
+              exit 1
+            fi
+          done
           if ! grep -q 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;' "${PBX}"; then
             echo "::error::Release CODE_SIGN_ENTITLEMENTS is missing."
             exit 1
