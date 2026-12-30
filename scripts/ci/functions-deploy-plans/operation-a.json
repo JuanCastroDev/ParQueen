@@ -1,0 +1,15 @@
+{
+  "schema": "parqueen-functions-single-deploy-plan/v2",
+  "operation": "A",
+  "function": "sendMessage",
+  "project": {
+    "id": "parkqueen-46475363-ccf36",
+    "number": "768131391875"
+  },
+  "region": "us-central1",
+  "sourceEvidence": {
+    "pr": 448,
+    "head": "e22f8d16302131bd25faa80fbd11bb36277cc707"
+  },
+  "rationale": "Operation A: replace the contained revision of sendMessage with the reviewed 1.0 source."
+}

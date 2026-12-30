@@ -30,7 +30,7 @@
             "sha256": "050075b7b0ed4dfd4d164c35617172dccdff288ee8e2b4fa88508b7efbaed271"
           },
           "scripts/ci/provenance-trust-anchor.json": {
-            "sha256": "cc178e99295379d54321bb848655038ecaed65b8bc266b552a0d9981289be8e9"
+            "sha256": "ef5e898d386c54f004b14629d1a9a9a96eb909c4276f49a0de6e817fcd05dc7c"
           }
         }
       }
@@ -63,7 +63,7 @@
             "sha256": "050075b7b0ed4dfd4d164c35617172dccdff288ee8e2b4fa88508b7efbaed271"
           },
           "scripts/ci/provenance-trust-anchor.json": {
-            "sha256": "cc178e99295379d54321bb848655038ecaed65b8bc266b552a0d9981289be8e9"
+            "sha256": "ef5e898d386c54f004b14629d1a9a9a96eb909c4276f49a0de6e817fcd05dc7c"
           }
         }
       }

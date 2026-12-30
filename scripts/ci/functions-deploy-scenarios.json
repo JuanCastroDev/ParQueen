@@ -207,7 +207,7 @@
     },
     {
       "file": "scripts/ci/functions-deploy-authority.test.mjs",
-      "title": "separate deployment key (FD-G1) > ships with no deploy key: nothing can be authorized until the founder commits one"
+      "title": "separate deployment key (FD-G1) > ships exactly the one enrolled deploy key; a decision signed by any other key is refused"
     },
     {
       "file": "scripts/ci/functions-deploy-journal.test.mjs",

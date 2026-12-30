@@ -241,8 +241,9 @@ and the founder.
 Each step changes production infrastructure or keys and needs the founder's own authorization.
 
 1. **Deploy key.** `node scripts/ci/functions-deploy-sign.mjs keygen <file outside every repository>`,
-   then commit the printed public entry to `scripts/ci/functions-deploy-trust-anchor.json` in a
-   reviewed pull request. Keep the file and passphrase apart. The provenance key is not used.
+   or an encrypted Ed25519 key made with OpenSSL. Then commit its public entry to
+   `scripts/ci/functions-deploy-trust-anchor.json` in a reviewed pull request. Keep the file and
+   passphrase apart. The provenance key is not used.
 2. **Bucket** (private, versionless, with retention):
 
 ```powershell
@@ -276,14 +277,15 @@ gcloud storage buckets create gs://parqueen-46475363-ccf36-deploy-journal --proj
 7. **Bypass and audit:** an alert on function deployments and on changes to this bucket's policy and
    retention made by any principal other than the deploy account.
 
-Not verified until the first dry run: that the hosted image sets no variable the guard refuses (the
-refusal report names it) and whether real Cloud Build records list their images. Not verified until the
-first real operation: the roles in step 6.
+Tried on the hosted image, without a sign-in: it sets no variable the guard refuses (if a later image does,
+the refusal report names it). Not verified until the first dry run: whether real Cloud Build records list their
+images. Not verified until the first real operation: the roles in step 6.
 
 ### Deployment plans
 
 The runner reads its plan from `main`, and a plan names the reviewed source pull request and head.
-After the source is merged, write all eleven in one step, then review them in their own pull request:
+After the source is merged, write all eleven in one step, then review them in a pull request of their own or together with
+the deploy key:
 
 ```powershell
 node scripts/ci/functions-deploy-plans.mjs --pr <number> --head <40-character head> --write
@@ -293,7 +295,7 @@ node scripts/ci/functions-deploy-plans.mjs --pr <number> --head <40-character he
 
 | Decision | Approved design | State |
 |---|---|---|
-| FD-G1 signing | A separate deploy key; the provenance key and past evidence unchanged. | Built. No key exists or is committed. |
+| FD-G1 signing | A separate deploy key; the provenance key and past evidence unchanged. | Built. The public key is enrolled; no decision has been signed. |
 | FD-G2 journal | A private, protected durable journal. | Built on a private bucket. Not created. |
 | FD-G3 runner | GitHub-hosted Windows, founder approval, `main` only. | Workflow written. Environment not created. |
 | FD-G4 identity | Short-lived federated identity, reviewed least privilege, no credential files. | Code accepts only that identity. No IAM change made. |
