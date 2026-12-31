@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, Mail, Globe } from 'lucide-react';
+import { ChevronLeft, ImageOff, Mail, Globe } from 'lucide-react';
 import { t, useLang } from '../i18n';
 
 export const ContactUsView = ({ onBack }: { onBack: () => void }) => {
@@ -47,6 +47,20 @@ export const ContactUsView = ({ onBack }: { onBack: () => void }) => {
           <div>
             <p className="text-xs text-[var(--color-text-secondary)]">{t('contact.website')}</p>
             <p className="font-bold text-[var(--color-text)] group-hover:text-[var(--color-info)] transition-colors">parqueen.app</p>
+          </div>
+        </a>
+
+        {/* The law asks for a clear notice in the app and a way to ask for removal without an account. */}
+        <a
+          href={`mailto:support@parqueen.app?subject=${encodeURIComponent(t('contact.image_subject'))}&body=${encodeURIComponent(t('contact.image_template'))}`}
+          className="group flex w-full min-h-11 items-center gap-4 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-info)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-card)]"
+        >
+          <div className="bg-[#1e75ff]/10 p-3 rounded-2xl text-[var(--color-info)] shrink-0">
+            <ImageOff size={22} aria-hidden="true" />
+          </div>
+          <div>
+            <p className="font-bold text-[var(--color-text)] group-hover:text-[var(--color-info)] transition-colors">{t('contact.image_title')}</p>
+            <p className="text-xs text-[var(--color-text-secondary)]">{t('contact.image_body')}</p>
           </div>
         </a>
       </div>

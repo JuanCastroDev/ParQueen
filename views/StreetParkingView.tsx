@@ -3,7 +3,7 @@ import { singleFlight } from '../utils/singleFlight';
 import { AppView } from '../types';
 import { MapPin, X, Bell, Clock, ChevronRight, Car, Navigation, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { db } from '../firebase';
-import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, serverTimestamp, limit } from 'firebase/firestore';
+import { collection, Timestamp, doc, deleteDoc, getDocs, getDoc, getDocFromServer, setDoc, updateDoc, where, query, orderBy, startAt, endAt, limit } from 'firebase/firestore';
 import { auth } from '../firebaseConfig';
 import { detectParkingSide } from '../utils/streetIntelligence';
 import { detectCardinalSide } from '../utils/sweepnyc';
@@ -21,12 +21,15 @@ import { MapActivityStatus } from './street-parking/MapActivityStatus';
 import { combineHiddenUserIds } from '../utils/hiddenUsers';
 import { countDiscoverable, isPingDiscoverable, pingRelation } from '../utils/pingDiscovery';
 import { getMapboxToken } from '../utils/browserCredentials';
+import { storableAddress } from '../utils/storableAddress';
 import { t, useLang } from '../i18n';
 import { ONBOARDING_V2_ENABLED } from '../utils/onboardingFlags';
 import { markVehicleHintShown, readPingsShared, shouldOfferVehicleHint } from '../utils/vehicleHint';
 import { VehicleIcon } from '../utils/vehicleIcon';
 import { getTitleForCrowns } from '../utils/crowns';
 import { createUserLocationGeohashPersister } from '../utils/userLocationGeohash';
+import { writeStoredGeohash } from '../utils/storedGeohash';
+import { locationOffSince } from '../utils/locationAccess';
 import { checkLocationPermission, getCurrentPosition, isGeolocationAvailable, LocationPositionError, watchPosition, type LocationWatchHandle } from '../utils/geolocation';
 import {
     arrivalFixFromPosition,
@@ -61,13 +64,6 @@ function protocol2LocationRequest(lat: number, lng: number, accuracyMeters: numb
 }
 
 
-const reverseGeocode = async (lng: number, lat: number): Promise<string> => {
-    try {
-        const res = await fetch(`https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?types=address&limit=1&access_token=${getMapboxToken()}`);
-        const json = await res.json();
-        return json.features?.[0]?.place_name?.split(',')[0] || '';
-    } catch { return ''; }
-};
 import { MapItem, MapViewProps } from './street-parking/types';
 import { SpotModal } from './street-parking/SpotModal';
 import { useSearch } from './street-parking/useSearch';
@@ -75,7 +71,7 @@ import { useSpotData } from './street-parking/useSpotData';
 import { useInterestFlow } from './street-parking/useInterestFlow';
 import { ActiveClaimRecovery } from './street-parking/ActiveClaimRecovery';
 import { checkPingRateLimit } from './street-parking/pingRateLimit';
-import { assertPingCreateAllowed, commitPingCreate, isReportedAtWithinHorizon, PingCreateRejected, type PingDeparture } from './street-parking/pingCreateBounds';
+import { assertPingCreateAllowed, commitPingCreate, isReportedAtWithinHorizon, mayPingAt, PingCreateRejected, type PingDeparture } from './street-parking/pingCreateBounds';
 import { reportPingCreationFailure } from './street-parking/pingFailureReporting';
 import { SpotDetailsCard } from './street-parking/SpotDetailsCard';
 import { BottomSheet } from './street-parking/BottomSheet';
@@ -100,9 +96,11 @@ import { recordParkingAnalyticsEvent } from '../utils/parkingAnalytics';
 import { useMapChromePadding } from './street-parking/useMapChromePadding';
 import {
     myCarPingId,
+    storableSavedAddress,
     type SavedSpot,
 } from '../utils/savedSpot';
 import { useSavedSpotSession } from '../hooks/useSavedSpotSession';
+import { useSavedSpotAddress } from '../hooks/useSavedSpotAddress';
 import { publishMyCarPing } from './street-parking/myCarPingPublish';
 import { notifyOwnerLeaving, ownerLeaveNow } from './street-parking/ownerLeaveNow';
 import { PingCreateSheet } from './street-parking/ping/PingCreateSheet';
@@ -185,6 +183,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     // Capture the initial tracking permission so the map-init effect doesn't need it as a dep
     const allowLocationTrackingRef = useRef(allowLocationTracking);
+    allowLocationTrackingRef.current = allowLocationTracking; // the watch below outlives a change of the permission
 
     const [selectedItem, setSelectedItem] = useState<any | null>(null);
     const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
@@ -248,14 +247,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const userRef = useRef(user);
     useEffect(() => { userRef.current = user; }, [user]);
-    const userLocationGeohashPersisterRef = useRef(createUserLocationGeohashPersister(
-        async (uid, geohash) => {
-            await setDoc(doc(db, 'userLocations', uid), {
-                lastGeohash: geohash,
-                lastGeohashUpdatedAt: serverTimestamp(),
-            }, { merge: true });
-        },
-    ));
+    const userLocationGeohashPersisterRef = useRef(createUserLocationGeohashPersister(writeStoredGeohash));
     // Tracks last GPS accuracy reading from watchPosition — used at saveMySpot time
     const lastGpsAccuracyRef = useRef<number | null>(null);
     const lastGpsSampleRef = useRef<LocationSample | null>(null);
@@ -424,6 +416,8 @@ export const MapView: React.FC<MapViewProps> = ({
         onCheck(now);
     }));
     const savedSpot = savedSpotSession.savedSpot;
+    /** The address of the parked car for storing or publishing. The one on the session itself is only for showing. */
+    const savedSpotAddress = useSavedSpotAddress(savedSpotSession);
     // Always-current mirror of savedSpot.linkedPingId — set synchronously before any
     // Firestore write so the marker filter is correct even before React re-renders.
     const linkedPingIdRef = useRef<string | null>(savedSpot?.linkedPingId ?? null);
@@ -1099,17 +1093,14 @@ export const MapView: React.FC<MapViewProps> = ({
         if (epoch !== spotEpochRef.current || !savedSpotSession.create(resolvingSpot)) return;
         setShowPostSaveOffer(true);
 
-        const [addressResult, curbResult] = await Promise.allSettled([
-            reverseGeocode(lng, lat),
+        const [, curbResult] = await Promise.allSettled([
+            savedSpotAddress(resolvingSpot), // puts the address on the session itself
             requestCanonicalCurb(lat, lng),
         ]);
         const response = curbResult.status === 'fulfilled'
             ? curbResult.value
             : ({ protocolVersion: 2, status: 'unsupported', reason: 'source_unavailable' } as const);
-        const patch: Partial<SavedSpot> = {
-            address: addressResult.status === 'fulfilled' ? addressResult.value : '',
-            ...canonicalResponseFields(response),
-        };
+        const patch: Partial<SavedSpot> = canonicalResponseFields(response);
         dbg(`canonical curb: status=${patch.curbResolutionStatus}`);
         commitSpotIfCurrent(epoch, resolvingSpot.sessionId, patch);
         } finally {
@@ -1117,7 +1108,8 @@ export const MapView: React.FC<MapViewProps> = ({
         }
     };
 
-    // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates
+    // Used after handoff — skips GPS, uses the already-known claimed Ping coordinates.
+    // The other driver's address is only shown until the car's own was looked up.
     const saveMySpotFromCoords = (lat: number, lng: number, address: string): boolean => {
         if (!user) return false;
         const epoch = ++spotEpochRef.current;
@@ -1644,7 +1636,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     try {
                         const newGeohash = geofire.geohashForLocation([latitude, longitude]);
                         void userLocationGeohashPersisterRef.current.persist({
-                            trackingAllowed: allowLocationTrackingRef.current,
+                            trackingAllowed: allowLocationTrackingRef.current && locationOffSince() === null,
                             authUid: auth.currentUser?.uid ?? null,
                             ownerUid: userRef.current?.id ?? null,
                             geohash: newGeohash,
@@ -1964,6 +1956,11 @@ export const MapView: React.FC<MapViewProps> = ({
             setMyCarDepartureError(t('ping_errors.horizon'));
             return;
         }
+        // Checked before the cleanup below removes anything.
+        if (!mayPingAt(savedSpot.lat, savedSpot.lng)) {
+            setMyCarDepartureError(t('ping_errors.area'));
+            return;
+        }
 
         setMyCarDepartureLoading(true);
         setMyCarDepartureError(null);
@@ -2016,6 +2013,8 @@ export const MapView: React.FC<MapViewProps> = ({
             }
         } catch { /* non-fatal */ }
 
+        const address = await savedSpotAddress(savedSpot);
+
         // Gate 2, the optimistic link and the rollback live in publishMyCarPing.
         // Every step is keyed to this session and account, so nothing is published
         // for a session that ended (or an account that changed) meanwhile.
@@ -2048,7 +2047,7 @@ export const MapView: React.FC<MapViewProps> = ({
                         reportedAt,
                         expiresAt,
                         geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                        address: savedSpot.address,
+                        address,
                     },
                 });
             },
@@ -2093,6 +2092,8 @@ export const MapView: React.FC<MapViewProps> = ({
                     setMyCarDepartureError(t('my_car.ping_limit_reached', { minutes: e.minutesLeft ?? 1 }));
                 } else if (e instanceof PingCreateRejected && e.reason === 'horizon') {
                     setMyCarDepartureError(t('ping_errors.horizon'));
+                } else if (e instanceof PingCreateRejected && e.reason === 'area') {
+                    setMyCarDepartureError(t('ping_errors.area'));
                 } else {
                     setMyCarDepartureError(t('my_car.share_error'));
                 }
@@ -2182,6 +2183,8 @@ export const MapView: React.FC<MapViewProps> = ({
                 setPingError(t('ping_errors.rate_limit', { min: error.minutesLeft ?? 1 }));
             } else if (error instanceof PingCreateRejected && error.reason === 'horizon') {
                 setPingError(t('ping_errors.horizon'));
+            } else if (error instanceof PingCreateRejected && error.reason === 'area') {
+                setPingError(t('ping_errors.area'));
             } else {
                 setPingError(t('ping_errors.save_failed'));
             }
@@ -2208,7 +2211,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt,
                     geohash: geofire.geohashForLocation([selectedItem.lat, selectedItem.lng]),
-                    address: await reverseGeocode(selectedItem.lng, selectedItem.lat),
+                    address: await storableAddress(selectedItem.lng, selectedItem.lat),
                 };
                 await commitPingCreate(db, {
                     uid: user.id,
@@ -2260,7 +2263,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt,
                     geohash: geofire.geohashForLocation([pingLocation[1], pingLocation[0]]),
-                    address: await reverseGeocode(pingLocation[0], pingLocation[1]),
+                    address: await storableAddress(pingLocation[0], pingLocation[1]),
                 };
                 try {
                     const newSpotRef = doc(collection(db, "spots"));
@@ -2296,7 +2299,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             reportedAt,
                             expiresAt,
                             geohash,
-                            address: await reverseGeocode(location[0], location[1]),
+                            address: await storableAddress(location[0], location[1]),
                         };
                         try {
                             const newSpotRef = doc(collection(db, "spots"));
@@ -2441,32 +2444,36 @@ export const MapView: React.FC<MapViewProps> = ({
         setMyCarDepartureError(null);
         setMyCarDepartureTime(departureTime);
         const newSpotRef = doc(collection(db, 'spots'));
-        const create = async (oldPingId: string | null) => {
+        let address = '';
+        const newPing = () => {
             const reportedAt = departureTime ? Timestamp.fromDate(departureTime) : Timestamp.now();
+            return {
+                lat: savedSpot.lat,
+                lng: savedSpot.lng,
+                type: 'free',
+                status: 'available',
+                finderId: user.id,
+                finderName: user.username || user.fullName || 'Anonymous',
+                finderTitle: getTitleForCrowns(user.crowns || 0),
+                finderVehicleColor: user.vehicleColor || null,
+                finderVehicleType: user.vehicleType || null,
+                finderVehicleBrand: user.vehicleBrand || null,
+                pingMode: departureTime ? 'later' : 'now',
+                source: 'my_car',
+                reportedAt,
+                expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
+                geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
+                address,
+            };
+        };
+        const create = async (oldPingId: string | null) => {
             linkedPingIdRef.current = newSpotRef.id;
             try {
                 await commitPingCreate(db, {
                     uid: user.id,
                     spotRef: newSpotRef,
                     deleteRefs: oldPingId ? [doc(db, 'spots', oldPingId)] : [],
-                    data: {
-                        lat: savedSpot.lat,
-                        lng: savedSpot.lng,
-                        type: 'free',
-                        status: 'available',
-                        finderId: user.id,
-                        finderName: user.username || user.fullName || 'Anonymous',
-                        finderTitle: getTitleForCrowns(user.crowns || 0),
-                        finderVehicleColor: user.vehicleColor || null,
-                        finderVehicleType: user.vehicleType || null,
-                        finderVehicleBrand: user.vehicleBrand || null,
-                        pingMode: departureTime ? 'later' : 'now',
-                        source: 'my_car',
-                        reportedAt,
-                        expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
-                        geohash: geofire.geohashForLocation([savedSpot.lat, savedSpot.lng]),
-                        address: savedSpot.address,
-                    },
+                    data: newPing(),
                 });
             } catch (error) {
                 linkedPingIdRef.current = linkedPingId ?? null;
@@ -2475,6 +2482,7 @@ export const MapView: React.FC<MapViewProps> = ({
             return newSpotRef.id;
         };
         try {
+            address = await savedSpotAddress(savedSpot); // before anything is cancelled
             const earlierId = unconfirmedReplacementRef.current;
             const earlier = earlierId ? await readOwnPing(db, user.id, earlierId).catch(() => null) : null;
             let outcome: ReplaceLinkedPingOutcome;
@@ -2484,7 +2492,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 outcome = await replaceLinkedPing({
                     shown: ownPing.kind === 'found' ? ownPing.ping : null,
                     read: () => readOwnPing(db, user.id, linkedPingId),
-                    assertCreateAllowed: () => assertPingCreateAllowed(db, user.id),
+                    assertCreateAllowed: () => assertPingCreateAllowed(db, user.id, newPing()),
                     cancelShown: shown => cancelOwnPing({
                         db, uid: user.id, pingId: shown.id, confirmed: confirmedPing(shown, user.id),
                     }),
@@ -2601,6 +2609,7 @@ export const MapView: React.FC<MapViewProps> = ({
                 }
                 return;
             }
+            const address = await savedSpotAddress(savedSpot);
             const reportedAt = Timestamp.now();
             const newSpotRef = doc(collection(db, 'spots'));
             await commitPingCreate(db, {
@@ -2622,7 +2631,7 @@ export const MapView: React.FC<MapViewProps> = ({
                     reportedAt,
                     expiresAt: Timestamp.fromMillis(getPingExpiresAtMs(reportedAt)),
                     geohash: geofire.geohashForLocation([parkedLat, parkedLng]),
-                    address: savedSpot.address,
+                    address,
                 },
             });
             savedSpotSession.linkPing(sessionId, newSpotRef.id);
@@ -2954,7 +2963,7 @@ export const MapView: React.FC<MapViewProps> = ({
                             timer: parkingTimer.timer
                                 ? { expiresAt: parkingTimer.timer.expiresAt, minutesRemaining: parkingTimer.minutesRemaining ?? 0, alertOff: parkingTimer.alertOff }
                                 : null,
-                            onStartTimer: minutes => parkingTimer.startTimer(minutes, savedSpot.address || '', () => setShowSessionSheet(true)),
+                            onStartTimer: minutes => parkingTimer.startTimer(minutes, storableSavedAddress(savedSpot), () => setShowSessionSheet(true)),
                             onClearTimer: parkingTimer.clearTimer,
                         }}
                         onStopSharing={cancelLinkedPing}

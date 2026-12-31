@@ -100,6 +100,7 @@ describe('replaceLinkedPing', () => {
     const outcomes = [
       { kind: 'claim_changed' }, { kind: 'rejected', error: new PingCreateRejected('rate', 3) },
       { kind: 'rejected', error: new PingCreateRejected('horizon') }, { kind: 'rejected', error: new PingCreateRejected('ttl') },
+      { kind: 'rejected', error: new PingCreateRejected('area') },
       { kind: 'cancel_refused', outcome: 'stale' }, { kind: 'cancel_failed', error }, { kind: 'failed', error },
       { kind: 'unconfirmed', error }, { kind: 'removed_not_replaced', error },
     ] as const;

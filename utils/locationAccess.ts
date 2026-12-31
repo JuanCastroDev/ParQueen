@@ -19,6 +19,26 @@ export function readPersistedAccess(storage: MinStorage = localStorage): Locatio
     return 'unknown';
 }
 
+const OFF_SINCE_KEY = 'locationOffSince';
+
+/**
+ * When this phone first learned for certain that location is off; null while it is on or nobody knows.
+ * Only a time: no place and no account.
+ */
+export function locationOffSince(storage: MinStorage = localStorage): number | null {
+    const at = Number(storage.getItem(OFF_SINCE_KEY));
+    return at > 0 && at <= Date.now() ? at : null;
+}
+
+/** Location is off for certain. The first time counts until it is on again. */
+export function rememberLocationOff(storage: MinStorage = localStorage): void {
+    if (locationOffSince(storage) === null) storage.setItem(OFF_SINCE_KEY, String(Date.now()));
+}
+
+export function forgetLocationOff(storage: MinStorage = localStorage): void {
+    storage.removeItem(OFF_SINCE_KEY);
+}
+
 /** Persist a user-made access choice; also writes legacy key for backward compat. */
 export function persistAccessChoice(
     access: 'granted' | 'declined' | 'denied',
@@ -26,6 +46,8 @@ export function persistAccessChoice(
 ): void {
     storage.setItem(CHOICE_KEY, access);
     storage.setItem(LEGACY_KEY, '1');
+    if (access === 'granted') forgetLocationOff(storage);
+    else rememberLocationOff(storage);
 }
 
 /** True when the location primer should be shown (access not yet resolved). */
@@ -93,6 +115,9 @@ export function reconcileLocationAccess(
 /**
  * Persist a reconciled product choice. `unknown` clears a stale stored denial
  * so it cannot resurrect on the next read.
+ *
+ * After `granted` it also means that the phone took the permission back: Android answers `prompt`, not
+ * `denied`, once an allowed permission was switched off in its settings.
  */
 export function persistReconciledAccess(
     access: LocationAccess,
@@ -102,5 +127,6 @@ export function persistReconciledAccess(
         persistAccessChoice(access, storage);
         return;
     }
+    if (readPersistedAccess(storage) === 'granted') rememberLocationOff(storage);
     storage.removeItem(CHOICE_KEY);
 }

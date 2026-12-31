@@ -70,6 +70,7 @@ import { captureClientException } from './utils/errorReporting';
 import { startupDiagnosticPlatform } from './utils/authInitialization';
 import { nearbyPermissionState, type LocationCallbacks } from './utils/nearbyActivity';
 import { checkLocationPermission, requestLocationPermission } from './utils/geolocation';
+import { useLocationOff } from './hooks/useLocationOff';
 import { resolveGeolocationPath } from './utils/geolocationPlatform';
 import { t } from './i18n';
 import { titleText } from './views/street-parking/finder/format';
@@ -326,6 +327,7 @@ export default function App() {
   // CodeQL alert #3 (#400): delete an expired or invalid saved parking spot at start and on every
   // return to the foreground, even when the map is not mounted.
   useEffect(() => watchSavedSpotExpiry(), []);
+  useLocationOff(user?.id ?? null, locationAccess, setLocationAccess);
   // Drop passed scanner reminders and cancel any phone notification that has no record.
   useEffect(() => { void checkScannerReminders(); }, []);
   // QA diagnostics (VITE_OBV2_DIAG=1 builds only): view changes and app lifecycle, no user data

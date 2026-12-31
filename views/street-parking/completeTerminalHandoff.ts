@@ -33,6 +33,7 @@ interface InternalTerminalHandoffParams extends CompleteTerminalHandoffParams {
   notification: TerminalNotification | null;
 }
 
+// Without the address: a retry looks it up again and may get another answer, or none.
 function sameTerminalFeedback(
   existing: Record<string, any>,
   intended: Record<string, any>,
@@ -41,7 +42,6 @@ function sameTerminalFeedback(
     && existing.userId === intended.userId
     && existing.finderId === intended.finderId
     && existing.outcome === intended.outcome
-    && existing.address === intended.address
     && (existing.confirmedByFinder === true) === (intended.confirmedByFinder === true);
 
   if (!sameIdentityAndOutcome) return false;

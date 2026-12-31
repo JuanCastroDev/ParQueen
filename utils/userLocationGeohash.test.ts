@@ -1,11 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { createUserLocationGeohashPersister } from './userLocationGeohash';
+import { createUserLocationGeohashPersister, storedGeohashWasCut } from './userLocationGeohash';
 
 const authorizedInput = {
   trackingAllowed: true,
   authUid: 'new-account-uid',
   ownerUid: 'new-account-uid',
-  geohash: 'dr5ru7k2',
+  geohash: 'dr5ru7k2qz',
 };
 
 describe('userLocations geohash persistence ownership', () => {
@@ -16,7 +17,7 @@ describe('userLocations geohash persistence ownership', () => {
     });
 
     await expect(persister.persist(authorizedInput)).resolves.toBe('written');
-    expect(writes).toEqual([{ uid: 'new-account-uid', geohash: 'dr5ru7k2' }]);
+    expect(writes).toEqual([{ uid: 'new-account-uid', geohash: 'dr5ru7k' }]);
   });
 
   it('serializes concurrent first updates and skips duplicate prefixes', async () => {
@@ -37,6 +38,26 @@ describe('userLocations geohash persistence ownership', () => {
     await expect(first).resolves.toBe('written');
     await expect(persister.persist({ ...authorizedInput, geohash: 'dr5ru111' })).resolves.toBe('skipped');
     expect(writes).toBe(1);
+  });
+
+  it('writes again in the same area after location was off, also when a write was still under way', async () => {
+    const releases: Array<() => void> = [];
+    const persister = createUserLocationGeohashPersister(() => new Promise<void>(resolve => { releases.push(resolve); }));
+
+    const first = persister.persist(authorizedInput);
+    storedGeohashWasCut();
+    releases[0]();
+    await expect(first).resolves.toBe('written');
+
+    const second = persister.persist(authorizedInput);
+    expect(releases).toHaveLength(2);
+    releases[1]();
+    await expect(second).resolves.toBe('written');
+    await expect(persister.persist(authorizedInput)).resolves.toBe('skipped');
+
+    storedGeohashWasCut();
+    void persister.persist(authorizedInput);
+    expect(releases).toHaveLength(3);
   });
 
   it('keeps a failed write retryable instead of caching an unwritten prefix', async () => {
@@ -73,4 +94,14 @@ describe('userLocations geohash persistence ownership', () => {
 
     expect(writes).toEqual(['old-uid', 'new-uid']);
   });
+});
+
+it('is connected: the app cuts the stored place on every screen, and the map follows the permission', () => {
+  const read = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+  expect(read('App.tsx')).toContain('\n  useLocationOff(user?.id ?? null, locationAccess, setLocationAccess);\n');
+  const view = read('views/StreetParkingView.tsx');
+  expect(view).toContain('createUserLocationGeohashPersister(writeStoredGeohash)');
+  expect(view).toContain('\n    allowLocationTrackingRef.current = allowLocationTracking;');
+  expect(view).toContain('trackingAllowed: allowLocationTrackingRef.current && locationOffSince() === null,');
+  expect(view).not.toContain("'userLocations'");
 });

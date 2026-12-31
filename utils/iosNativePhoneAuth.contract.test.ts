@@ -53,7 +53,7 @@ describe('native iOS phone auth project contract', () => {
     expect(release).toContain('OTHER_LDFLAGS = (');
     expect(release).toContain('"$(inherited)",');
     expect(release).toContain('"-ObjC",');
-    expect(release).toContain('CURRENT_PROJECT_VERSION = 16;');
+    expect(release).toContain('CURRENT_PROJECT_VERSION = 17;');
     expect(release).toContain('MARKETING_VERSION = 1.0;');
     expect(release).toContain('CODE_SIGN_ENTITLEMENTS = App/App.entitlements;');
   });
@@ -129,7 +129,7 @@ describe('native iOS phone auth project contract', () => {
       expect(source).toContain('UIBackgroundModes: remote-notification');
       expect(source).toContain('background_modes != ["remote-notification"]');
       expect(source).toContain('Spanish permission texts: FAIL');
-      expect(source).toContain('"CFBundleVersion": "16"');
+      expect(source).toContain('"CFBundleVersion": "17"');
     }
   });
 });

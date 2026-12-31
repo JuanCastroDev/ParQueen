@@ -137,6 +137,12 @@ vi.mock('firebase/firestore', () => ({
   collection: vi.fn(),
   query: vi.fn(),
   where: vi.fn(),
+  serverTimestamp: () => 'server-time',
+  runTransaction: (_db: unknown, body: (tx: unknown) => Promise<unknown>) => body(storedPlace),
+}));
+const storedPlace = vi.hoisted(() => ({
+  get: vi.fn(async (_ref: unknown) => ({ data: () => ({ lastGeohash: 'dr5ru7k' }) })),
+  set: vi.fn(),
 }));
 vi.mock('firebase/functions', () => ({
   getFunctions: vi.fn(),
@@ -207,6 +213,7 @@ vi.mock('./views/SettingsView', () => ({
 
 import App from './App';
 import { auth } from './firebaseConfig';
+import { checkLocationPermission } from './utils/geolocation';
 import { t } from './i18n';
 import { AUTH_INITIAL_STATE_TIMEOUT_MS } from './utils/authBootstrap';
 import { AGE_RANGE_SHEET_WAIT_MS, AGE_RANGE_WAIT_MS } from './hooks/useAgeRangeGate';
@@ -460,6 +467,32 @@ describe('auth startup watchdog', () => {
       renderer!.unmount();
     });
   });
+
+  it.each([['on the map', true], ['on a screen before the map, which checks no permission', false]])(
+    'cuts the stored area when location was turned off and the app opens %s', async (_name, hasProfile) => {
+      storedPlace.set.mockClear();
+      harness.localStorage.setItem('locationAccessChoice', 'granted');
+      harness.getDoc.mockResolvedValue({ exists: () => hasProfile });
+      const uid = `off-${hasProfile}`;
+      Object.assign(auth, { currentUser: { uid } });
+      vi.mocked(checkLocationPermission).mockResolvedValue({ status: 'denied', locationServicesEnabled: true } as never);
+      let renderer: TestRenderer.ReactTestRenderer;
+      await act(async () => { renderer = TestRenderer.create(<App />); });
+      await act(async () => {
+        await harness.listeners[0]({ uid, getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+      expect(harness.renderedMapProps.length > 0).toBe(hasProfile);
+      expect(storedPlace.set.mock.calls).toEqual([
+        [{ __path: `userLocations/${uid}` }, { lastGeohash: 'd', lastGeohashUpdatedAt: 'server-time' }, { merge: true }],
+      ]);
+      expect(harness.localStorage.getItem('locationAccessChoice')).toBe('denied');
+
+      await act(async () => { renderer!.unmount(); });
+      delete (auth as { currentUser?: unknown }).currentUser;
+      vi.mocked(checkLocationPermission).mockResolvedValue({ status: 'granted', locationServicesEnabled: true } as never);
+    });
 
   it('waits for trusted explicit consent and keeps exactly one enabled foreground listener', async () => {
     harness.localStorage.setItem('locationAccessChoice', 'granted');

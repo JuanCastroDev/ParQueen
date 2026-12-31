@@ -74,13 +74,14 @@ describe('ContactUsView', () => {
         const { renderer } = renderContactUs();
         const links = renderer.root.findAllByType('a');
 
-        expect(links).toHaveLength(2);
+        expect(links).toHaveLength(3);
         expect(links[0].props.href).toBe('mailto:hello@parqueen.app');
         expect(links[0].props['aria-label']).toBe('Email us: hello@parqueen.app');
         expect(links[1].props.href).toBe('https://parqueen.app/');
         expect(links[1].props.target).toBe('_blank');
         expect(links[1].props.rel).toBe('noopener noreferrer');
         expect(links[1].props['aria-label']).toBe('Visit our website: parqueen.app');
+        expect(links[2].props.href).toMatch(/^mailto:support@parqueen\.app\?subject=Remove%20image&body=/);
 
         for (const link of links) {
             expect(link.props.className).toContain('flex');
@@ -90,6 +91,23 @@ describe('ContactUsView', () => {
             expect(link.findAllByType('svg')).toHaveLength(1);
             expect(link.findByType('svg').props['aria-hidden']).toBe('true');
         }
+
+        act(() => renderer.unmount());
+    });
+
+    it.each(['en', 'es'] as const)('offers the removal of an intimate image, with everything a request needs (%s)', (lang) => {
+        setLang(lang);
+        const { renderer } = renderContactUs();
+        const link = renderer.root.findAllByType('a')[2];
+        const copy = lang === 'en' ? en : es;
+
+        expect(textOf(renderer.toJSON())).toContain(copy['contact.image_title']);
+        expect(copy['contact.image_body']).toContain('48');
+        const body = new URL(link.props.href).searchParams.get('body') ?? '';
+        expect(body).toBe(copy['contact.image_template']);
+        for (const part of lang === 'en'
+            ? ['Where is the image', 'good faith', 'reach you', 'signature', 'do not attach']
+            : ['Dónde está la imagen', 'buena fe', 'comunicarnos', 'firma', 'No adjuntes']) expect(body).toContain(part);
 
         act(() => renderer.unmount());
     });
@@ -106,7 +124,7 @@ describe('ContactUsView', () => {
 });
 
 describe('Contact Us translation parity', () => {
-    const keys = ['profile.contact_us', 'profile.back_aria', 'contact.intro', 'contact.email_us', 'contact.website'] as const;
+    const keys = ['profile.contact_us', 'profile.back_aria', 'contact.intro', 'contact.email_us', 'contact.website', 'contact.image_title', 'contact.image_body', 'contact.image_subject', 'contact.image_template'] as const;
 
     it.each(keys)('%s resolves to nonempty English and Spanish copy', key => {
         expect(en[key]?.trim()).toBeTruthy();

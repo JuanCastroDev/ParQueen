@@ -79,6 +79,8 @@ vi.mock('./completeHandoffSuccessCallable', () => ({
   completeHandoffSuccessCallable: vi.fn(async () => ({ outcome: 'awarded' })),
 }));
 vi.mock('../../utils/errorReporting', () => ({ reportCriticalActionFailure: vi.fn() }));
+const { storableAddress } = vi.hoisted(() => ({ storableAddress: vi.fn(async (_lng: number, _lat: number) => '') }));
+vi.mock('../../utils/storableAddress', () => ({ storableAddress }));
 
 import { useInterestFlow } from './useInterestFlow';
 
@@ -188,6 +190,31 @@ describe('handleDeparturePing denial UX', () => {
     expect(getFlow().driverNotification).toBe(t('ping_errors.rate_limit', { min: 12 }));
     expect(getFlow().handoffStep).toBe('celebration');
     expect(setSelectedItem).not.toHaveBeenCalledWith(null);
+  });
+
+  it.each([['its own lookup', '2 Own Lookup St'], ['no address when that fails', '']])(
+    'publishes the new Ping with %s, never with the address of the other driver’s Ping', async (_name, own) => {
+      storableAddress.mockResolvedValue(own);
+      const { getFlow } = mount();
+      await reachCelebration(getFlow);
+
+      await act(async () => { await getFlow().handleDeparturePing(30); });
+
+      expect(storableAddress).toHaveBeenLastCalledWith(spot.lng, spot.lat);
+      expect(commitPingCreate).toHaveBeenCalledWith({}, expect.objectContaining({
+        data: expect.objectContaining({ address: own, lat: spot.lat, lng: spot.lng, originSpotId: spot.id }),
+      }));
+    });
+
+  it('says that Pings are for New York City when the place is outside it', async () => {
+    commitPingCreate.mockRejectedValue(new PingCreateRejected('area'));
+    const { getFlow } = mount();
+    await reachCelebration(getFlow);
+
+    await act(async () => { await getFlow().handleDeparturePing(30); });
+
+    expect(getFlow().driverNotification).toBe(t('ping_errors.area'));
+    expect(getFlow().driverNotifTitle).toBe(t('ping_errors.denied_title'));
   });
 
   it('shows the origin toast when this handoff was already re-pinged', async () => {

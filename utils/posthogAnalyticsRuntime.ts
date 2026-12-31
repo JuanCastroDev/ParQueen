@@ -26,13 +26,16 @@ export function createProductAnalyticsRuntime(options: RuntimeOptions) {
 
 let runtime: ReturnType<typeof createProductAnalyticsRuntime> | null = null;
 
+/** Whether this build can send analytics at all. Release builds cannot (productionBuildConfig.ts). */
+export const productAnalyticsBuilt = (): boolean => import.meta.env.VITE_POSTHOG_ENABLED === 'true';
+
 /**
  * Called from index.tsx. Dormant unless both a flag AND a public project
  * token are supplied. The direct transport itself requires fresh consent.
  * Does not import or initialize posthog-js.
  */
 export function prepareProductAnalyticsRuntime(): void {
-  if (runtime || import.meta.env.VITE_POSTHOG_ENABLED !== 'true') return;
+  if (runtime || !productAnalyticsBuilt()) return;
 
   const projectToken = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
   if (typeof projectToken !== 'string') return;

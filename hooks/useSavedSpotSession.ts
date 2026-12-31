@@ -74,6 +74,13 @@ function sameSpot(a: SavedSpot | null, b: SavedSpot | null): boolean {
   return JSON.stringify(toPersistedSavedSpot(a)) === JSON.stringify(toPersistedSavedSpot(b));
 }
 
+/** An address that may only be shown is not in storage, so it is carried over from what the map already shows. */
+function withShownAddress(stored: SavedSpot, shown: SavedSpot | null): SavedSpot {
+  return stored.address || !shown?.address || shown.sessionId !== stored.sessionId
+    ? stored
+    : { ...stored, address: shown.address, addressSource: shown.addressSource };
+}
+
 export interface SavedSpotSession {
   /** The signed-in account's saved spot, or null. Never another account's, and null while signed out. */
   savedSpot: SavedSpot | null;
@@ -188,10 +195,10 @@ export function useSavedSpotSession(
     const result = updateSavedSpot(s.owner, sessionId, fn);
     switch (result.status) {
       case 'updated':
-        commit({ ...s, spot: result.spot, persisted: true });
+        commit({ ...s, spot: withShownAddress(result.spot, s.spot), persisted: true });
         return 'persisted';
       case 'write_failed':
-        commit({ ...s, spot: result.spot, persisted: true });
+        commit({ ...s, spot: withShownAddress(result.spot, s.spot), persisted: true });
         return 'rejected';
       case 'unavailable':
         // Storage became unreadable under a stored session: keep it in memory.

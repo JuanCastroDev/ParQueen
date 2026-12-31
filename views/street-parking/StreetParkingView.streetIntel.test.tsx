@@ -92,7 +92,8 @@ describe('StreetParkingView canonical curb save contract', () => {
   it('keeps postal address separate from canonical curb street and persists ambiguity', () => {
     const fields = responseFields();
     const save = between('const saveMySpot = async () =>', '// Used after handoff');
-    expect(save).toContain("address: addressResult.status === 'fulfilled' ? addressResult.value : ''");
+    expect(save).toContain('savedSpotAddress(resolvingSpot),');
+    expect(save).toContain('const patch: Partial<SavedSpot> = canonicalResponseFields(response);');
     expect(fields).toContain('segmentStreetName: response.streetName');
     expect(fields).toContain('curbSelector: response.selector');
     expect(fields).toContain("curbResolutionStatus: 'ambiguous'");

@@ -4,6 +4,7 @@ import { doc, updateDoc, deleteDoc, Timestamp, collection, query, where, getDocs
 import { MapItem } from './types';
 import { getDistance, drawRoute, clearRoute, NYC_CENTER } from './utils';
 import { getPingExpiresAtMs } from '../../utils/pingLifecycle';
+import { storableAddress } from '../../utils/storableAddress';
 import { commitPingCreate, PING_SCHEDULE_HORIZON_MS, PingCreateRejected } from './pingCreateBounds';
 import { cancelClaimCallable, cancelLegacyClaimCallable } from './cancelClaimCallable';
 import {
@@ -77,6 +78,9 @@ export function departurePingDenialCopy(error: unknown): { title: string; messag
     }
     if (error instanceof PingCreateRejected && error.reason === 'horizon') {
         return { title, message: t('ping_errors.horizon') };
+    }
+    if (error instanceof PingCreateRejected && error.reason === 'area') {
+        return { title, message: t('ping_errors.area') };
     }
     return { title, message: t('ping_errors.save_failed') };
 }
@@ -1105,7 +1109,8 @@ export function useInterestFlow({
                 spotId: spotSnap.id,
                 claimerId: user.id,
                 finderId: spotSnap.finderId,
-                address: spotSnap.address || '',
+                // Not the Ping's: the other driver's app may have used a lookup whose answer must not be stored.
+                address: await storableAddress(spotSnap.lng, spotSnap.lat),
                 role: 'claimer',
                 actorId: user.id,
             });
@@ -1150,7 +1155,7 @@ export function useInterestFlow({
                 driverId: user.id,
                 driverName: user.username || 'Someone',
                 finderId: spotSnap.finderId,
-                address: spotSnap.address || '',
+                address: await storableAddress(spotSnap.lng, spotSnap.lat), // as in handleHandoffOutcome
                 outcome: 'failed',
                 failureReason: reason,
             });
@@ -1214,7 +1219,8 @@ export function useInterestFlow({
                     reportedAt,
                     expiresAt,
                     geohash: spotSnap.geohash || '',
-                    address: spotSnap.address || '',
+                    // As in handleHandoffOutcome: never the address of the other driver's Ping.
+                    address: await storableAddress(spotSnap.lng, spotSnap.lat),
                     originSpotId: spotSnap.id,
                 },
             });

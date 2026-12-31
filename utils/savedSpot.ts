@@ -90,6 +90,11 @@ export interface SavedSpot {
   lat: number;
   lng: number;
   address: string;
+  /**
+   * 'permanent' when the address came from the lookup whose answer may be stored (`storableAddress`). Any other
+   * address, also one from an earlier version, is only shown: it is never written, published or sent.
+   */
+  addressSource?: 'permanent' | null;
   savedAt: number;
   sessionId: string;            // stable ID for deterministic ping creation
   linkedPingId: string | null;  // set after first successful ping — prevents duplicates
@@ -169,6 +174,11 @@ function newSessionId(): string {
   return Date.now().toString(36);
 }
 
+/** The address that may be stored or published: '' unless it came from the lookup that allows it. */
+export function storableSavedAddress(spot: Pick<SavedSpot, 'address' | 'addressSource'>): string {
+  return spot.addressSource === 'permanent' ? spot.address : '';
+}
+
 export function isSavedSpotExpired(spot: Pick<SavedSpot, 'savedAt'>, now: number = Date.now()): boolean {
   return now - spot.savedAt > SAVED_SPOT_TTL_MS;
 }
@@ -182,7 +192,8 @@ export function toPersistedSavedSpot(spot: SavedSpot): Record<string, unknown> {
     ownerUid: spot.ownerUid ?? null,
     lat: spot.lat,
     lng: spot.lng,
-    address: spot.address,
+    address: storableSavedAddress(spot),
+    addressSource: storableSavedAddress(spot) ? 'permanent' : null,
     savedAt: spot.savedAt,
     sessionId: spot.sessionId,
     linkedPingId: spot.linkedPingId,
@@ -275,6 +286,7 @@ function parseSavedSpot(raw: string, now: number): ParseResult {
     lat: s.lat,
     lng: s.lng,
     address: typeof s.address === 'string' ? s.address.slice(0, 512) : '',
+    addressSource: s.addressSource === 'permanent' ? 'permanent' : null,
     savedAt: s.savedAt,
     sessionId: isIdentifier(s.sessionId, 128) ? s.sessionId : newSessionId(),
     linkedPingId: isIdentifier(s.linkedPingId, 512) ? s.linkedPingId : null,
