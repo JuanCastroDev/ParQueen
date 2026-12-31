@@ -39,6 +39,7 @@ const harness = vi.hoisted(() => {
   const notificationSubscribeOpen = vi.fn(async (_open: (payload: unknown) => void) => () => {});
   const notificationEnable = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
   const releaseSignedOut = vi.fn(async () => {});
+  const stopDevicePush = vi.fn(async (_uid?: string) => {});
   const deleteUser = vi.fn();
   const unlinkBeforeDeletion = vi.fn();
   const checkAccountDeletion = vi.fn();
@@ -93,6 +94,7 @@ const harness = vi.hoisted(() => {
     notificationSubscribeOpen,
     notificationEnable,
     releaseSignedOut,
+    stopDevicePush,
     deleteUser,
     unlinkBeforeDeletion,
     checkAccountDeletion,
@@ -190,6 +192,7 @@ vi.mock('./utils/notificationRegistration', () => ({
     subscribeOpen: harness.notificationSubscribeOpen,
     enable: harness.notificationEnable,
     releaseSignedOut: harness.releaseSignedOut,
+    stopDevicePush: harness.stopDevicePush,
   },
 }));
 vi.mock('./database', async (importOriginal) => ({
@@ -1313,6 +1316,8 @@ describe('Apple age range at start', () => {
     harness.signOut.mockReset().mockResolvedValue(undefined);
     harness.deleteUser.mockReset().mockResolvedValue(undefined);
     harness.renderedMapProps.length = 0;
+    for (const call of [harness.stopDevicePush, harness.notificationInspect, harness.notificationRefreshGranted, harness.notificationSubscribeForeground]) call.mockClear();
+    harness.foregroundUnsubscribers.length = 0;
     Object.assign(auth, { currentUser: { uid: 'user-a', phoneNumber: '+15555550100' } });
   });
 
@@ -1481,12 +1486,80 @@ describe('Apple age range at start', () => {
     await act(async () => { renderer.unmount(); });
   });
 
-  it('shows a refused person no message that arrives while the app is open', async () => {
-    const renderer = await start(Promise.resolve('under18'));
-    await authSays({ uid: 'user-a' });
+  const alertsOn = async () => {
     await emitSnapshot('users/user-a', { displayName: 'Alex' });
     await emitSnapshot('users/user-a/private/preferences', { notificationsEnabled: true });
+  };
+  const appResumes = () => act(async () => { harness.documentListeners.get('visibilitychange')!.forEach(resume => resume()); });
+  /** What this phone did about pushes: signed up for them, stopped them, took itself off which account's list. */
+  const pushes = () => ({
+    signedUp: harness.notificationRefreshGranted.mock.calls.length > 0,
+    stopped: harness.stopDevicePush.mock.calls.length > 0,
+    unlinked: [...new Set(harness.stopDevicePush.mock.calls.flatMap(([uid]) => uid ?? []))],
+  });
+
+  it.each([
+    ['adult', { signedUp: true, stopped: false, unlinked: [] }],
+    ['declined', { signedUp: true, stopped: false, unlinked: [] }],
+    ['under18', { signedUp: false, stopped: true, unlinked: ['user-a'] }],
+  ] as const)('signs the phone up for pushes only after the answer (%s)', async (given, expected) => {
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    await alertsOn();
+    await appResumes();
+    expect(pushes()).toEqual({ signedUp: false, stopped: false, unlinked: [] });
+    await act(async () => { answer(given); });
+    await appResumes();
+    expect(pushes()).toEqual(expected);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('leaves the pushes alone where there is no question', async () => {
+    const renderer = await start(new Promise(() => {}), false);
+    await authSays({ uid: 'user-a' });
+    await alertsOn();
+    expect(pushes()).toEqual({ signedUp: true, stopped: false, unlinked: [] });
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('stops the pushes of a session that was open already when the refusal came late', async () => {
+    vi.useFakeTimers();
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS); });
+    await alertsOn();
+    expect(pushes()).toEqual({ signedUp: true, stopped: false, unlinked: [] });
+
+    await act(async () => { answer('under18'); });
+    expect(pushes()).toEqual({ signedUp: true, stopped: true, unlinked: ['user-a'] });
+    expect(harness.foregroundUnsubscribers.at(-1)).toHaveBeenCalled();
+    harness.notificationRefreshGranted.mockClear();
+    harness.notificationInspect.mockClear();
+    await alertsOn();
+    await appResumes();
+    expect([harness.notificationRefreshGranted.mock.calls, harness.notificationInspect.mock.calls]).toEqual([[], []]);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('takes no account off the list when nobody is signed in', async () => {
+    const renderer = await start(Promise.resolve('under18'));
+    Object.assign(auth, { currentUser: null });
+    await authSays(null);
+    expect(pushes()).toEqual({ signedUp: false, stopped: true, unlinked: [] });
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('shows a refused person no message that arrives while the app is open', async () => {
+    vi.useFakeTimers();
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS); });
+    await alertsOn();
     const arrive = harness.notificationSubscribeForeground.mock.calls.at(-1)![1];
+    await act(async () => { answer('under18'); }); // the message is on its way already
     await act(async () => { arrive({ data: { spotId: 'spot-1', title: 'A spot opened', body: 'Nearby' } }); });
     expect([refusals(renderer), buttons(renderer)]).toEqual([1, [t('age.logout'), t('settings.delete_account')]]);
     await act(async () => { renderer.unmount(); });

@@ -179,6 +179,9 @@ export default function App() {
   });
   const [loading, setLoading] = useState(true);
   const [authStartupTimedOut, setAuthStartupTimedOut] = useState(false);
+  const ageGate = useAgeRangeGate(!loading);
+  // Nobody goes on this phone's push list before the age check has let them in.
+  const pushUserId: string | null = ageGate === 'open' ? user?.id ?? null : null;
   // Onboarding 2.0, its brand transition and the location prompt keep a night palette in light appearance too.
   const [themePreference, setThemePreference] = useThemePreference(
     (ONBOARDING_V2_ENABLED && currentView === AppView.ONBOARDING) || !!onboardingHandoff.tx
@@ -352,7 +355,7 @@ export default function App() {
     uid: null,
   });
   notificationAccountRef.current = {
-    uid: user?.id ?? null,
+    uid: pushUserId,
     preferenceStatus: user?.notificationPreferenceStatus,
   };
   const notificationIntentQueueRef = useRef<ReturnType<typeof createNotificationIntentQueue> | null>(null);
@@ -730,8 +733,8 @@ export default function App() {
         }, 5000);
       },
     });
-    void lifecycle.setUser(user?.id ? {
-      uid: user.id,
+    void lifecycle.setUser(pushUserId ? {
+      uid: pushUserId,
       productPreferenceEnabled: user.notificationPreferenceStatus === 'enabled'
         ? true
         : user.notificationPreferenceStatus === 'disabled'
@@ -743,7 +746,14 @@ export default function App() {
       if (pushToastTimerRef.current) clearTimeout(pushToastTimerRef.current);
       pushToastTimerRef.current = null;
     };
-  }, [user?.id, user?.notificationPreferenceStatus]);
+  }, [pushUserId, user?.notificationPreferenceStatus]);
+
+  // Refused: this iPhone gets no more pushes, as after a log out. The server hears that, and no reason.
+  // Reminders that the phone itself holds about a parked car stay.
+  useEffect(() => {
+    if (ageGate !== 'refused') return;
+    void notificationRegistration.stopDevicePush(user?.id);
+  }, [ageGate, user?.id]);
 
   // Recover OS notification permission after Android Settings changes.
   // Inspect / silent refresh only — never prompt on resume.
@@ -1034,7 +1044,6 @@ export default function App() {
   // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
   const [logoutAsked, setLogoutAsked] = useState(false);
   const [, setAgeAnswered] = useState(false); // re-renders once the 18+ answer is stored
-  const ageGate = useAgeRangeGate(!loading);
   const confirmLogout = async () => {
     await logoutUser();
     await forgetAllReminders();
