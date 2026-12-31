@@ -31,11 +31,12 @@ const harness = vi.hoisted(() => {
   const notificationInspect = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'not_registered' as const }));
   const notificationRefreshGranted = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
   const foregroundUnsubscribers: Array<ReturnType<typeof vi.fn>> = [];
-  const notificationSubscribeForeground = vi.fn(async () => {
+  const notificationSubscribeForeground = vi.fn(async (_uid: string, _arrive: (payload: unknown) => void) => {
     const unsubscribe = vi.fn();
     foregroundUnsubscribers.push(unsubscribe);
     return unsubscribe;
   });
+  const notificationSubscribeOpen = vi.fn(async (_open: (payload: unknown) => void) => () => {});
   const notificationEnable = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
   const releaseSignedOut = vi.fn(async () => {});
   const deleteUser = vi.fn();
@@ -89,6 +90,7 @@ const harness = vi.hoisted(() => {
     notificationInspect,
     notificationRefreshGranted,
     notificationSubscribeForeground,
+    notificationSubscribeOpen,
     notificationEnable,
     releaseSignedOut,
     deleteUser,
@@ -110,6 +112,8 @@ const harness = vi.hoisted(() => {
 
 const versionGate = vi.hoisted(() => ({ required: false }));
 vi.mock('./utils/appVersionGate', () => ({ isUpdateRequired: async () => versionGate.required }));
+const ageRange = vi.hoisted(() => ({ mustAsk: false, ask: vi.fn(async (_onAsking?: () => void): Promise<string> => 'adult') }));
+vi.mock('./utils/ageRange', () => ({ mustAskAgeRange: () => ageRange.mustAsk, askAgeRange: ageRange.ask }));
 vi.mock('./firebaseConfig', () => ({
   auth: { name: 'auth' },
   db: { name: 'db' },
@@ -128,7 +132,7 @@ vi.mock('firebase/firestore', () => ({
   doc: vi.fn((_db: unknown, ...path: string[]) => ({ __path: path.join('/') })),
   getDoc: harness.getDoc,
   onSnapshot: harness.onSnapshot,
-  updateDoc: vi.fn(),
+  updateDoc: vi.fn(async () => {}),
   deleteField: vi.fn(),
   collection: vi.fn(),
   query: vi.fn(),
@@ -177,7 +181,7 @@ vi.mock('./utils/notificationRegistration', () => ({
     inspect: harness.notificationInspect,
     refreshGranted: harness.notificationRefreshGranted,
     subscribeForeground: harness.notificationSubscribeForeground,
-    subscribeOpen: vi.fn(async () => () => {}),
+    subscribeOpen: harness.notificationSubscribeOpen,
     enable: harness.notificationEnable,
     releaseSignedOut: harness.releaseSignedOut,
   },
@@ -193,6 +197,7 @@ vi.mock('./utils/phoneReauth', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   startPhoneReauthentication: harness.startReauth,
 }));
+vi.mock('./views/CreateAccountView', () => ({ CreateAccountView: () => 'PHONE_NUMBER_SCREEN' }));
 vi.mock('./views/SettingsView', () => ({
   SettingsView: (props: unknown) => {
     harness.settingsProps.push(props);
@@ -204,6 +209,7 @@ import App from './App';
 import { auth } from './firebaseConfig';
 import { t } from './i18n';
 import { AUTH_INITIAL_STATE_TIMEOUT_MS } from './utils/authBootstrap';
+import { AGE_RANGE_SHEET_WAIT_MS, AGE_RANGE_WAIT_MS } from './hooks/useAgeRangeGate';
 import { AppView } from './types';
 
 const treeText = (renderer: TestRenderer.ReactTestRenderer) => JSON.stringify(renderer.toJSON());
@@ -1245,6 +1251,258 @@ describe('account deletion after the phone code', () => {
     expect(harness.finishAccountDeletion).not.toHaveBeenCalled();
     expect(treeText(renderer)).not.toContain(t('settings.delete_failed'));
     expect(treeText(renderer)).not.toContain(t('settings.delete_deleting'));
+    await act(async () => { renderer.unmount(); });
+  });
+});
+
+describe('Apple age range at start', () => {
+  const start = async (answer: Promise<string>, mustAsk = true) => {
+    ageRange.mustAsk = mustAsk;
+    ageRange.ask.mockReset().mockReturnValue(answer);
+    let renderer!: TestRenderer.ReactTestRenderer;
+    await act(async () => { renderer = TestRenderer.create(<App />); });
+    return renderer;
+  };
+  const authSays = (user: { uid: string } | null) => act(async () => {
+    await harness.listeners[0](user && { ...user, getIdTokenResult: vi.fn(async () => ({ claims: {} })) });
+  });
+  const buttons = (renderer: TestRenderer.ReactTestRenderer) => renderer.root.findAllByType('button').map(button => button.props.children);
+  const refusals = (renderer: TestRenderer.ReactTestRenderer) =>
+    renderer.root.findAll(node => node.type === 'div' && node.props.role === 'dialog' && node.props['aria-label'] === t('age.refused_title')).length;
+  const press = (renderer: TestRenderer.ReactTestRenderer, action: string) =>
+    act(async () => { await renderer.root.findByProps({ 'data-age-refused': action }).props.onClick(); });
+
+  beforeEach(() => {
+    harness.store.clear();
+    harness.store.set('locationAccessChoice', 'granted');
+    harness.listeners.length = 0;
+    harness.getDoc.mockReset().mockResolvedValue({ exists: () => true });
+    harness.signOut.mockReset().mockResolvedValue(undefined);
+    harness.deleteUser.mockReset().mockResolvedValue(undefined);
+    harness.renderedMapProps.length = 0;
+    Object.assign(auth, { currentUser: { uid: 'user-a', phoneNumber: '+15555550100' } });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (auth as { currentUser?: unknown }).currentUser;
+    ageRange.mustAsk = false;
+    ageRange.ask.mockReset().mockResolvedValue('adult');
+  });
+
+  it('asks once per start, and not before the first screen is there', async () => {
+    const renderer = await start(Promise.resolve('adult'));
+    expect(hasLoading(renderer)).toBe(true);
+    expect(ageRange.ask).not.toHaveBeenCalled();
+    await authSays(null);
+    expect(ageRange.ask).toHaveBeenCalledTimes(1);
+    await authSays({ uid: 'user-a' });
+    await authSays(null);
+    expect(ageRange.ask).toHaveBeenCalledTimes(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  // Nothing to use and nothing to press, whoever signs in or out meanwhile.
+  const held = (renderer: TestRenderer.ReactTestRenderer) => (
+    { loading: hasLoading(renderer), maps: harness.renderedMapProps.length, buttons: buttons(renderer), refusals: refusals(renderer) });
+  const HELD = { loading: true, maps: 0, buttons: [], refusals: 0 };
+
+  it('opens no ordinary screen before the answer, also when the account changes meanwhile', async () => {
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    for (const user of [null, { uid: 'user-a' }, null, { uid: 'user-b' }]) {
+      await authSays(user);
+      expect(held(renderer)).toEqual(HELD);
+    }
+    await act(async () => { answer('adult'); });
+    expect(hasLoading(renderer)).toBe(false);
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+    expect(renderer.root.findAllByProps({ 'data-age': 'confirm' })).toHaveLength(1);
+    expect(ageRange.ask).toHaveBeenCalledTimes(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('waits a limited time, and an answer that comes later still counts', async () => {
+    vi.useFakeTimers();
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS - 1); });
+    expect(held(renderer)).toEqual(HELD);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(hasLoading(renderer)).toBe(false);
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+
+    const maps = harness.renderedMapProps.length;
+    await act(async () => { answer('under18'); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, [t('age.logout'), t('settings.delete_account')]]);
+    expect(harness.renderedMapProps).toHaveLength(maps);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('gives somebody who reads Apple’s sheet a minute, and starts nothing behind it', async () => {
+    vi.useFakeTimers();
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS - 1); });
+    await act(async () => { ageRange.ask.mock.calls[0][0]!(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_SHEET_WAIT_MS - 1); });
+    expect(held(renderer)).toEqual(HELD);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+    await act(async () => { answer('under18'); });
+    expect(refusals(renderer)).toBe(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_SHEET_WAIT_MS); });
+    expect(refusals(renderer)).toBe(1);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([
+    ['asks once more when the network is back, and then refuses', false, 'under18', 2, 1],
+    ['asks once more when the network is back, and then goes on', false, 'adult', 2, 0],
+    ['asks only once when there was a network', true, 'under18', 1, 0],
+  ] as const)('after a start without an answer: %s', async (_name, onLine, later, questions, refused) => {
+    vi.stubGlobal('navigator', { ...globalThis.navigator, onLine });
+    const online: Array<() => void> = [];
+    const listen = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener) => {
+      if (type === 'online') online.push(listener as () => void);
+    });
+    const renderer = await start(Promise.resolve('unavailable'));
+    await authSays({ uid: 'user-a' });
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+    ageRange.ask.mockResolvedValue(later);
+    vi.stubGlobal('navigator', { ...globalThis.navigator, onLine: true });
+    await act(async () => { online.forEach(back => back()); });
+    expect([ageRange.ask.mock.calls.length, refusals(renderer)]).toEqual([questions, refused]);
+    await act(async () => { renderer.unmount(); });
+    listen.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  // The screens were open already: a slow check, or a start without a network. Apple's sheet must not open over them.
+  it.each([
+    ['the check took longer than the wait', true],
+    ['the network came back', false],
+  ] as const)('takes the screens away again before a sheet that comes late: %s', async (_name, onLine) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', { ...globalThis.navigator, onLine });
+    const online: Array<() => void> = [];
+    const listen = vi.spyOn(window, 'addEventListener').mockImplementation((type, listener) => {
+      if (type === 'online') online.push(listener as () => void);
+    });
+    let answer!: (given: string) => void;
+    const late = new Promise<string>(resolve => { answer = resolve; });
+    const renderer = await start(onLine ? late : Promise.resolve('unavailable'));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS); });
+    expect([hasLoading(renderer), renderer.root.findAllByProps({ 'data-age': 'confirm' }).length]).toEqual([false, 1]);
+    if (!onLine) {
+      ageRange.ask.mockReturnValue(late);
+      vi.stubGlobal('navigator', { ...globalThis.navigator, onLine: true });
+      await act(async () => { online.forEach(back => back()); });
+    }
+
+    await act(async () => { ageRange.ask.mock.calls.at(-1)![0]!(); });
+    const maps = harness.renderedMapProps.length;
+    // Nor does another account on the phone get past it.
+    for (const user of [{ uid: 'user-a' }, null, { uid: 'user-b' }]) {
+      if (user?.uid !== 'user-a') await authSays(user);
+      expect(held(renderer)).toEqual({ ...HELD, maps });
+    }
+    await act(async () => { answer('under18'); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, [t('age.logout'), t('settings.delete_account')]]);
+    expect([harness.renderedMapProps.length, ageRange.ask.mock.calls.length]).toEqual([maps, onLine ? 1 : 2]);
+    await act(async () => { renderer.unmount(); });
+    listen.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it('is not undone by the end of the wait once somebody is refused', async () => {
+    vi.useFakeTimers();
+    const renderer = await start(Promise.resolve('under18'));
+    await authSays({ uid: 'user-a' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(AGE_RANGE_WAIT_MS * 2); });
+    expect([refusals(renderer), harness.renderedMapProps.length]).toEqual([1, 0]);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('holds back nothing where there is no question: web, Android, and an iPhone that was asked before', async () => {
+    const renderer = await start(new Promise(() => {}), false);
+    await authSays({ uid: 'user-a' });
+    expect(harness.renderedMapProps.length).toBeGreaterThan(0);
+    expect(ageRange.ask).not.toHaveBeenCalled();
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it.each([[false, 1], [true, 0]] as const)('keeps a tapped notification until the answer (refused: %s)', async (refused, opened) => {
+    let answer!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { answer = resolve; }));
+    await authSays({ uid: 'user-a' });
+    const tap = harness.notificationSubscribeOpen.mock.calls.at(-1)![0];
+    await act(async () => { tap({ data: { spotId: 'spot-1' } }); });
+    expect(held(renderer)).toEqual(HELD);
+    await act(async () => { answer(refused ? 'under18' : 'adult'); });
+    expect(harness.renderedMapProps.filter(props => props.pendingSpotId === 'spot-1').length > 0 ? 1 : 0).toBe(opened);
+    expect(refusals(renderer)).toBe(refused ? 1 : 0);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('shows a refused person no message that arrives while the app is open', async () => {
+    const renderer = await start(Promise.resolve('under18'));
+    await authSays({ uid: 'user-a' });
+    await emitSnapshot('users/user-a', { displayName: 'Alex' });
+    await emitSnapshot('users/user-a/private/preferences', { notificationsEnabled: true });
+    const arrive = harness.notificationSubscribeForeground.mock.calls.at(-1)![1];
+    await act(async () => { arrive({ data: { spotId: 'spot-1', title: 'A spot opened', body: 'Nearby' } }); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, [t('age.logout'), t('settings.delete_account')]]);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('leaves a refused person who is signed out nothing to go on with, for the whole session', async () => {
+    harness.store.set('hasSeenOnboarding', '1'); // the phone-number screen would come first
+    let refuse!: (given: string) => void;
+    const renderer = await start(new Promise(resolve => { refuse = resolve; }));
+    await authSays(null);
+    await act(async () => { await import('./views/CreateAccountView'); await Promise.resolve(); });
+    expect(treeText(renderer)).not.toContain('PHONE_NUMBER_SCREEN');
+
+    await act(async () => { refuse('under18'); });
+    for (let round = 0; round < 2; round++) {
+      expect([refusals(renderer), buttons(renderer)]).toEqual([1, []]);
+      expect(treeText(renderer)).not.toContain('PHONE_NUMBER_SCREEN');
+      await authSays(null);
+    }
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('lets a refused person who is signed in only log out or delete the account', async () => {
+    const renderer = await start(Promise.resolve('under18'));
+    await authSays({ uid: 'user-a' });
+    const choices = [t('age.logout'), t('settings.delete_account')];
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, choices]);
+    expect(renderer.root.findAllByProps({ 'data-age': 'confirm' })).toEqual([]);
+
+    // Cancelling the deletion leads back here and nowhere else.
+    await press(renderer, 'delete');
+    expect([refusals(renderer), buttons(renderer)]).toEqual([0, [t('settings.delete_cancel'), t('settings.delete_account')]]);
+    await act(async () => { renderer.root.findAllByType('button')[0].props.onClick(); });
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, choices]);
+
+    await press(renderer, 'logout');
+    expect(harness.signOut).toHaveBeenCalledTimes(1);
+    Object.assign(auth, { currentUser: null });
+    await authSays(null);
+    expect([refusals(renderer), buttons(renderer)]).toEqual([1, []]);
+    await act(async () => { renderer.unmount(); });
+  });
+
+  it('deletes the account of a refused person', async () => {
+    const renderer = await start(Promise.resolve('under18'));
+    await authSays({ uid: 'user-a' });
+    await press(renderer, 'delete');
+    await act(async () => { await renderer.root.findAllByType('button')[1].props.onClick(); });
+    expect(harness.deleteUser).toHaveBeenCalledWith('user-a');
     await act(async () => { renderer.unmount(); });
   });
 });

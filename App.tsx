@@ -126,6 +126,8 @@ import { AccountUnavailableNotice } from './components/AccountUnavailableNotice'
 import { LogoutSheet } from './components/LogoutSheet';
 import { AgeNotice } from './components/AgeNotice';
 import { confirmAge, hasConfirmedAge } from './utils/ageConfirmation';
+import { AgeRefusal } from './components/AgeRefusal';
+import { useAgeRangeGate } from './hooks/useAgeRangeGate';
 import { useUnreadMessages } from './views/street-parking/useUnreadMessages';
 import { parsePersistedCount } from './utils/persistedCount';
 import { watchSavedSpotExpiry } from './utils/savedSpotLifecycle';
@@ -1030,6 +1032,7 @@ export default function App() {
   // Settings asks first (LogoutSheet). The admin dashboard keeps the direct log out above.
   const [logoutAsked, setLogoutAsked] = useState(false);
   const [, setAgeAnswered] = useState(false); // re-renders once the 18+ answer is stored
+  const ageGate = useAgeRangeGate(!loading);
   const confirmLogout = async () => {
     await logoutUser();
     await forgetAllReminders();
@@ -1569,7 +1572,8 @@ export default function App() {
       <main className={`flex-1 min-h-0 relative ${isMapView ? 'overflow-hidden' : 'overflow-y-auto'}`}>
         <ErrorBoundary>
           <Suspense fallback={<LoadingScreen />}>
-            {renderView()}
+            {/* Unmounted, not covered: phone sign-in must not go on behind a refusal. */}
+            {ageGate === 'open' ? renderView() : ageGate === 'checking' && <LoadingScreen />}
           </Suspense>
         </ErrorBoundary>
       </main>
@@ -1580,7 +1584,7 @@ export default function App() {
       )}
 
       {/* A new message is already visible while Messages is open (D-05). */}
-      {pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
+      {ageGate === 'open' && pushToast && !(pushToast.intent.type === 'messages' && currentView === AppView.MESSAGES) && (
         <ForegroundNotificationToast
           title={pushToast.title}
           body={pushToast.body}
@@ -1594,9 +1598,13 @@ export default function App() {
         />
       )}
 
-      {accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
+      {ageGate === 'open' && accountUnavailable && user && <AccountUnavailableNotice onDismiss={() => setAccountUnavailable(false)} />}
 
-      {user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
+      {ageGate === 'refused' && deletePhase === 'idle' && (
+        <AgeRefusal signedIn={!!user} onLogout={handleLogout} onDelete={handleDeleteAccount} />
+      )}
+
+      {ageGate === 'open' && user && deletePhase === 'idle' && !hasConfirmedAge() && currentView !== AppView.TERMS_OF_USE && currentView !== AppView.PRIVACY_POLICY && (
         <AgeNotice
           onConfirm={() => { confirmAge(); setAgeAnswered(true); }}
           onLogout={handleLogout}
@@ -1613,7 +1621,7 @@ export default function App() {
         </div>
       )}
 
-      {logoutAsked && currentView === AppView.SETTINGS && (
+      {ageGate === 'open' && logoutAsked && currentView === AppView.SETTINGS && (
         <LogoutSheet
           userId={user?.id ?? null}
           claim={myClaim.claim}

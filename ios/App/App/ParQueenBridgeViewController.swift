@@ -6,5 +6,6 @@ class ParQueenBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(PhoneAuthPlugin())
         bridge?.registerPluginInstance(AppCheckBridgePlugin())
         bridge?.registerPluginInstance(DeviceSettingsPlugin())
+        bridge?.registerPluginInstance(AgeRangePlugin())
     }
 }

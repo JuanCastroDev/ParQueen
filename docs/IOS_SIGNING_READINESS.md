@@ -149,6 +149,7 @@ No capability is added in Stage B.
 | Photo library | No entitlement. No photo-library usage string. iOS gallery stays on the browser file input. |
 | Location | Info.plist when-in-use and always strings are present and the linked Capacitor Geolocation plugin is used for foreground iOS location. No location entitlement and no background mode. |
 | Push | `aps-environment` is in the entitlements and the app registers natively for FCM. Delivery also needs an APNs key uploaded to the Firebase project and has not been tested on a device. |
+| Declared Age Range | `com.apple.developer.declared-age-range` is true in both entitlements files. The capability must be enabled on the Apple App ID before a signed build. |
 | Sign in with Apple, associated domains, Keychain sharing, background modes, App Attest | Not required. |
 
 App Check on Capacitor iOS uses the existing web reCAPTCHA Enterprise site key. Do not add App Attest for this build. Whether reCAPTCHA succeeds inside the device WebView is a later device test, not a signing change.
