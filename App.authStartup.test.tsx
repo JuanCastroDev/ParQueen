@@ -39,7 +39,7 @@ const harness = vi.hoisted(() => {
   const notificationSubscribeOpen = vi.fn(async (_open: (payload: unknown) => void) => () => {});
   const notificationEnable = vi.fn(async () => ({ capability: 'supported' as const, permission: 'granted' as const, registration: 'registered' as const }));
   const releaseSignedOut = vi.fn(async () => {});
-  const stopDevicePush = vi.fn(async () => {});
+  const stopDevicePush = vi.fn(async (_uid?: string) => {});
   const deleteUser = vi.fn();
   const unlinkBeforeDeletion = vi.fn();
   const checkAccountDeletion = vi.fn();
@@ -1316,7 +1316,7 @@ describe('Apple age range at start', () => {
     harness.signOut.mockReset().mockResolvedValue(undefined);
     harness.deleteUser.mockReset().mockResolvedValue(undefined);
     harness.renderedMapProps.length = 0;
-    for (const call of [harness.stopDevicePush, harness.unlinkBeforeDeletion, harness.notificationInspect, harness.notificationRefreshGranted, harness.notificationSubscribeForeground]) call.mockClear();
+    for (const call of [harness.stopDevicePush, harness.notificationInspect, harness.notificationRefreshGranted, harness.notificationSubscribeForeground]) call.mockClear();
     harness.foregroundUnsubscribers.length = 0;
     Object.assign(auth, { currentUser: { uid: 'user-a', phoneNumber: '+15555550100' } });
   });
@@ -1495,7 +1495,7 @@ describe('Apple age range at start', () => {
   const pushes = () => ({
     signedUp: harness.notificationRefreshGranted.mock.calls.length > 0,
     stopped: harness.stopDevicePush.mock.calls.length > 0,
-    unlinked: [...new Set(harness.unlinkBeforeDeletion.mock.calls.map(([uid]) => uid))],
+    unlinked: [...new Set(harness.stopDevicePush.mock.calls.flatMap(([uid]) => uid ?? []))],
   });
 
   it.each([

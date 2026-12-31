@@ -752,8 +752,7 @@ export default function App() {
   // Reminders that the phone itself holds about a parked car stay.
   useEffect(() => {
     if (ageGate !== 'refused') return;
-    void notificationRegistration.stopDevicePush();
-    if (user?.id) void unlinkFcmTokenBeforeDeletion(user.id);
+    void notificationRegistration.stopDevicePush(user?.id);
   }, [ageGate, user?.id]);
 
   // Recover OS notification permission after Android Settings changes.

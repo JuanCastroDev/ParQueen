@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core';
-import { registerPushDevice } from './pushDevice';
+import { forgetPushDevice, pushDeviceId, registerPushDevice } from './pushDevice';
 import { resetNativePushToken, setAndroidPushMuted } from './nativeBridge';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { doc, setDoc } from 'firebase/firestore';
@@ -7,7 +7,7 @@ import { deleteToken, getToken, onMessage, type MessagePayload, type Messaging }
 import { db, getFCM } from '../firebaseConfig';
 import { createNativeNotificationRegistrationService, type NativePushPlugin } from './notificationNative';
 import { registerLogoutCleanup } from './deviceStatePolicy';
-import { createPushRelease } from './pushRelease';
+import { createPushRelease, type PushListDependencies } from './pushRelease';
 import { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY } from './notificationOwnership';
 import {
   readNotificationPlatformEnv,
@@ -40,7 +40,7 @@ export interface NotificationPlatformInput {
   maxTouchPoints: number;
 }
 
-export interface NotificationRegistrationDependencies {
+export interface NotificationRegistrationDependencies extends PushListDependencies {
   getPlatform: () => NotificationCapability;
   getPermission: () => NotificationPermissionState;
   requestPermission: () => Promise<NotificationPermission>;
@@ -49,7 +49,6 @@ export interface NotificationRegistrationDependencies {
   deleteToken: (messaging: unknown) => Promise<boolean>;
   /** Drops this browser's push subscription, with no network. */
   unsubscribe?: () => Promise<unknown>;
-  writePreferences: (uid: string, values: { fcmToken: string; notificationsEnabled?: true }) => Promise<void>;
   getLocal: (key: string) => string | null;
   setLocal: (key: string, value: string) => void;
   onMessage: (messaging: unknown, handler: (payload: unknown) => void) => () => void;
@@ -58,15 +57,18 @@ export interface NotificationRegistrationDependencies {
 
 export { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY } from './notificationOwnership';
 
-export const writeNotificationPreferences = async (
-  uid: string,
-  values: { fcmToken: string; notificationsEnabled?: true },
-) => {
-  await setDoc(doc(db, 'users', uid, 'private', 'preferences'), values, { merge: true });
-  // Also list this phone on the account. The token saved above still delivers if this fails.
-  const platform = Capacitor.getPlatform();
-  void registerPushDevice(uid, values.fcmToken, platform === 'android' || platform === 'ios' ? platform : 'web')
-    .catch(() => {});
+const accountLists: PushListDependencies = {
+  writePreferences: async (uid, values) => {
+    await setDoc(doc(db, 'users', uid, 'private', 'preferences'), values, { merge: true });
+  },
+  device: {
+    id: pushDeviceId,
+    register: (uid, saved, abandoned) => {
+      const platform = Capacitor.getPlatform();
+      return registerPushDevice(uid, saved, platform === 'android' || platform === 'ios' ? platform : 'web', abandoned);
+    },
+    forget: forgetPushDevice,
+  },
 };
 
 export function detectNotificationPlatform(input: NotificationPlatformInput): NotificationCapability {
@@ -162,12 +164,12 @@ export function createNotificationRegistrationService(deps: NotificationRegistra
     const messaging = await getMessaging();
     if (!messaging) return stateFor('unsupported', 'unavailable');
 
+    let state = stateFor('supported', 'granted', 'failed');
+    if (!await release.settle()) return state;
+    await deleting;
+    const run = release.begin();
+    if (run.abandoned()) return stateFor('supported', 'granted');
     try {
-      if (!await release.settle()) return stateFor('supported', 'granted', 'failed');
-      await deleting;
-      if (release.stopped()) return stateFor('supported', 'granted');
-      const asked = release.mark();
-      const abandoned = () => release.mark() !== asked;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
       const ownerMismatch = storedOwnerUid !== null && storedOwnerUid !== uid;
       const legacyInstall = storedOwnerUid === null
@@ -175,29 +177,21 @@ export function createNotificationRegistrationService(deps: NotificationRegistra
       if (ownerMismatch || legacyInstall) await deps.deleteToken(messaging);
 
       const vapidKey = deps.vapidKey?.trim();
+      run.check();
       const token = vapidKey
         ? await deps.getToken(messaging, { vapidKey })
         : await deps.getToken(messaging);
-      if (!token) return stateFor('supported', 'granted', 'failed');
-
-      // Logged out while this was running: take the browser off push again.
-      if (!abandoned()) {
-        await deps.writePreferences(uid, {
-          fcmToken: token,
-          ...(enablePreference ? { notificationsEnabled: true as const } : {}),
-        });
+      if (token) {
+        await run.list(deps, uid, token, enablePreference);
+        run.check();
+        deps.setLocal(FCM_OWNER_UID_KEY, uid);
+        deps.setLocal(FCM_OWNER_VERSION_KEY, FCM_OWNER_VERSION);
+        state = stateFor('supported', 'granted', 'registered');
       }
-      if (abandoned()) {
-        await release.release();
-        return stateFor('supported', 'granted');
-      }
-      deps.setLocal(FCM_OWNER_UID_KEY, uid);
-      deps.setLocal(FCM_OWNER_VERSION_KEY, FCM_OWNER_VERSION);
-      return stateFor('supported', 'granted', 'registered');
     } catch (error) {
-      console.warn('FCM setup error', error);
-      return stateFor('supported', 'granted', 'failed');
+      if (!run.abandoned()) console.warn('FCM setup error', error);
     }
+    return await run.end() ? stateFor('supported', 'granted') : state;
   };
 
   const enable = async (uid: string): Promise<NotificationRuntimeState> => {
@@ -254,8 +248,8 @@ export function createNotificationRegistrationService(deps: NotificationRegistra
     releaseForeignToken,
     releaseSignedOut,
     releaseDevicePush: release.release,
-    stopDevicePush: release.stop,
-    finishRelease: async () => { await release.settle(); },
+    stopDevicePush: (uid?: string) => release.stop(async () => { if (uid) await deps.device?.forget(uid); }),
+    finishRelease: release.finish,
     subscribeForeground,
     subscribeOpen,
     getVapidStatus: () => deps.vapidKey?.trim() ? 'configured' as const : 'missing' as const,
@@ -291,7 +285,7 @@ export function createParQueenNotificationRegistration(
       discardToken: resetNativePushToken,
       setMuted: setAndroidPushMuted,
       unregisterStopsDelivery: Capacitor.getPlatform() === 'ios',
-      writePreferences: writeNotificationPreferences,
+      ...accountLists,
       ...browserLocalStorage,
     });
   }
@@ -304,7 +298,7 @@ export function createParQueenNotificationRegistration(
     getToken: (messaging, options) => getToken(messaging as Messaging, options),
     deleteToken: messaging => deleteToken(messaging as Messaging),
     unsubscribe: unsubscribeBrowserPush,
-    writePreferences: writeNotificationPreferences,
+    ...accountLists,
     getLocal: browserLocalStorage.getLocal,
     setLocal: browserLocalStorage.setLocal,
     onMessage: (messaging, handler) => onMessage(

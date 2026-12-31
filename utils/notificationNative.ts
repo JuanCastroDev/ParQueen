@@ -1,5 +1,5 @@
 import { FCM_OWNER_UID_KEY, FCM_OWNER_VERSION, FCM_OWNER_VERSION_KEY, PUSH_RELEASE_PENDING_KEY } from './notificationOwnership';
-import { createPushRelease } from './pushRelease';
+import { createPushRelease, type PushListDependencies, type PushRegistrationRun } from './pushRelease';
 import type {
   NotificationPermissionState,
   NotificationRegistrationState,
@@ -41,7 +41,7 @@ export interface NativePushPlugin {
   ) => Promise<{ remove: () => Promise<void> }>;
 }
 
-export interface NativeNotificationRegistrationDependencies {
+export interface NativeNotificationRegistrationDependencies extends PushListDependencies {
   plugin: NativePushPlugin;
   /** Deletes this phone's push token and says so: unregister() keeps it on iPhone and reports nothing on Android. */
   discardToken?: () => Promise<unknown>;
@@ -49,7 +49,6 @@ export interface NativeNotificationRegistrationDependencies {
   setMuted?: (muted: boolean) => Promise<unknown>;
   /** true where unregister() stops delivery on the phone itself and register() resumes it (iPhone). */
   unregisterStopsDelivery?: boolean;
-  writePreferences: (uid: string, values: { fcmToken: string; notificationsEnabled?: true }) => Promise<void>;
   getLocal: (key: string) => string | null;
   setLocal: (key: string, value: string) => void;
 }
@@ -96,9 +95,10 @@ async function ensureAlertChannel(plugin: NativePushPlugin): Promise<void> {
   }
 }
 
-async function obtainNativeToken(plugin: NativePushPlugin): Promise<string> {
-  let registrationHandle: { remove: () => Promise<void> } | undefined;
-  let errorHandle: { remove: () => Promise<void> } | undefined;
+async function obtainNativeToken(plugin: NativePushPlugin, run: PushRegistrationRun): Promise<string> {
+  let over = false;
+  const handles: Array<{ remove: () => Promise<void> }> = [];
+  const removeListeners = () => Promise.all(handles.splice(0).map(handle => handle.remove().catch(() => undefined)));
 
   try {
     return await new Promise<string>((resolve, reject) => {
@@ -122,26 +122,30 @@ async function obtainNativeToken(plugin: NativePushPlugin): Promise<string> {
 
       void (async () => {
         try {
-          registrationHandle = await plugin.addListener('registration', event => {
+          handles.push(await plugin.addListener('registration', event => {
             const value = typeof event?.value === 'string' ? event.value.trim() : '';
             if (!value) {
               fail(new Error('native push registration returned no token'));
               return;
             }
             succeed(value);
-          });
-          errorHandle = await plugin.addListener('registrationError', () => {
+          }));
+          handles.push(await plugin.addListener('registrationError', () => {
             fail(new Error('native push registration failed'));
-          });
+          }));
+          // The listeners may have taken so long that this registration was given up or abandoned.
+          if (over) return void await removeListeners();
+          run.check();
           await plugin.register();
         } catch {
           fail(new Error('native push registration failed'));
         }
+        if (over) await run.end();
       })();
     });
   } finally {
-    await registrationHandle?.remove().catch(() => undefined);
-    await errorHandle?.remove().catch(() => undefined);
+    over = true;
+    await removeListeners();
   }
 }
 
@@ -194,11 +198,11 @@ export function createNativeNotificationRegistrationService(
     uid: string,
     enablePreference: boolean,
   ): Promise<NotificationRuntimeState> => {
+    const released = !await release.settle();
+    const run = release.begin();
+    if (run.abandoned()) return stateFor('granted');
+    let state = stateFor('granted', 'failed');
     try {
-      const released = !await release.settle();
-      if (release.stopped()) return stateFor('granted');
-      const asked = release.mark();
-      const abandoned = () => release.mark() !== asked;
       const storedOwnerUid = deps.getLocal(FCM_OWNER_UID_KEY);
       // A token that still has to be deleted is as good as another account's.
       const ownerMismatch = released || (storedOwnerUid !== null && storedOwnerUid !== uid);
@@ -217,32 +221,22 @@ export function createNativeNotificationRegistrationService(
           // would deliver that account's alerts here. Fail now; the next start tries again.
           if (ownerMismatch) throw error;
         }
+        run.check();
         if (released) deps.setLocal(PUSH_RELEASE_PENDING_KEY, '');
       }
 
       await deps.setMuted?.(false).catch(() => undefined);
       await ensureAlertChannel(deps.plugin);
-      const token = await obtainNativeToken(deps.plugin);
-      if (!token) return stateFor('granted', 'failed');
-
-      // Logged out while this was running: take the phone off push again, whatever was just obtained.
-      if (!abandoned()) {
-        await deps.writePreferences(uid, {
-          fcmToken: token,
-          ...(enablePreference ? { notificationsEnabled: true as const } : {}),
-        });
-      }
-      if (abandoned()) {
-        await release.release();
-        return stateFor('granted');
-      }
+      const token = await obtainNativeToken(deps.plugin, run);
+      await run.list(deps, uid, token, enablePreference);
+      run.check();
       deps.setLocal(FCM_OWNER_UID_KEY, uid);
       deps.setLocal(FCM_OWNER_VERSION_KEY, FCM_OWNER_VERSION);
-      return stateFor('granted', 'registered');
+      state = stateFor('granted', 'registered');
     } catch (error) {
-      console.warn('FCM setup error', error);
-      return stateFor('granted', 'failed');
+      if (!run.abandoned()) console.warn('FCM setup error', error);
     }
+    return await run.end() ? stateFor('granted') : state;
   };
 
   const enable = async (uid: string): Promise<NotificationRuntimeState> => {
@@ -302,8 +296,9 @@ export function createNativeNotificationRegistrationService(
     releaseForeignToken,
     releaseSignedOut,
     releaseDevicePush: release.release,
-    stopDevicePush: release.stop,
-    finishRelease: async () => { await release.settle(); },
+    /** This phone gets no more pushes until the next start, and leaves the lists of this account. */
+    stopDevicePush: (uid?: string) => release.stop(async () => { if (uid) await deps.device?.forget(uid); }),
+    finishRelease: release.finish,
     subscribeForeground,
     subscribeOpen,
     getVapidStatus: () => 'configured' as const,

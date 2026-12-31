@@ -50,6 +50,11 @@ describe('refusal of someone under 18', () => {
     for (const button of buttons) expect(Number(/min-h-\[(\d+)px\]/.exec(button.props.className)?.[1])).toBeGreaterThanOrEqual(44);
   });
 
+  it('promises no silence: reminders about a parked car stay on the phone', () => {
+    expect(en['age.refused_account']).toBe('You can log out or delete your account here. Parking reminders already scheduled on this iPhone may still appear.');
+    expect(es['age.refused_account']).toBe('Aquí puedes cerrar sesión o eliminar tu cuenta. Los recordatorios de estacionamiento que ya programaste en este iPhone podrían seguir apareciendo.');
+  });
+
   it('is a named dialog that starts on its title and scrolls with large text', () => {
     const tree = render({ signedIn: true });
     const dialog = tree.root.findByProps({ role: 'dialog' });

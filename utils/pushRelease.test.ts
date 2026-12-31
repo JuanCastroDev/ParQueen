@@ -49,14 +49,34 @@ describe('taking a phone off push', () => {
     expect(restore).toHaveBeenCalledTimes(1);
   });
 
-  it('stays stopped after the token is gone, unlike a release', async () => {
+  it('lets a registration begin after a release, and none after a stop', async () => {
     const { release, quiet, owed } = harness(async () => {});
     await release.release();
-    expect([release.stopped(), await release.settle(), owed()]).toEqual([false, true, false]);
+    expect([await release.settle(), owed(), release.begin().abandoned()]).toEqual([true, false, false]);
 
     quiet.mockClear();
     await release.stop();
     expect(quiet).toHaveBeenCalled();
-    expect([release.stopped(), await release.settle(), owed()]).toEqual([true, true, false]);
+    expect([await release.settle(), owed(), release.begin().abandoned()]).toEqual([true, false, true]);
+  });
+
+  it('releases once more when an abandoned registration ends, unless a newer one has the phone', async () => {
+    const { release, quiet } = harness(async () => {});
+    const first = release.begin();
+    expect(await first.end()).toBe(false);
+    expect(quiet).not.toHaveBeenCalled();
+
+    await release.release();
+    await release.settle();
+    quiet.mockClear();
+    expect(await first.end()).toBe(true);
+    expect(quiet).toHaveBeenCalled();
+
+    await release.settle();
+    const newer = release.begin();
+    quiet.mockClear();
+    expect(await first.end()).toBe(true);
+    expect(quiet).not.toHaveBeenCalled();
+    expect(newer.abandoned()).toBe(false);
   });
 });
